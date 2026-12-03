@@ -119,6 +119,52 @@ def wait_up(client, seconds=20):
     return False
 
 
+def _read_response(sock):
+    """读一条 HTTP 响应，返回（状态码，正文）。只为冒烟测试服务，够用就行。"""
+    buf = b""
+    while b"\r\n\r\n" not in buf:
+        chunk = sock.recv(65536)
+        if not chunk:
+            break
+        buf += chunk
+    head, _, body = buf.partition(b"\r\n\r\n")
+    lines = head.split(b"\r\n")
+    parts = lines[0].split() if lines else []
+    status = int(parts[1]) if len(parts) > 1 else 0
+    length = 0
+    for line in lines[1:]:
+        if line.lower().startswith(b"content-length:"):
+            length = int(line.split(b":", 1)[1])
+    while len(body) < length:
+        chunk = sock.recv(65536)
+        if not chunk:
+            break
+        body += chunk
+    return status, body[:length]
+
+
+def keepalive_logout_then_login(port):
+    """同一条 keep-alive 连接上先退出登录，再打开登录页。
+
+    请求体没读干净时，第二条请求会被读成 `{}GET /login`，
+    服务端回 501「不支持的方法」——这就是「点退出就报错」的成因。
+    """
+    host = "127.0.0.1"
+    body = b"{}"
+    first = (
+        "POST /api/auth/logout HTTP/1.1\r\nHost: %s:%d\r\n"
+        "Content-Type: application/json\r\nContent-Length: %d\r\n\r\n" % (host, port, len(body))
+    ).encode("ascii") + body
+    second = ("GET /login HTTP/1.1\r\nHost: %s:%d\r\nConnection: close\r\n\r\n"
+              % (host, port)).encode("ascii")
+    with socket.create_connection((host, port), timeout=10) as sock:
+        sock.sendall(first)
+        status1, _ = _read_response(sock)
+        sock.sendall(second)
+        status2, _ = _read_response(sock)
+    return status1, status2
+
+
 def main():
     port = int(os.environ.get("PORT") or free_port())
     db = tempfile.NamedTemporaryFile(suffix=".db", delete=False).name
@@ -294,6 +340,11 @@ def main():
         check("替班确认接班", status == 200 and data["view"]["confirm"]["by"] == "小周")
         status, data, _ = admin.view()
         check("院长看到已确认", data["view"]["stats"]["confirmed"] is True)
+
+        print("连接复用")
+        first, second = keepalive_logout_then_login(port)
+        check("退出之后用同一条连接打开登录页", first == 200 and second == 200,
+              "退出 %s，登录页 %s" % (first, second))
 
         print("安全边界")
         anon = Client(base)

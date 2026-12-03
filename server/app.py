@@ -104,6 +104,8 @@ class Handler(BaseHTTPRequestHandler):
         self._rid = log.request_id()
         self._actor = None
         self._logged = False
+        self._body_read = False
+        self._body_bytes = b""
 
     def _send(self, code, body, ctype="application/json; charset=utf-8", extra=None):
         if isinstance(body, str):
@@ -138,16 +140,58 @@ class Handler(BaseHTTPRequestHandler):
         log.info("http", rid=getattr(self, "_rid", "-"), method=self.command, path=path,
                  status=code, ms=elapsed, actor=getattr(self, "_actor", None))
 
-    def _body(self):
+    def _content_length(self):
         try:
-            length = int(self.headers.get("Content-Length") or 0)
+            return max(0, int(self.headers.get("Content-Length") or 0))
         except (TypeError, ValueError):
-            length = 0
+            return 0
+
+    def _read_body(self, keep):
+        """读掉请求体，最多留下 keep 字节。
+
+        HTTP/1.1 的连接会复用。没读走的字节不会消失，会留在 socket 里，
+        被当成下一条请求的开头：实测退出登录后紧跟的 `GET /login` 会读成
+        `{}GET /login`，接着回一张 501 错误页。所以每个 POST 的请求体
+        要么解析它，要么读掉它——`do_POST` 收尾统一兜底。
+        """
+        if self._body_read:
+            return self._body_bytes
+        self._body_read = True
+        length = self._content_length()
+        if length > 16 * 1024 * 1024:
+            # 大到不值得陪着读完：关掉连接，别让残留字节污染下一条请求。
+            self.close_connection = True
+            return b""
+        left = length
+        buf = bytearray()
+        while left > 0:
+            chunk = self.rfile.read(min(65536, left))
+            if not chunk:
+                break
+            left -= len(chunk)
+            room = keep - len(buf)
+            if room > 0:
+                buf.extend(chunk[:room])
+        self._body_bytes = bytes(buf)
+        if left > 0:
+            # 客户端没发全声明的长度，这条连接不能再用。
+            self.close_connection = True
+        return self._body_bytes
+
+    def _drain_body(self):
+        try:
+            self._read_body(0)
+        except (OSError, ValueError):
+            self.close_connection = True
+
+    def _body(self):
+        length = self._content_length()
         if length <= 0:
             return {}
         if length > 2 * 1024 * 1024:
+            self._drain_body()
             raise ApiError(413, "请求体太大")
-        raw = self.rfile.read(length)
+        raw = self._read_body(2 * 1024 * 1024)
         try:
             data = json.loads(raw or b"{}")
         except ValueError:
@@ -380,6 +424,10 @@ class Handler(BaseHTTPRequestHandler):
         except Exception:
             traceback.print_exc()
             return self._json(500, {"ok": False, "error": "服务器内部错误"})
+        finally:
+            # 不管上面走哪条路（包括 401/403/400 提前返回），请求体都要读干净，
+            # 否则残留字节会被 keep-alive 当成下一条请求，回一张 501 错误页。
+            self._drain_body()
 
     def _api_post(self, path, who):
         ip = self.client_address[0] if self.client_address else ""
@@ -664,21 +712,13 @@ class Handler(BaseHTTPRequestHandler):
     def _asr(self, who):
         if who["role"] not in ("nurse", "relief", "elder"):
             raise ApiError(403, "这个端不能用语音接口")
-        try:
-            length = int(self.headers.get("Content-Length") or 0)
-        except (TypeError, ValueError):
-            length = 0
+        length = self._content_length()
         if length <= 0:
             raise ApiError(400, "空的音频")
         if length > 8 * 1024 * 1024:
-            left = length
-            while left > 0:
-                chunk = self.rfile.read(min(65536, left))
-                if not chunk:
-                    break
-                left -= len(chunk)
+            self._drain_body()
             raise ApiError(413, "音频超过 8MB，说短一点")
-        audio = self.rfile.read(length)
+        audio = self._read_body(8 * 1024 * 1024)
         if not asr.backend():
             return self._json(200, {"ok": False, "error": "语音未配置，请改用键盘输入"})
         try:
