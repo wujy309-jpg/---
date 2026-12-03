@@ -22,6 +22,7 @@ from urllib.parse import urlparse, parse_qs
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import config                                   # noqa: E402
 import roles                                    # noqa: E402
+import outbox                                   # noqa: E402
 import session as session_store                 # noqa: E402
 from obs import log                             # noqa: E402
 from domain import state                        # noqa: E402
@@ -43,7 +44,7 @@ CTYPE = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8",
          ".js": "application/javascript; charset=utf-8", ".json": "application/json",
          ".svg": "image/svg+xml", ".png": "image/png"}
 
-_LOCK = threading.RLock()
+_LOCK = state.LOCK
 
 LANDING = """<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -248,12 +249,13 @@ class Handler(BaseHTTPRequestHandler):
                     "sessions": state.STATE["sessions"],
                     "handovers": state.STATE["handovers"],
                     "confirmed": state.STATE["confirmed"],
+                    "outbox": state.STATE["outbox"],
                     "activeBed": state.STATE["activeBed"],
                 }})
         if path == "/api/health":
             from domain import llm as _llm
             return self._json(200, {"ok": True, "llm": _llm.available(), "model": _llm.MODEL,
-                                    "asr": asr.describe()})
+                                    "asr": asr.describe(), "outbox": outbox.describe()})
         if path.startswith("/api/"):
             return self._json(404, {"ok": False, "error": "no such endpoint"})
         if path.endswith("/") or os.path.splitext(path)[1] == "":
@@ -343,6 +345,15 @@ class Handler(BaseHTTPRequestHandler):
                 pre = state.prepare((data.get("text") or "").strip())
             except Exception:
                 pre = None
+        # 发件箱重发：这是控制台的动作，不落在 state 里（投递不是领域状态）
+        if action == "outbox.retry":
+            try:
+                with _LOCK:
+                    outbox.retry(int(data.get("id", -1)))
+                return self._json(200, {"ok": True, "outbox": outbox.describe()})
+            except ValueError as exc:
+                return self._json(400, {"ok": False, "error": str(exc)})
+
         try:
             with _LOCK:
                 state.apply(actor["role"], actor["name"], action, data, pre=pre,
@@ -360,6 +371,7 @@ class Handler(BaseHTTPRequestHandler):
 if __name__ == "__main__":
     state.boot()
     session_store.init()
+    outbox.start()
     srv = ThreadingHTTPServer((config.HOST, PORT), Handler)
     log.info("server.start", host=config.HOST, port=PORT, config=config.describe())
     sys.stderr.write("\n接班 v2  →  http://127.0.0.1:%d/   （入口页，四个端都在上面）\n" % PORT)
@@ -367,4 +379,5 @@ if __name__ == "__main__":
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
+        outbox.stop()
         log.info("server.stop")

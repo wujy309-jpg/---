@@ -98,6 +98,12 @@ STATE = {}
 # 「我妈今天怎么样」「我该做什么」。所以只在这几件事上发：
 #   交接单生成、与档案冲突的自述（要她确认）、探视时间被改、护士处理了呼叫/用药。
 def notify(kind, bed, title, body):
+    """「该通知她」的唯一入口。
+
+    做两件事：给 App 的实时通道留一条（/api/notify），给发件箱留一条
+    （短信/服务号等外部通道由 outbox.py 投递）。发送是异步的——一次交班
+    不该等短信网关。
+    """
     if not bed:
         return
     seq = int(STATE.get("notifySeq") or 0) + 1
@@ -105,6 +111,17 @@ def notify(kind, bed, title, body):
     STATE.setdefault("notify", []).append({
         "id": seq, "bed": bed, "kind": kind, "title": title, "body": body,
         "at": stamp(), "atISO": stamp_iso(),
+    })
+
+    contact = (seed.CONTACTS or {}).get(bed) or {}
+    who = ("%s %s" % (contact.get("name", ""), contact.get("phone", ""))).strip() or "家属"
+    out_id = int(STATE.get("outboxSeq") or 0) + 1
+    STATE["outboxSeq"] = out_id
+    STATE.setdefault("outbox", []).append({
+        "id": out_id, "bed": bed, "kind": kind, "title": title, "body": body,
+        "to": who, "channel": config.OUTBOX_CHANNEL,
+        "status": "queued", "attempts": 0, "error": None,
+        "at": stamp(), "atISO": stamp_iso(), "sentAt": None, "sentLabel": None,
     })
 
 
@@ -118,6 +135,9 @@ def notify_for(bed, after=0):
 # 客户端不发 WebSocket，也不轮询全量状态：它们带着自己看到的版本号来问
 # /api/wait?rev=N，服务端把请求挂住，直到真的有变化才回答。一次改动的成本
 # 是一个条件变量唤醒，不是每台设备每秒一次全量拉取。
+# 状态写锁。HTTP 请求和通知投递线程共用它——两把锁等于两个真相。
+LOCK = threading.RLock()
+
 _REV = {"n": 0}
 _COND = threading.Condition()
 
@@ -317,6 +337,8 @@ def fresh():
         "audit": [],
         "notify": [],
         "notifySeq": 0,
+        "outbox": [],
+        "outboxSeq": 0,
     }
 
 
@@ -349,6 +371,8 @@ def boot():
         STATE["family"]["open"] = False
         STATE.setdefault("notify", [])
         STATE.setdefault("notifySeq", 0)
+        STATE.setdefault("outbox", [])
+        STATE.setdefault("outboxSeq", 0)
     else:
         STATE.update(fresh())
     _rebind()

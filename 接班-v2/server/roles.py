@@ -56,7 +56,7 @@ ALLOWED = {
     "admin":   set(),
     # 演示控制台可以「代演」产品里的动作（见 resolve_actor），但权限仍按被代演的角色算。
     # 它自己只多一个 reset。
-    "console": {"reset"},
+    "console": {"reset", "outbox.retry"},
 }
 
 

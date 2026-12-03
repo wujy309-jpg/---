@@ -79,6 +79,35 @@ debug 签名，只能侧载；上架要换 release keystore、补隐私政策与
   各要一套 SDK 和应用登记。真要做「被杀也能到」的穿透级推送，这是下一步；
 - 被「强行停止」或被厂商省电策略杀进程后连接会断，重新打开 App 才恢复。
 
+### 发件箱与外部通道（短信 / 服务号在这里接）
+
+App 推送只在手机上的 App 活着时有效。要让家属「一定收得到」，得走一条外部通道。
+服务端为此留了一个发件箱：
+
+- `notify()` 是唯一出口：该通知谁、说什么，落一条投递记录就返回；
+- 真正的发送在后台线程做，**不阻塞交班**；失败按次数退避重试，到上限标 `failed`；
+- 通道是一个接口，默认 `console`（只记录、不发出）；`webhook` 是通用出口，
+  短信网关、微信服务号、企业微信机器人都能用一段二十行的中转接上：
+
+```bash
+OUTBOX_CHANNEL=webhook
+OUTBOX_WEBHOOK=https://your-gateway.example/send
+OUTBOX_WEBHOOK_TOKEN=...
+```
+
+webhook 收到的是：
+
+```json
+{"to":"女儿 138****6721","title":"3 床 · 王秀兰 的交接单生成了",
+ "body":"咳嗽；痰偏黄。","kind":"handover","bed":3,"id":1}
+```
+
+控制台的「真相源」里能看到每一条：渠道、收件人、状态（queued / sent / failed）、
+失败原因、重试次数，失败或想补发时点「重发」。
+
+投递语义是**至少一次**：网关超时但实际已发出时可能重复。真接短信时要带幂等键
+（`id` 就是），由网关去重。
+
 ---
 
 ## 四个端
@@ -108,7 +137,7 @@ debug 签名，只能侧载；上架要换 release keystore、补隐私政策与
 | `NURSE_SAY` / `ELDER_SCRIPT` 台词住在 `domain/state.py`；空输入会用台词兜住，kiosk 按钮播放脚本 | 台词只有一个地方：演示控制台。空输入返回 400。老人端的"按住说话"没配语音就明说没配，不产生任何记录 |
 | token 在每一个 API 的 URL 里（`?t=nurse-li`），进日志、进 Referer、进截图 | 设备凭证只在打开页面时用一次 → 换成服务端会话 id → 存 `sessionStorage`（按标签页隔离）→ 之后走 `Authorization: Bearer`。接口拒绝 URL 凭证 |
 | 密钥散在 llm / asr 两个模块读；规则层里还藏着一个没人用的模型客户端（变量写错就 500） | 环境变量只在 `server/config.py` 读；模型只剩 `domain/agent.py → domain/llm.py` 一条路；规则层不持有任何网络能力（有测试盯着） |
-| 无 CI、无依赖清单、无部署方式；验收物是截图 | `make check` = 59 条测试 + 44 项 e2e；GitHub Actions 跑测试、e2e、镜像构建与容器健康检查 |
+| 无 CI、无依赖清单、无部署方式；验收物是截图 | `make check` = 66 条测试 + 49 项 e2e；GitHub Actions 跑测试、e2e、镜像构建与容器健康检查 |
 | 名册、当天护理记录混着全院的流水发给家属端 | 护理记录带床号，家属端只拿到自己那一位；名册来自 `server/seed/`，换一家机构不用改 domain |
 | 四个端各看各的，家属改了探视要等刷新 | 服务端推送：一端改了，其余端 1 秒内自己变（长轮询，无需 WebSocket） |
 | 家属端只能开网页 | 同一份页面加了 Android 外壳：`android/` 里离线构建，模拟器实测可装可跑 |
@@ -240,6 +269,10 @@ CI（`.github/workflows/ci.yml`）跑三件事：测试、e2e、镜像构建 + �
 | `ASR_PROVIDER` | `auto` | `auto / local / openai / off` |
 | `ASR_BASE_URL` / `ASR_API_KEY` / `ASR_MODEL` | 空 | 云转写 |
 | `WHISPER_BIN` / `WHISPER_MODEL` / `WHISPER_FW_DIR` | 见 `setup-voice.sh` | 本地转写 |
+| `OUTBOX_CHANNEL` | `console` | 通知通道：`console`（只记录）/ `webhook` |
+| `OUTBOX_WEBHOOK` | 空 | webhook 地址；短信/服务号中转 |
+| `OUTBOX_WEBHOOK_TOKEN` | 空 | 可选，发给中转的 Bearer |
+| `OUTBOX_RETRIES` | `3` | 投递失败重试次数 |
 | `JB_LOG` | 按是否 TTY | `json / text / off` |
 
 ---
@@ -260,6 +293,8 @@ CI（`.github/workflows/ci.yml`）跑三件事：测试、e2e、镜像构建 + �
    `setup-voice.sh` 是给演示机用的，不是部署脚本。
 7. **没有离线缓存**。断网时 kiosk 会停在最后一次拉到的画面，不排队、不补传。
 8. **无导出**。交接单没有 PDF/打印，审计没有批量导出接口。
-9. **没有压力测试**。并发假设是"一层楼十几台设备"，没有做过量化验证。
+9. **外部通道只到 webhook**。短信/服务号的具体适配（签名、模板、幂等去重）要由那端
+   完成；服务端只保证「该发的都记下来、发失败能看见、能重发」。
+10. **没有压力测试**。并发假设是"一层楼十几台设备"，没有做过量化验证。
 
 这些不是待办列表的装饰——每一条都对应一个现在会被问到的问题。

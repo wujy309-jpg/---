@@ -64,6 +64,14 @@ LLM_KEY = _first("DEEPSEEK_API_KEY", "OPENAI_API_KEY")
 LLM_MODEL = env("LLM_MODEL", "deepseek-chat")
 LLM_TIMEOUT = int_env("LLM_TIMEOUT", 30)
 
+# ── 通知通道（outbox.py）──
+# console = 只记录、不发送（默认，演示与内网用）
+# webhook = 把通知 POST 给一个中转地址，短信/服务号网关由那 20 行代码转接
+OUTBOX_CHANNEL = env("OUTBOX_CHANNEL", "console").strip().lower()
+OUTBOX_WEBHOOK = env("OUTBOX_WEBHOOK")
+OUTBOX_WEBHOOK_TOKEN = env("OUTBOX_WEBHOOK_TOKEN")
+OUTBOX_RETRIES = int_env("OUTBOX_RETRIES", 3)
+
 # ── 语音（domain/asr.py）──
 ASR_PROVIDER = env("ASR_PROVIDER", "auto").lower()   # auto | local | openai | off
 ASR_BASE = (env("ASR_BASE_URL")).rstrip("/")

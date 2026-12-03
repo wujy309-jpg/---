@@ -230,9 +230,30 @@ def main():
         status, more, _ = client.call("GET", "/api/notify?after=%d&wait=0" % batch["cursor"], sid=fam2)
         check("游标之后没有重复", more["items"] == [], more)
 
+        print("通知发件箱（短信/服务号在这里接）")
+        deadline = time.time() + 6
+        delivered = None
+        while time.time() < deadline:
+            status, raw, _ = client.call("GET", "/api/inspect", sid=console_sid)
+            rows = [o for o in raw["raw"].get("outbox", []) if o.get("kind") == "handover"]
+            if rows and rows[0].get("status") == "sent":
+                delivered = rows[0]
+                break
+            time.sleep(0.2)
+        check("交接通知进了发件箱并投递", delivered is not None, delivered)
+        check("发件箱记了通道与收件人",
+              delivered and delivered["channel"] == "console" and "138" in delivered["to"], delivered)
+        status, data, _ = client.call("POST", "/api/act",
+                                      {"action": "outbox.retry", "id": 1}, sid=console_sid)
+        check("控制台能重发", status == 200, data)
+        status, data, _ = client.call("POST", "/api/act",
+                                      {"action": "outbox.retry", "id": 1}, sid=sid)
+        check("护理端不能重发（403）", status == 403, data)
+
         print("运维面")
-        status, _, headers = client.call("GET", "/api/health")
+        status, health, headers = client.call("GET", "/api/health")
         check("健康检查不需要身份", status == 200)
+        check("健康检查报告发件箱状态", "outbox" in health, health.get("outbox"))
         check("每个响应带 request id", bool(headers.get("X-Request-Id")), headers.get("X-Request-Id"))
         status, data, _ = client.call("GET", "/api/view", sid="bogus")
         check("坏会话 401", status == 401)

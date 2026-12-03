@@ -62,6 +62,14 @@ async function paint() {
       ${list(Object.values(raw.sessions || {}), s =>
         `<div class="row"><span class="k">${esc(s.bedKey)}</span> step ${s.step}${s.draft ? ' <span class="e">[待补录]</span>' : ''}${s.sheet ? ' <span class="e">[已出单]</span>' : ''} · ${esc((s.slots && s.slots.anomaly || []).join('、') || '（空）')}</div>`, '暂无')}
     </section>
+    <section><h3>通知发件箱 outbox（${(raw.outbox || []).length}）</h3>
+      ${list([...(raw.outbox || [])].reverse(), o =>
+        `<div class="row"><span class="t">${esc(o.at)}</span>
+          <span class="k">${esc(o.channel)}</span> → ${esc(o.to)} · ${esc(o.title)}
+          <span class="e">[${esc(o.status)}${o.attempts ? ' · ' + o.attempts + ' 次' : ''}${o.sentLabel ? ' · ' + esc(o.sentLabel) + ' 发出' : ''}]</span>
+          ${o.error ? `<br><span class="e">失败：${esc(o.error)}</span>` : ''}
+          <button class="mini" data-retry="${o.id}">重发</button></div>`, '暂无')}
+    </section>
     <section><h3>待确认 pending（隔离区）</h3>
       ${list(raw.pending, p =>
         `<div class="row"><span class="t">${esc(p.t)}</span>「${esc(p.text)}」 <span class="e">${esc(p.conflict)} · ${esc(p.status)}</span></div>`, '暂无')}
@@ -95,6 +103,15 @@ scriptBox.onclick = async ev => {
     await paint();
   } catch (e) { alert(e.message); }
 };
+
+document.getElementById('feed').addEventListener('click', async ev => {
+  const btn = ev.target.closest('[data-retry]');
+  if (!btn) return;
+  try {
+    await JB.act({ action: 'outbox.retry', id: Number(btn.dataset.retry) });
+    await paint();
+  } catch (e) { alert(e.message); }
+});
 
 paint();
 JB.watch(paint);

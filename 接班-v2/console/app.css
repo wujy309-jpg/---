@@ -46,3 +46,7 @@ h2 { font-size: 14px; letter-spacing: 1px; color: #C9B79A; margin: 0 0 6px; font
   border-radius: 6px; padding: 7px 11px; font: inherit; font-size: 12.5px; cursor: pointer; }
 .script button:hover { background: #2C251E; border-color: #5A4C3A; }
 .script button .w { color: #8DC0A0; margin-right: 8px; }
+
+#feed .mini { margin-left: 8px; background: #2C251E; color: #C9B79A; border: 1px solid #4A4038;
+  border-radius: 4px; padding: 1px 7px; font: inherit; font-size: 11px; cursor: pointer; }
+#feed .mini:hover { background: #3A3128; color: #FFF6EE; }
