@@ -17,8 +17,8 @@ from obs import log
 DEFAULT_TOKENS = {
     "nurse-li":     {"role": "nurse",  "name": "李秀莲", "title": "早班护理员",  "app": "/nurse/"},
     "relief-zhou":  {"role": "relief", "name": "小周",   "title": "夜班替班",    "app": "/nurse/"},
-    "elder-wang":   {"role": "elder",  "name": "王秀兰", "title": "3 床",        "app": "/elder/"},
-    "fam-daughter": {"role": "family", "name": "女儿",   "title": "家属",        "app": "/family/"},
+    "elder-wang":   {"role": "elder",  "name": "王秀兰", "title": "3 床", "bed": 3, "app": "/elder/"},
+    "fam-daughter": {"role": "family", "name": "女儿",   "title": "家属", "bed": 3, "app": "/family/"},
     "boss":         {"role": "admin",  "name": "院长",   "title": "院长",        "app": "/admin/"},
 }
 
@@ -49,7 +49,7 @@ TOKENS = _tokens()
 #   1. nurse.confirm 只给 relief —— 接班的人确认，交班的人不能替对方签字。
 #   2. 交接单的修改（nurse.edit）只给交班的人 —— 那是她口述的东西。
 ALLOWED = {
-    "nurse":   {"nurse.say", "nurse.skip", "nurse.edit", "open.close"},
+    "nurse":   {"nurse.say", "nurse.skip", "nurse.next", "nurse.edit", "open.close"},
     "relief":  {"relief.ask", "nurse.confirm", "open.close"},
     "elder":   {"elder.say", "elder.call"},
     "family":  {"family.change", "family.open", "family.undo", "family.resolve"},

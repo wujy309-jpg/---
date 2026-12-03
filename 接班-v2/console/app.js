@@ -54,6 +54,14 @@ async function paint() {
       ${list(raw.facts, f =>
         `<div class="row"><span class="k">${f.bed} 床</span> ${esc(f.dyn ? '女儿（探视）' : f.text)} <span class="e">${esc(f.src)} · ${esc(f.when)}</span> ${f.badge ? `<span class="e">[${esc(f.badge)}]</span>` : ''}</div>`, '暂无')}
     </section>
+    <section><h3>交接单 handovers（每位一张）</h3>
+      ${list(Object.values(raw.handovers || {}), h =>
+        `<div class="row"><span class="k">${esc(h.bedLabel)}</span> ${h.items3.length} 项 · ${esc(h.by)} ${esc(h.at)}${h.todoMissing ? ' <span class="e">[④ 未确认]</span>' : ''}</div>`, '还没生成')}
+    </section>
+    <section><h3>会话 sessions（正在交的几位）</h3>
+      ${list(Object.values(raw.sessions || {}), s =>
+        `<div class="row"><span class="k">${esc(s.bedKey)}</span> step ${s.step}${s.draft ? ' <span class="e">[待补录]</span>' : ''}${s.sheet ? ' <span class="e">[已出单]</span>' : ''} · ${esc((s.slots && s.slots.anomaly || []).join('、') || '（空）')}</div>`, '暂无')}
+    </section>
     <section><h3>待确认 pending（隔离区）</h3>
       ${list(raw.pending, p =>
         `<div class="row"><span class="t">${esc(p.t)}</span>「${esc(p.text)}」 <span class="e">${esc(p.conflict)} · ${esc(p.status)}</span></div>`, '暂无')}

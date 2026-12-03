@@ -57,6 +57,14 @@ function render() {
 
 function asrReady() { return !!(CAPS.asr && CAPS.asr.ready); }
 
+/* 这句话必须跟着实际后端走：本地识别才说录音不出机器，云服务就直说。 */
+function micNote() {
+  if (!asrReady()) return '语音未配置 · 请用下方输入框';
+  return (CAPS.asr && CAPS.asr.provider === 'local')
+    ? '松手就转写 · 本地识别，录音不出这台机器'
+    : '松手就转写 · 转写走云服务';
+}
+
 /* 顶部待处理：只占一行，完整清单在右边「还没关掉」 */
 function alertStrip() {
   const list = V.alert || [];
@@ -98,7 +106,7 @@ function bindMic() {
       onError: msg => { btn.classList.remove('rec'); flash(msg); }
     });
   } else {
-    btn.onclick = () => doAct({ action: 'nurse.say' });
+    btn.onclick = () => flash('语音未配好，用下面的输入框说；或者在控制台用演示按钮');
   }
 }
 
@@ -118,7 +126,11 @@ function discardTranscript() {
 /* 顶部班次条：四个端里只有护理端需要它——交班是跟班次绑定的事 */
 function shiftBar() {
   const s = V.shift;
-  const state = s.confirmed ? ['已确认接班', 'ok'] : (V.nurse && V.nurse.sheet ? ['已交接', 'warn'] : ['进行中', 'live']);
+  const sum = V.summary || { done: 0, total: 0, remaining: 0 };
+  const state = s.confirmed ? ['已确认接班', 'ok']
+    : (sum.remaining > 0
+      ? [`交接中 ${sum.done}/${sum.total}`, 'live']
+      : ['已交接', 'warn']);
   return `<div class="shiftbar">
     <div class="si"><span class="k">班次</span><b>${esc(s.name)} ${esc(s.from)}–${esc(s.to)}</b></div>
     <div class="si"><span class="k">日期</span><b>${esc(s.date)}</b></div>
@@ -200,7 +212,7 @@ function vNurse() {
       ${shiftBar()}
       <div class="room-head">
         <b>${V.clock}</b><span>${esc(WHO)} · ${esc(V.shift.name)}下班</span>
-        <span class="r">四格已填 ${progress} / 4</span>
+        <span class="r">正在交：${esc(n.bedLabel)} · 四格 ${progress} / 4</span>
       </div>
       <div class="nurse-grid">
         <div class="slots-col">
@@ -225,7 +237,7 @@ function vNurse() {
       <div class="micbar">
         <button class="mic" id="micBtn"><span class="o"></span>${n.step === 0 ? '按住说话' : '按住说话 · 回答'}</button>
         ${n.step === 1 ? `<button class="skip" onclick="doAct({action:'nurse.skip'})">跳过追问</button>` : ''}
-        <span class="micnote">${asrReady() ? '松手就转写 · 本地识别，录音不出这台机器' : '语音未配置 · 点一下 = 按脚本说一句'}</span>
+        <span class="micnote">${micNote()}</span>
       </div>
     </div>
     <div class="nurse-input">
@@ -277,11 +289,18 @@ function vSheet() {
           <ul>${c3}</ul><div class="by">已做：${esc(h.done3)} · ${esc(h.by)} ${esc(h.at)}</div></div>
         ${(() => {
       const cards = [];
-      if (h.ok) cards.push(`<div class="card green ok"><h3>✅ 其余 ${h.ok} 位</h3><div class="by" style="font-size:18px;color:var(--ink)">${h.okNames && h.okNames.length ? esc(h.okNames.map(b => b + ' 床').join(' / ')) + ' · ' : ''}无异常 · ${esc(h.at)} 已确认</div></div>`);
-      if (h.items5.length) cards.push(`<div class="card amber"><h3>🟡 5 床 · 刘秀英</h3><ul>${c5}</ul></div>`);
+      if (h.items5.length) cards.push(`<div class="card amber"><h3>🟡 长期档案</h3><ul>${c5}</ul></div>`);
       return cards.length === 2 ? `<div class="pair">${cards.join('')}</div>` : cards.join('');
     })()}
-        ${h.side && h.side.length ? `<details class="fold" open><summary>另外提到（另起一次交班才能并入）</summary>
+        ${(V.queue && V.queue.length) ? `<div class="card">
+          <h3>⏭ 还有 ${V.queue.length} 位待交</h3>
+          <div class="by">${V.queue.map(q => `${q.bed} 床 ${esc(q.name)} · ${esc(q.status)}`).join(' / ')}</div>
+          <button class="btn" style="margin-top:10px" onclick="doAct({action:'nurse.next'})">交下一位 →</button>
+        </div>` : `<div class="card green ok"><h3>✅ 本班 ${V.residents.length} 位已全部交班</h3>
+          <div class="by">共 ${V.count} 项 · 由接班的人在替班端确认</div></div>`}
+        ${(V.handovers && V.handovers.length) ? `<details class="fold"><summary>本班已交 ${V.handovers.length} 位 · ${V.count} 项</summary>
+          <div style="padding:8px 0">${V.handovers.map(x => `<div class="tl-line">${esc(x.bedLabel)} · ${x.items.length} 项 · ${esc(x.by)} ${esc(x.at)}${x.missing ? ' · <b>④ 未确认</b>' : ''}</div>`).join('')}</div></details>` : ''}
+        ${h.side && h.side.length ? `<details class="fold" open><summary>另外记住的（忌口这类不进四格）</summary>
           <div style="padding:8px 0">${h.side.map(s => `<div class="tl-line">${esc(s)}</div>`).join('')}</div></details>` : ''}
         <details class="fold"><summary>其余 ${V.residents.length} 位今日记录</summary>
           <div style="padding:8px 0">
@@ -314,10 +333,11 @@ function profileHtml(bed) {
 
 function railItem(it) {
   const k = it.k || 'anomaly';
+  const bed = it.bed ? `<b>${esc(it.bed)} 床</b> · ` : '';
   const badge = it.src === 'system' ? '<span class="pill gray">系统建议 · 行为级</span>'
     : k === 'todo' ? '<span class="pill amber">下一班执行</span>'
       : k === 'miss' ? '<span class="pill gray">缺项</span>' : '';
-  return `<li class="${k === 'miss' ? 'miss' : ''}">${esc(it.t)} ${badge}</li>`;
+  return `<li class="${k === 'miss' ? 'miss' : ''}">${bed}${esc(it.t)} ${badge}</li>`;
 }
 
 function vRelief() {
@@ -357,7 +377,7 @@ function vRelief() {
         <aside class="rail">
           ${V.tag ? `<section class="rail-sec"><h4>九防</h4><span class="pill red">🏷 ${esc(V.tag)}</span></section>` : ''}
           <section class="rail-sec">
-            <h4>今晚要看什么${b.hasHandover ? `<span>${esc(b.by)} ${esc(b.at)}</span>` : ''}</h4>
+            <h4>今晚要看什么${b.hasHandover ? `<span>${b.count} 张单 · ${esc(b.by)} ${esc(b.at)}</span>` : ''}</h4>
             ${b.hasHandover
       ? (b.items.length
         ? `<ul class="rail-list">${b.items.slice(0, 8).map(railItem).join('')}</ul>`
@@ -369,7 +389,7 @@ function vRelief() {
             ${!b.hasHandover
       ? `<div class="rail-none">上一班还没生成交接单，现在没有可接的东西。</div>`
       : (c.needed
-        ? `<div class="rail-none" style="color:var(--ink)">这 ${c.count} 项我逐条看过，接。</div>
+        ? `<div class="rail-none" style="color:var(--ink)">这 ${c.count} 项（${(c.beds || []).length ? esc(c.beds.map(x => x + ' 床').join(' / ')) : '整班'}）我逐条看过，接。</div>
                  <button class="btn" style="width:100%;margin-top:8px" onclick="doAct({action:'nurse.confirm',by:'${esc(WHO)}'})">确认接班</button>`
         : `<div class="rail-none">${esc(c.by || '')} 已确认 · ${esc(c.at || '')}${c.seen ? ` · 看到 ${c.seen} 项` : ''}</div>`)}
           </section>

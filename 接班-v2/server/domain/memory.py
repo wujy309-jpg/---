@@ -156,8 +156,11 @@ def save(state):
               o.get("kind"), o.get("resolution"), o.get("closed_at"), o.get("closedLabel"))
              for o in state["open"]],
         )
+        # nurse / handover 是「当前在交的那位」「当前这张交接单」的别名，
+        # 真身分别在 sessions / handovers 里。存两遍就会漂移，所以只存真身。
         blob = json.dumps({k: v for k, v in state.items()
-                           if k not in ("facts", "events", "pending", "audit", "open")},
+                           if k not in ("facts", "events", "pending", "audit", "open",
+                                        "nurse", "handover")},
                           ensure_ascii=False)
         conn.execute("INSERT OR REPLACE INTO session(id, blob) VALUES(1, ?)", (blob,))
         conn.commit()

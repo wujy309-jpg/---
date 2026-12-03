@@ -181,7 +181,8 @@ class Handler(BaseHTTPRequestHandler):
             if not who:
                 return self._json(401, {"ok": False, "error": "设备未授权：会话无效或已过期"})
             with _LOCK:
-                return self._json(200, {"ok": True, "view": state.view_for(who["role"], who["name"])})
+                return self._json(200, {"ok": True,
+                                        "view": state.view_for(who["role"], who["name"], bed=who.get("bed"))})
         if path == "/api/inspect":
             who = self._who()
             if not who:
@@ -198,6 +199,10 @@ class Handler(BaseHTTPRequestHandler):
                     "pending": state.STATE["pending"],
                     "audit": state.STATE["audit"],
                     "open": state.STATE["open"],
+                    "sessions": state.STATE["sessions"],
+                    "handovers": state.STATE["handovers"],
+                    "confirmed": state.STATE["confirmed"],
+                    "activeBed": state.STATE["activeBed"],
                 }})
         if path == "/api/health":
             from domain import llm as _llm
@@ -294,8 +299,9 @@ class Handler(BaseHTTPRequestHandler):
                 pre = None
         try:
             with _LOCK:
-                state.apply(actor["role"], actor["name"], action, data, pre=pre)
-                view = (state.view_for(who["role"], who["name"])
+                state.apply(actor["role"], actor["name"], action, data, pre=pre,
+                            bed=actor.get("bed"))
+                view = (state.view_for(who["role"], who["name"], bed=who.get("bed"))
                         if who["role"] != "console" else None)
             return self._json(200, {"ok": True, "view": view})
         except ValueError as exc:

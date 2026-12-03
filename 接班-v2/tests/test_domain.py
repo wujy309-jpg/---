@@ -117,9 +117,13 @@ class DomainTest(unittest.TestCase):
         self.assertFalse([o for o in state.STATE["open"] if "9 床" in o["text"]])
 
     def test_multi_bed_keeps_first_as_subject(self):
+        """一句话说到两个人：先交第一个，另一个单独排队，信息不丢。"""
         self.say("三床咳得厉害，四床今天不想吃饭")
-        self.assertEqual(state.bed_num(state.STATE["nurse"]["slots"]["bed"]), 3)
-        self.assertTrue(any(s.startswith("4 床") for s in state.STATE["nurse"]["side"]))
+        self.assertEqual(state.bed_num(state.cur()["slots"]["bed"]), 3)
+        other = state.session_for(4)
+        self.assertIsNotNone(other, "4 床应当被排进队列")
+        self.assertTrue(other["draft"])
+        self.assertIn("进食偏少", other["slots"]["anomaly"])
         self.assertIn("4 床", state.STATE["nurse"]["multi"])
 
     def test_diet_note_is_not_flagged_as_multi_subject(self):
@@ -182,8 +186,9 @@ class DomainTest(unittest.TestCase):
         self.say("今晚盯着别让他下床")
         self.finish()
         a = state.view_for("admin", "院长")
-        self.assertTrue(a["handover"]["items"])
-        self.assertTrue(all(i["bed"] == 7 for i in a["handover"]["items"]))
+        self.assertTrue(a["handovers"])
+        self.assertEqual(a["handovers"][0]["bed"], 7)
+        self.assertTrue(a["handovers"][0]["items"])
 
     def test_relief_sees_nine_risk_tag(self):
         self.say("三床痰黄咳得厉害")
@@ -206,8 +211,8 @@ class DomainTest(unittest.TestCase):
         self.say("两小时看一次")
         self.finish()
         state.apply("relief", "小周", "nurse.confirm", {})
-        self.assertEqual(state.STATE["nurse"]["confirmedBy"], "小周")
-        self.assertEqual(state.STATE["nurse"]["seenItems"], state.handover_count())
+        self.assertEqual(state.STATE["confirmed"]["by"], "小周")
+        self.assertEqual(state.STATE["confirmed"]["seenItems"], state.handover_count())
 
     def test_handover_is_editable(self):
         self.say("三床咳得厉害，痰黄")

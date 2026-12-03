@@ -133,6 +133,32 @@ def rule_extract(text):
     }
 
 
+def extract_per_bed(text):
+    """一句话里提到几个人，就分给几个人。
+
+    交接班的真实形态是一段话讲一整班：三床咳、四床不吃饭、五床忌口。
+    以前只处理「第一个床位」，其余进侧栏就没人管了。这里按分句归属，
+    让每个人都能拿到自己的那一格（谁缺什么，后面再追问）。
+    """
+    out = {}
+    for seg in _segments(text):
+        beds = _beds(seg)
+        if not beds:
+            continue
+        bed = beds[0]
+        got = rule_extract(seg)
+        if not (got["anomalies"] or got["done"] or got["todo"] or got["tag"]):
+            continue
+        slot = out.setdefault(bed, {"anomalies": [], "done": None, "todo": None, "tag": None})
+        for a in got["anomalies"]:
+            if a not in slot["anomalies"]:
+                slot["anomalies"].append(a)
+        slot["done"] = slot["done"] or got["done"]
+        slot["todo"] = slot["todo"] or got["todo"]
+        slot["tag"] = slot["tag"] or got["tag"]
+    return out
+
+
 # ── 床边：安全规则层先于模型 ──────────────────────────────────
 GUARD = [
     ("用药", r"两片|几片|吃药|药|剂量|停药|加药"),

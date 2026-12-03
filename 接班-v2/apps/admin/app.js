@@ -17,7 +17,7 @@ const KIND = { risk: '九防', med: '用药', call: '呼叫', pending: '待核�
 
 function render() {
   document.getElementById('clock').textContent = V.clock;
-  const st = V.stats, w = V.ward;
+  const st = V.stats, w = V.ward, sheets = V.handovers || [];
   const conf = `${st.shiftsConfirmed}/${st.shiftsTotal}`;
   document.getElementById('root').innerHTML = `
     <div class="boss-hd">
@@ -38,7 +38,7 @@ function render() {
       <div class="panel">
         <h3>班次 <span>交接链走到哪一步</span></h3>
         ${V.shifts.map(s => `<div class="shift-row">
-          <div class="sr-l"><b>${esc(s.name)}</b><span>${esc(s.who)} · ${esc(s.range)}</span></div>
+          <div class="sr-l"><b>${esc(s.name)}</b><span>${s.who ? esc(s.who) + ' · ' : ''}${esc(s.range)}</span></div>
           <div class="sr-r"><span class="spill ${s.state === '待确认' ? 'warn' : (s.state === '已确认' || s.state === '已交接' ? 'ok' : '')}">${esc(s.state)}</span>${s.at ? `<span class="sr-t">${esc(s.at)}</span>` : ''}</div>
         </div>`).join('')}
       </div>
@@ -63,10 +63,13 @@ function render() {
     </div>
 
     <div class="panel wide">
-      <h3>今日交接了什么 <span>${V.handover ? esc(V.handover.by) + ' · ' + esc(V.handover.at) : '交接单还没生成'}</span></h3>
-      ${V.handover
-      ? `<div class="items">${V.handover.items.map(i => `<span class="item${i.k === 'miss' ? ' miss' : ''}">${i.bed ? esc(i.bed) + ' 床 · ' : ''}${esc(i.text)}</span>`).join('')}</div>`
-      + (V.handover.missing ? '<div class="warn-line">⚠ 有一条「要你跟什么」没交代，接班的人看不到。</div>' : '')
+      <h3>今日交接了什么 <span>${sheets.length} 位 · ${st.count} 项</span></h3>
+      ${sheets.length
+      ? sheets.map(x => `<div style="margin:12px 0 0;padding-top:10px;border-top:1px solid #EFE8DA">
+          <div class="sub" style="margin-bottom:6px"><b>${esc(x.bedLabel)}</b> · ${esc(x.by)} ${esc(x.at)}</div>
+          <div class="items">${x.items.map(i => `<span class="item${i.k === 'miss' ? ' miss' : ''}">${esc(i.text)}</span>`).join('')}</div>
+          ${x.missing ? '<div class="warn-line">⚠ 有一条「要你跟什么」没交代，接班的人看不到。</div>' : ''}
+        </div>`).join('')
       : '<div class="rail-none">今天还没有生成交接单。</div>'}
     </div>
 

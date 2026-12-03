@@ -45,8 +45,10 @@ class ClockTest(unittest.TestCase):
     def test_shift_boundaries(self):
         self.assertEqual(clock.shift_of(self.at("2026-12-03T06:59:00+08:00"))["name"], "夜班")
         self.assertEqual(clock.shift_of(self.at("2026-12-03T07:00:00+08:00"))["name"], "早班")
+        # 16:00–16:30 是交班窗口，仍算早班；16:30 之后才是夜班
         self.assertEqual(clock.shift_of(self.at("2026-12-03T15:59:00+08:00"))["name"], "早班")
-        self.assertEqual(clock.shift_of(self.at("2026-12-03T16:00:00+08:00"))["name"], "夜班")
+        self.assertEqual(clock.shift_of(self.at("2026-12-03T16:20:00+08:00"))["name"], "早班")
+        self.assertEqual(clock.shift_of(self.at("2026-12-03T16:30:00+08:00"))["name"], "夜班")
         self.assertEqual(clock.shift_of(self.at("2026-12-03T23:59:00+08:00"))["name"], "夜班")
 
     def test_midnight_belongs_to_previous_night_shift(self):
@@ -56,6 +58,7 @@ class ClockTest(unittest.TestCase):
         self.assertEqual(late["name"], "夜班")
         self.assertEqual(late["date"], prev["date"])
         self.assertEqual(late["date"], "12/2")
+        self.assertEqual(clock.shift_of(self.at("2026-12-03T16:20:00+08:00"))["handoverAt"], "16:30")
 
     def test_shift_is_parseable_and_carries_offset(self):
         for text in ("2026-12-03T01:30:00+08:00", "2026-12-03T14:09:37+08:00"):
@@ -92,7 +95,7 @@ class ClockTest(unittest.TestCase):
         self.assertEqual(h["by"], "李秀莲", "交接单要记是谁交的")
         # 接班的确认也要留 ISO 时刻
         state.apply("relief", "小周", "nurse.confirm", {})
-        self.assertIsNotNone(clock.parse(state.STATE["nurse"]["confirmedAt"]))
+        self.assertIsNotNone(clock.parse(state.STATE["confirmed"]["atISO"]))
 
     def test_handover_author_follows_the_actor(self):
         """谁在交班，交接单上就是谁。不是写死的人名。"""

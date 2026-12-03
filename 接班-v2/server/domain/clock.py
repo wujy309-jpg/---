@@ -22,8 +22,10 @@ import config
 _WD = "一二三四五六日"
 
 # 两条班次。夜班跨零点，所以「班次的日期」指班次开始那天。
-_MORNING = {"name": "早班", "from": "07:00", "to": "16:00", "handoverTo": "夜班"}
-_NIGHT = {"name": "夜班", "from": "16:00", "to": "07:00", "handoverTo": "早班"}
+# 班次的 to 含交接窗口：早班 16:00 下班，16:00–16:30 是交班时间，
+# 所以 16:30 之前仍算早班——否则「现在谁在岗」会在交班那一刻说不清。
+_MORNING = {"name": "早班", "from": "07:00", "to": "16:30", "handoverTo": "夜班"}
+_NIGHT = {"name": "夜班", "from": "16:30", "to": "07:00", "handoverTo": "早班"}
 
 
 def _tz():
@@ -110,19 +112,22 @@ def date_full(dt):
     return "%s 星期%s" % (date_long(dt), _WD[dt.weekday()])
 
 
-def _span(day, start_h, end_h):
-    start = datetime.datetime.combine(day, datetime.time(start_h, 0)).replace(tzinfo=_tz())
-    end = start + datetime.timedelta(hours=end_h - start_h)
-    return start, end
+def _at(day, hh, mm):
+    return datetime.datetime.combine(day, datetime.time(hh, mm)).replace(tzinfo=_tz())
 
 
 def shift_of(dt):
     """dt 所在班次。凌晨属于前一天的夜班——这是交接班最容易被写错的地方。"""
-    if 7 <= dt.hour < 16:
-        spec, start, end = _MORNING, *_span(dt.date(), 7, 16)
+    t = dt.time()
+    if datetime.time(7, 0) <= t < datetime.time(16, 30):
+        spec = _MORNING
+        start = _at(dt.date(), 7, 0)
+        end = _at(dt.date(), 16, 30)
     else:
-        day = dt.date() if dt.hour >= 16 else dt.date() - datetime.timedelta(days=1)
-        spec, start, end = _NIGHT, *_span(day, 16, 31)
+        spec = _NIGHT
+        day = dt.date() if t >= datetime.time(16, 30) else dt.date() - datetime.timedelta(days=1)
+        start = _at(day, 16, 30)
+        end = _at(day + datetime.timedelta(days=1), 7, 0)
     return {
         "name": spec["name"], "from": spec["from"], "to": spec["to"],
         "handoverTo": spec["handoverTo"],

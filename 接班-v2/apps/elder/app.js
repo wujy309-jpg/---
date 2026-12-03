@@ -10,6 +10,18 @@ let asrOn = false;
 async function probe() {
   try { CAPS = await (await fetch('/api/health')).json(); } catch (e) { }
   asrOn = !!(CAPS.asr && CAPS.asr.ready) && window.Rec && Rec.supported;
+  paintLock();
+}
+
+/* 页脚只能写系统真的做到的事：本地识别才说「录音不出这台机器」 */
+function paintLock() {
+  const el = $('locknote');
+  if (!el) return;
+  const provider = CAPS.asr && CAPS.asr.provider;
+  const tail = provider === 'local' ? '录音不出这台机器'
+    : provider === 'openai' ? '转写走云服务'
+      : '语音未配置';
+  el.textContent = `字号 42px · 语速 0.8x · ${tail}`;
 }
 
 function paintVoice() {
