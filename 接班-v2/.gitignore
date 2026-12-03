@@ -9,3 +9,10 @@ data/
 # 语音模型与依赖（体积大，不随包提交）
 vendor/
 models/
+dist/
+
+# Android 模拟器与构建产物（可再生，不进仓库）
+.avd/
+.emulator/
+.home/
+.tmp/

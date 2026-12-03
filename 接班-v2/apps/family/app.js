@@ -12,7 +12,11 @@ async function load() {
     document.title = `接班 · ${s.session.title}`;
     V = (await JB.view()).view;
     render();
-  } catch (e) { JB.renderAuthError(e); }
+  } catch (e) { JB.renderAuthError(e); return; }
+  // 护理员交了班、换了班、确认了接班——她这边不用刷新页面就能看到
+  JB.watch(async () => {
+    try { V = (await JB.view()).view; render(); } catch (e) { }
+  });
 }
 
 async function act(body) {

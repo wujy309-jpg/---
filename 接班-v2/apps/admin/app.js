@@ -10,7 +10,11 @@ async function load() {
     document.getElementById('who').textContent = s.session.title;
     V = (await JB.view()).view;
     render();
-  } catch (e) { JB.renderAuthError(e); }
+  } catch (e) { JB.renderAuthError(e); return; }
+  // 有人交班、有人关事项——这页是看板，数字要自己动，不能靠刷新
+  JB.watch(async () => {
+    try { V = (await JB.view()).view; render(); } catch (e) { }
+  });
 }
 
 const KIND = { risk: '九防', med: '用药', call: '呼叫', pending: '待核实', task: '遗留' };

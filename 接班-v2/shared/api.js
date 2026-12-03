@@ -68,6 +68,31 @@ window.JB = (function () {
     view: () => j('GET', '/api/view'),
     act: body => j('POST', '/api/act', body),
     inspect: () => j('GET', '/api/inspect'),
+    wait: rev => j('GET', '/api/wait?rev=' + encodeURIComponent(rev)),
+
+    /* 跟着服务端的变化走。长轮询：有改动立刻回来，没改动 20 秒后回来继续等。
+       返回一个停止函数——页面切走时调用，别把连接挂在那里。
+       回调只在「别人改了」时触发；第一次拿到的版本号只用来对齐，不触发渲染。 */
+    watch(onChange) {
+      let rev = 0, stopped = false, failures = 0;
+      (async () => {
+        while (!stopped) {
+          try {
+            const r = await j('GET', '/api/wait?rev=' + encodeURIComponent(rev));
+            if (stopped) break;
+            failures = 0;
+            if (rev === 0) { rev = r.rev; continue; }      // 首帧只对齐
+            if (r.rev !== rev) { rev = r.rev; onChange(); }
+          } catch (e) {
+            if (stopped) break;
+            failures += 1;
+            // 网络断了就退化成慢一点的轮询，别让页面看起来死掉
+            await new Promise(done => setTimeout(done, Math.min(8000, 800 * failures)));
+          }
+        }
+      })();
+      return () => { stopped = true; };
+    },
     logout: async () => { try { await j('POST', '/api/logout'); } catch (e) { } sessionStorage.removeItem(KEY); sid = ''; },
 
     /* 没有身份或身份过期时，页面不该白屏，要说清楚下一步。

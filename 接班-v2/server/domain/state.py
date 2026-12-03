@@ -11,6 +11,8 @@
 """
 import datetime
 import re
+import threading
+import time
 
 import config
 import content
@@ -89,6 +91,36 @@ def next_shift_info():
 
 
 STATE = {}
+
+
+# ─────────────────── 变更通知：四个端共用的「有变化了」 ───────────────────
+# 客户端不发 WebSocket，也不轮询全量状态：它们带着自己看到的版本号来问
+# /api/wait?rev=N，服务端把请求挂住，直到真的有变化才回答。一次改动的成本
+# 是一个条件变量唤醒，不是每台设备每秒一次全量拉取。
+_REV = {"n": 0}
+_COND = threading.Condition()
+
+
+def bump_rev():
+    with _COND:
+        _REV["n"] += 1
+        _COND.notify_all()
+
+
+def current_rev():
+    return _REV["n"]
+
+
+def wait_for_change(since, timeout=20.0):
+    """挂到有变化或超时。返回当前版本号——超时返回原值，客户端据此继续等。"""
+    deadline = time.monotonic() + timeout
+    with _COND:
+        while _REV["n"] == since:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                break
+            _COND.wait(min(left, 1.0))
+        return _REV["n"]
 
 
 # ─────────────────── 在交的人：一位一张四格，不是全局一组 ───────────────────
@@ -271,6 +303,7 @@ def reset():
     STATE.update(fresh())
     _rebind()
     memory.save(STATE)
+    bump_rev()
 
 
 def boot():
@@ -296,6 +329,7 @@ def boot():
     _rebind()
     STATE["nurse"]["just_filled"] = []
     memory.save(STATE)
+    bump_rev()
 
 
 def add_event(etype, text, tag=None, bed=None):
@@ -1395,5 +1429,7 @@ def apply(role, who, action, payload, pre=None, bed=None):
         close_open(payload.get("id"), payload.get("by") or who, payload.get("note"))
     elif action == "reset":
         reset()
+        bump_rev()
         return
     memory.save(STATE)
+    bump_rev()

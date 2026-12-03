@@ -120,6 +120,7 @@ $('mute').addEventListener('click', () => setVoice(!voiceOn));
 (async () => {
   await probe(); bindTalk(); paintVoice();
   await refresh(false);
-  // 对表：护士接了铃、家属改了时间、护士关了事项——她这里都能看到
-  setInterval(() => refresh(true), 5000);
+  // 护士接了铃、家属改了时间、护士关了事项——服务端一有变化这里就亮。
+  // 长轮询本身就是兜底：断网时 watch 内部会退化成慢轮询，不会卡死。
+  JB.watch(() => refresh(true));
 })();

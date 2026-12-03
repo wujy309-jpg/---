@@ -120,6 +120,9 @@ class Handler(BaseHTTPRequestHandler):
         # 静态资源成功不记，否则一条交接流程会刷出几十行噪音；接口和错误一律记。
         if not path.startswith("/api/") and code < 400:
             return
+        # 长轮询每 20 秒一次，全记下来会淹掉真正有用的行。
+        if path == "/api/wait" and code < 400:
+            return
         elapsed = int((time.monotonic() - getattr(self, "_t0", time.monotonic())) * 1000)
         log.info("http", rid=getattr(self, "_rid", "-"),
                  method=self.command, path=path,
@@ -178,6 +181,19 @@ class Handler(BaseHTTPRequestHandler):
             if not who:
                 return self._json(401, {"ok": False, "error": "设备未授权：没有有效会话"})
             return self._json(200, {"ok": True, "session": who})
+        if path == "/api/wait":
+            # 客户端带着自己看到的版本号来挂住。有变化立刻答，没变化 20 秒后答原值。
+            who = self._who()
+            if not who:
+                return self._json(401, {"ok": False, "error": "设备未授权：会话无效或已过期"})
+            from urllib.parse import parse_qs as _parse
+            try:
+                since = int((_parse(urlparse(self.path).query).get("rev") or ["0"])[0])
+            except (TypeError, ValueError):
+                since = 0
+            rev = state.wait_for_change(since, timeout=20)
+            return self._json(200, {"ok": True, "rev": rev})
+
         if path == "/api/view":
             who = self._who()
             if not who:

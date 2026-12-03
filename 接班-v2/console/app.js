@@ -97,4 +97,5 @@ scriptBox.onclick = async ev => {
 };
 
 paint();
-setInterval(paint, 1500);
+JB.watch(paint);
+setInterval(paint, 10000);   // 兜底：长轮询断了也不至于停在旧数据上

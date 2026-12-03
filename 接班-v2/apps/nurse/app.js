@@ -16,7 +16,17 @@ async function load() {
     V = (await JB.view()).view;
     try { CAPS = await (await fetch('/api/health')).json(); } catch (e) { }
     render();
-  } catch (e) { JB.renderAuthError(e); }
+  } catch (e) { JB.renderAuthError(e); return; }
+  // 别的端动了，这一屏跟着动：老人按铃、家属改探视、替班确认接班。
+  // 正在改交接单、正在听写确认、正在输入时不动，免得把手里的东西冲掉。
+  JB.watch(remoteRefresh);
+}
+
+function remoteRefresh() {
+  if (EDIT !== null || pendingText !== null) return;
+  const el = document.activeElement;
+  if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA')) return;
+  JB.view().then(r => { V = r.view; render(); }).catch(() => { });
 }
 
 async function doAct(body) {

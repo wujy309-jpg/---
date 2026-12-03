@@ -14,6 +14,7 @@ import json
 import os
 import socket
 import subprocess
+import threading
 import sys
 import tempfile
 import time
@@ -183,6 +184,37 @@ def main():
         status, view, _ = client.call("GET", "/api/view", sid=admin_sid)
         check("院长端看到已确认", view["view"]["stats"]["confirmed"] is True)
         check("院长端拿到交接单列表", len(view["view"]["handovers"]) == 1)
+
+        print("跨端联动（四个端是同一份状态，不是四份假数据）")
+        fam2 = client.login("fam-daughter")[1]
+        elder2 = client.login("elder-wang")[1]
+        status, data, _ = client.call("POST", "/api/act",
+                                      {"action": "family.change", "raw": "改成周五下午"}, sid=fam2)
+        check("家属能改探视时间", status == 200, data)
+        client.call("POST", "/api/act", {"action": "elder.say", "text": "我妈什么时候来接我"}, sid=elder2)
+        status, ev, _ = client.call("GET", "/api/view", sid=elder2)
+        check("老人端立刻按新时间来答", "周五下午" in (ev["view"]["say"] or ""), ev["view"]["say"])
+
+        # 长轮询：一端改，另一端的等待要在两秒内回来（这是「不是死程序」的判据）
+        status, base, _ = client.call("GET", "/api/wait?rev=0", sid=sid)
+        box = {}
+
+        def waiter():
+            t0 = time.time()
+            got = client.call("GET", "/api/wait?rev=%d" % base["rev"], sid=elder2)
+            box["dt"] = time.time() - t0
+            box["rev"] = got[1].get("rev")
+
+        th = threading.Thread(target=waiter)
+        th.start()
+        time.sleep(0.5)
+        client.call("POST", "/api/act", {"action": "elder.call"}, sid=elder2)
+        th.join(5)
+        check("长轮询在有改动时 2 秒内返回", box.get("dt", 99) < 2 and box.get("rev", 0) > base["rev"], box)
+
+        status, admin_view, _ = client.call("GET", "/api/view", sid=admin_sid)
+        check("院长端看到新增的呼叫事项",
+              any("呼叫护士" in o["text"] for o in admin_view["view"]["open"]))
 
         print("运维面")
         status, _, headers = client.call("GET", "/api/health")
