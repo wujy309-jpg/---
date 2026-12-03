@@ -137,6 +137,16 @@ class OrgTest(unittest.TestCase):
         org.revoke_family(self.org_id, link, "张院长")
         self.assertIsNone(org.family_by_invite("newcode456"))
 
+    def test_invite_requires_a_bed(self):
+        rid = org.create_resident(self.org_id, {"name": "还没分床"}, "张院长")
+        with self.assertRaises(ValueError):
+            org.invite_family(self.org_id, rid, {"name": "家属"}, "nobed12345",
+                              org.now_plus(86400), "张院长")
+
+    def test_removing_unknown_kiosk_is_an_error(self):
+        with self.assertRaises(ValueError):
+            org.remove_kiosk(self.org_id, 9999, "张院长")
+
     def test_contacts_follow_the_bed(self):
         bed = org.create_bed(self.org_id, 3, "103", None, None, "张院长")
         rid = org.create_resident(self.org_id, {"name": "王秀兰", "bed_id": bed}, "张院长")

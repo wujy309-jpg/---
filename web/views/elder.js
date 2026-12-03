@@ -7,7 +7,7 @@ import { esc, fmtTime, bedLabel } from "../lib/dom.js";
 import { Rec } from "../lib/recorder.js";
 
 const NO_BED = "这台设备还没有绑定床位，请联系院长";
-const VOICE_OFF = "语音没配，护士会来";
+const VOICE_OFF = "语音没配，可以用键盘输入";
 const IDLE_SAY = "您想说什么，就按一下";
 const SONG = /《([^》]+)》/;
 
@@ -388,6 +388,7 @@ export function mount(root) {
   }
 
   function sendKb() {
+    if (phase !== "idle") return;
     const text = kbText.trim();
     const input = root.querySelector("#eKbInput");
     if (!text) {

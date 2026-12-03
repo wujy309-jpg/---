@@ -840,6 +840,8 @@ export function mount(root) {
     if (disposed) return;
     if (actDepth > 0) return;
     if (ui.micState !== "idle") return;
+    const active = typeof document !== "undefined" ? document.activeElement : null;
+    if (active && active.tagName === "SELECT") return;
     if (store.isTyping()) return;
     schedule();
   }

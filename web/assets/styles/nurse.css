@@ -359,7 +359,7 @@
 .n-sayform input {
   flex: 1;
   min-width: 0;
-  min-height: 40px;
+  min-height: 42px;
   border: 1px solid var(--line);
   border-radius: 9px;
   background: var(--card);
@@ -370,7 +370,7 @@
 .n-sayform input:focus { border-color: var(--clay); box-shadow: 0 0 0 3px rgba(158, 91, 55, .12); }
 .n-sayform input::placeholder { color: var(--faint); }
 .n-sayform input:disabled { background: var(--paper-2); color: var(--faint); }
-.n-send { min-width: 60px; min-height: 40px; padding: 7px 13px; flex: none; }
+.n-send { min-width: 60px; min-height: 42px; padding: 7px 13px; flex: none; }
 .n-voice { display: flex; align-items: stretch; gap: 8px; margin-top: 7px; }
 .n-mic {
   flex: 1;
@@ -512,8 +512,8 @@
   background: var(--card);
   color: var(--muted);
   border-radius: 6px;
-  min-height: 28px;
-  padding: 1px 7px;
+  min-height: 30px;
+  padding: 1px 8px;
   font-size: 12px;
   line-height: 1.4;
 }
@@ -592,7 +592,7 @@
 .n-open-main { min-width: 0; }
 .n-open-text { font-size: 14px; line-height: 1.55; overflow-wrap: anywhere; }
 .n-open-meta { margin-top: 1px; font-size: 11.5px; line-height: 1.5; color: var(--muted); }
-.n-open-item .btn { align-self: center; min-height: 32px; }
+.n-open-item .btn { align-self: center; min-height: 34px; }
 .n-sec-body > .n-empty { padding: 18px 14px; }
 
 /* 护理记录 */
@@ -623,7 +623,7 @@
   background: var(--paper);
   color: var(--muted);
   border-radius: 999px;
-  padding: 5px 12px;
+  padding: 6px 12px;
   font-size: 12.5px;
   line-height: 1.5;
 }
@@ -708,6 +708,7 @@
   color: var(--faint);
 }
 .n-brief-tag { margin: 0 0 4px; }
+.n-brief-tag .pill { white-space: normal; }
 .n-brief-meta { font-size: 12.5px; color: var(--ink-2); line-height: 1.6; }
 .n-brief-beds { margin-top: 1px; font-size: 12px; color: var(--muted); }
 .n-brief-items {

@@ -602,9 +602,13 @@ def invite_family(org_id, resident_id, data, code, expires_at, actor):
     relation = _norm(data.get("relation"), 20) or "家属"
     with _LOCK:
         with _Tx() as conn:
-            if not conn.execute("SELECT 1 FROM residents WHERE org_id=? AND id=? AND status='in'",
-                                (org_id, resident_id)).fetchone():
+            row = conn.execute(
+                "SELECT bed_id FROM residents WHERE org_id=? AND id=? AND status='in'",
+                (org_id, resident_id)).fetchone()
+            if not row:
                 raise ValueError("没有这位在院老人")
+            if not row["bed_id"]:
+                raise ValueError("这位老人还没有分床，先分床再邀请家属——家属端要按床位看内容")
             cur = conn.execute(
                 "INSERT INTO family_links(org_id, resident_id, name, phone, relation, invite_code,"
                 " invite_expires_at, active, created_at) VALUES(?,?,?,?,?,?,?,1,?)",
@@ -720,6 +724,9 @@ def kiosk(kiosk_id):
 def remove_kiosk(org_id, kiosk_id, actor):
     with _LOCK:
         with _Tx() as conn:
+            if not conn.execute("SELECT 1 FROM kiosks WHERE org_id=? AND id=?",
+                                (org_id, kiosk_id)).fetchone():
+                raise ValueError("没有这台设备")
             conn.execute("UPDATE kiosks SET active=0 WHERE org_id=? AND id=?", (org_id, kiosk_id))
             conn.execute("INSERT INTO admin_audit(at, actor, action, target, detail) VALUES(?,?,?,?,?)",
                          (_now(), actor, "kiosk.remove", "床边设备", "解除设备绑定"))

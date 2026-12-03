@@ -820,7 +820,7 @@ function famCard(r, links) {
           ? links.map((f) => famLinkRow(f, !!r.bed_code)).join("")
           : (r.bed_code
             ? '<div class="a-fam-empty">还没有家属绑定 —— 点「生成邀请」，把链接发给家属（7 天内有效）。</div>'
-            : '<div class="a-fam-empty">分床后才能生成家属邀请。</div>')) +
+            : "")) +
       "</div>" +
     "</div>"
   );
@@ -854,7 +854,7 @@ function famLinkRow(f, canInvite) {
 function kioskTable(kiosks) {
   return (
     '<div class="table-wrap">' +
-      '<table class="tbl a-dense">' +
+      '<table class="tbl a-dense a-kiosk">' +
         "<thead><tr>" +
           "<th>床位</th><th>老人</th><th>设备</th><th>状态</th><th class='a-th-actions'>操作</th>" +
         "</tr></thead>" +
