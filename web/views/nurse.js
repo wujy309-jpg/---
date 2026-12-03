@@ -48,10 +48,15 @@ function pill(label, color) {
 function normItem(raw) {
   if (typeof raw === "string") return { t: raw, k: "anomaly", src: "nurse" };
   if (!raw || typeof raw !== "object") return { t: textOf(raw), k: "note", src: "nurse" };
-  return { t: textOf(raw.t), k: raw.k || "note", src: raw.src || "nurse" };
+  return { t: textOf(raw.t), k: raw.k || "note", src: raw.src || "nurse",
+           by: raw.by || "", byId: raw.byId || "", at: raw.at || "" };
 }
 
 function itemBadge(item) {
+  if (item.src === "补录") {
+    // 事后补的，必须当场标出来：不然下一班以为这是签字时看到的那份。
+    return pill("补录 " + [item.by, item.at].filter(Boolean).join(" "), "clay");
+  }
   if (item.k === "advice") return pill(ITEM_LABEL.advice, "amber");
   if (item.k === "miss") return pill(ITEM_LABEL.miss, "red");
   if (item.k === "todo") return pill(ITEM_LABEL.todo, "amber");
