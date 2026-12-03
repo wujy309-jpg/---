@@ -66,7 +66,7 @@ function render() {
       <h3>今日交接了什么 <span>${V.handover ? esc(V.handover.by) + ' · ' + esc(V.handover.at) : '交接单还没生成'}</span></h3>
       ${V.handover
       ? `<div class="items">${V.handover.items.map(i => `<span class="item${i.k === 'miss' ? ' miss' : ''}">${i.bed ? esc(i.bed) + ' 床 · ' : ''}${esc(i.text)}</span>`).join('')}</div>`
-      + (V.handover.missing ? '<div class="warn-line">⚠ 有一条「要你跟什么」没交代，夜班看不到。</div>' : '')
+      + (V.handover.missing ? '<div class="warn-line">⚠ 有一条「要你跟什么」没交代，接班的人看不到。</div>' : '')
       : '<div class="rail-none">今天还没有生成交接单。</div>'}
     </div>
 

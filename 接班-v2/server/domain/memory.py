@@ -31,6 +31,7 @@ CREATE TABLE IF NOT EXISTS facts (
 CREATE TABLE IF NOT EXISTS events (
   seq   INTEGER PRIMARY KEY AUTOINCREMENT,
   t     TEXT,
+  at    TEXT,
   type  TEXT,
   text  TEXT,
   tag   TEXT
@@ -38,6 +39,7 @@ CREATE TABLE IF NOT EXISTS events (
 CREATE TABLE IF NOT EXISTS pending (
   seq    INTEGER PRIMARY KEY AUTOINCREMENT,
   t      TEXT,
+  at     TEXT,
   text   TEXT,
   who    TEXT,
   conflict TEXT,
@@ -46,6 +48,7 @@ CREATE TABLE IF NOT EXISTS pending (
 CREATE TABLE IF NOT EXISTS audit (
   seq    INTEGER PRIMARY KEY AUTOINCREMENT,
   t      TEXT,
+  at     TEXT,
   who    TEXT,
   target TEXT,
   before_v TEXT,
@@ -58,12 +61,14 @@ CREATE TABLE IF NOT EXISTS open_items (
   reason    TEXT,
   shift     TEXT,
   last_t    TEXT,
+  last_at   TEXT,
   pin       INTEGER DEFAULT 0,
   closed    INTEGER DEFAULT 0,
   by        TEXT,
   kind      TEXT,
   resolution TEXT,
-  closed_at TEXT
+  closed_at TEXT,
+  closed_label TEXT
 );
 CREATE TABLE IF NOT EXISTS session (
   id   INTEGER PRIMARY KEY CHECK (id = 1),
@@ -81,10 +86,18 @@ def connect():
 
 def _migrate(conn):
     """老库补列。只加不删，跑多少次都安全。"""
-    cols = {r["name"] for r in conn.execute("PRAGMA table_info(open_items)")}
-    for name, ddl in (("kind", "TEXT"), ("resolution", "TEXT"), ("closed_at", "TEXT")):
-        if name not in cols:
-            conn.execute("ALTER TABLE open_items ADD COLUMN %s %s" % (name, ddl))
+    def add(table, columns):
+        cols = {r["name"] for r in conn.execute("PRAGMA table_info(%s)" % table)}
+        for name, ddl in columns:
+            if name not in cols:
+                conn.execute("ALTER TABLE %s ADD COLUMN %s %s" % (table, name, ddl))
+
+    # 只加不删，跑多少次都安全。老库的 at 为空 = 当时还没记完整时刻。
+    add("open_items", (("kind", "TEXT"), ("resolution", "TEXT"), ("closed_at", "TEXT"),
+                       ("last_at", "TEXT"), ("closed_label", "TEXT")))
+    add("events", (("at", "TEXT"),))
+    add("pending", (("at", "TEXT"),))
+    add("audit", (("at", "TEXT"),))
 
 
 def init():
@@ -121,25 +134,26 @@ def save(state):
              for f in state["facts"]],
         )
         conn.executemany(
-            "INSERT INTO events(t,type,text,tag) VALUES(?,?,?,?)",
-            [(e.get("t"), e.get("type"), e.get("text"), e.get("tag")) for e in state["events"]],
+            "INSERT INTO events(t,at,type,text,tag) VALUES(?,?,?,?,?)",
+            [(e.get("t"), e.get("at"), e.get("type"), e.get("text"), e.get("tag"))
+             for e in state["events"]],
         )
         conn.executemany(
-            "INSERT INTO pending(t,text,who,conflict,status) VALUES(?,?,?,?,?)",
-            [(p.get("t"), p.get("text"), p.get("who"), p.get("conflict"), p.get("status"))
+            "INSERT INTO pending(t,at,text,who,conflict,status) VALUES(?,?,?,?,?,?)",
+            [(p.get("t"), p.get("at"), p.get("text"), p.get("who"), p.get("conflict"), p.get("status"))
              for p in state["pending"]],
         )
         conn.executemany(
-            "INSERT INTO audit(t,who,target,before_v,after_v,raw) VALUES(?,?,?,?,?,?)",
-            [(a.get("t"), a.get("who"), a.get("target"), a.get("before"), a.get("after"), a.get("raw"))
-             for a in state["audit"]],
+            "INSERT INTO audit(t,at,who,target,before_v,after_v,raw) VALUES(?,?,?,?,?,?,?)",
+            [(a.get("t"), a.get("at"), a.get("who"), a.get("target"), a.get("before"),
+              a.get("after"), a.get("raw")) for a in state["audit"]],
         )
         conn.executemany(
-            "INSERT INTO open_items(id,text,reason,shift,last_t,pin,closed,by,kind,resolution,closed_at)"
-            " VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-            [(o["id"], o.get("text"), o.get("reason"), o.get("shift"), o.get("last"),
+            "INSERT INTO open_items(id,text,reason,shift,last_t,last_at,pin,closed,by,kind,"
+            "resolution,closed_at,closed_label) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            [(o["id"], o.get("text"), o.get("reason"), o.get("shift"), o.get("last"), o.get("lastAt"),
               1 if o.get("pin") else 0, 1 if o.get("closed") else 0, o.get("by"),
-              o.get("kind"), o.get("resolution"), o.get("closed_at"))
+              o.get("kind"), o.get("resolution"), o.get("closed_at"), o.get("closedLabel"))
              for o in state["open"]],
         )
         blob = json.dumps({k: v for k, v in state.items()
@@ -164,19 +178,22 @@ def load():
              "src": r["src"], "when": r["when_at"], "badge": r["badge"], "changed": bool(r["changed"])}
             for r in conn.execute("SELECT * FROM facts ORDER BY rowid")]
         state["events"] = [
-            {"t": r["t"], "type": r["type"], "text": r["text"], "tag": r["tag"]}
+            {"t": r["t"], "at": r["at"], "type": r["type"], "text": r["text"], "tag": r["tag"]}
             for r in conn.execute("SELECT * FROM events ORDER BY seq")]
         state["pending"] = [
-            {"t": r["t"], "text": r["text"], "who": r["who"], "conflict": r["conflict"], "status": r["status"]}
+            {"t": r["t"], "at": r["at"], "text": r["text"], "who": r["who"],
+             "conflict": r["conflict"], "status": r["status"]}
             for r in conn.execute("SELECT * FROM pending ORDER BY seq")]
         state["audit"] = [
-            {"t": r["t"], "who": r["who"], "target": r["target"], "before": r["before_v"],
-             "after": r["after_v"], "raw": r["raw"]}
+            {"t": r["t"], "at": r["at"], "who": r["who"], "target": r["target"],
+             "before": r["before_v"], "after": r["after_v"], "raw": r["raw"]}
             for r in conn.execute("SELECT * FROM audit ORDER BY seq")]
         state["open"] = [
             {"id": r["id"], "text": r["text"], "reason": r["reason"], "shift": r["shift"],
-             "last": r["last_t"], "pin": bool(r["pin"]), "closed": bool(r["closed"]), "by": r["by"],
-             "kind": r["kind"], "resolution": r["resolution"], "closed_at": r["closed_at"]}
+             "last": r["last_t"], "lastAt": r["last_at"], "pin": bool(r["pin"]),
+             "closed": bool(r["closed"]), "by": r["by"], "kind": r["kind"],
+             "resolution": r["resolution"], "closed_at": r["closed_at"],
+             "closedLabel": r["closed_label"]}
             for r in conn.execute("SELECT * FROM open_items ORDER BY rowid")]
         conn.close()
         return state

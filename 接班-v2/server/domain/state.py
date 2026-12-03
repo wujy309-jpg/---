@@ -13,6 +13,7 @@ import datetime
 import re
 
 import config
+from . import clock
 
 from . import engine
 from . import memory
@@ -45,25 +46,55 @@ RESIDENTS = [
 ]
 WARD_BEDS = 32          # 全院床位。名册只有本班 6 位——两个数不是一回事，界面上分开写。
 
-# 演示日：默认取真实日期，需要固定某天时用 JB_DAY=2026-12-13
-def _demo_date():
-    raw = config.JB_DAY
-    if raw:
-        try:
-            return datetime.date.fromisoformat(raw)
-        except ValueError:
-            pass
-    return datetime.date.today()
+# 时间的唯一入口是 domain/clock.py。这里只保留「当前时刻是多少」。
+def clock_dt():
+    """当前业务时刻。读持久化的那一个，读不出来才取系统时间。"""
+    return clock.parse(STATE.get("clock")) or clock.now()
 
 
-TODAY = _demo_date()
-_WD = "一二三四五六日"
-DATE_SHORT = "%d/%d" % (TODAY.month, TODAY.day)
-DATE_LONG = "%d 月 %d 日" % (TODAY.month, TODAY.day)
-DATE_FULL = "%s 星期%s" % (DATE_LONG, _WD[TODAY.weekday()])
+def tick():
+    """推进业务时钟并返回当前时刻。
 
-SHIFT = {"date": DATE_SHORT, "name": "早班", "from": "07:00", "to": "16:00",
-         "staff": "李秀莲", "on_duty": 3, "handover_to": "夜班", "handover_at": "16:30"}
+    真实模式：每次事件都取系统时间，跨零点、跨班次、重启都不需要额外处理。
+    演示模式：返回钉住的时刻，由 bump() 按剧本走。
+    """
+    if clock.demo():
+        return clock_dt()
+    dt = clock.now()
+    STATE["clock"] = clock.iso(dt)
+    return dt
+
+
+def bump(hhmm):
+    """只有演示模式能推时钟。真实模式下是空操作：时间不可能被代码加速。"""
+    if not clock.demo():
+        return
+    cur = clock_dt()
+    target = clock.combine(cur.date(), hhmm)
+    if target > cur:
+        STATE["clock"] = clock.iso(target)
+
+
+def stamp():
+    """显示用的 HH:MM。写日志、写事件时人类要看的就是这个。"""
+    return clock.hhmm(tick())
+
+
+def stamp_iso():
+    return clock.iso(tick())
+
+
+def date_full():
+    return clock.date_full(clock_dt())
+
+
+def shift_info():
+    return clock.shift_of(clock_dt())
+
+
+def next_shift_info():
+    return clock.next_shift_of(clock_dt())
+
 
 # 今日已经发生的事 —— 这是演示用的**种子记录**，进 events 表，走和其它记录一样的路。
 # 不再由视图层直接吐给家属端。
@@ -80,18 +111,26 @@ STATE = {}
 
 
 def _seed_events():
-    return [{"t": x["t"], "type": "护理记录", "text": x["text"], "tag": "care:" + x["k"]} for x in SEED_CARE]
+    """种子记录也走和其它记录一样的路：带 ISO 时刻进 events 表。"""
+    day = clock_dt().date()
+    out = []
+    for x in SEED_CARE:
+        dt = clock.combine(day, x["t"])
+        out.append({"t": clock.hhmm(dt), "at": clock.iso(dt), "type": "护理记录",
+                    "text": x["text"], "tag": "care:" + x["k"]})
+    return out
 
 
 # ─────────────────────────── 初始状态 ───────────────────────────
 def fresh():
     return {
-        "clock": "16:30",
+        "clock": clock.iso(clock.demo_start() or clock.now()),
         "visit": "周三上午",
         "visit_changed": False,
         "nurse": {"step": 0, "dialog": [], "slots": {"bed": None, "anomaly": [], "done": None, "todo": None},
                   "tag": None, "gate": False, "side": [], "skipped": False, "sheet": False,
-                  "confirmed": None, "confirmedBy": None, "seenItems": None,
+                  "confirmed": None, "confirmedAt": None, "confirmedBy": None, "seenItems": None,
+                  "by": None,
                   "just_filled": [], "engine": None, "suggestion": None,
                   "trace": [], "ask": None, "askWhy": None, "multi": []},
         "elder": {"asks": 4, "say": "", "music": False, "ptr": 0, "idle_sec": 0},
@@ -130,6 +169,9 @@ def boot():
         base = fresh()
         base.update(loaded)
         STATE.update(base)
+        # 老库的 clock 是 "21:00" 这种裸时刻，补成完整 ISO（按今天算）
+        if not clock.parse(STATE.get("clock")):
+            STATE["clock"] = clock.iso(clock.combine(datetime.date.today(), STATE.get("clock") or "16:30"))
         # 兼容老库：补齐新字段
         n = STATE["nurse"]
         n.setdefault("confirmedBy", None)
@@ -147,17 +189,15 @@ def boot():
         memory.save(STATE)
 
 
-def bump(t):
-    if t > STATE["clock"]:
-        STATE["clock"] = t
-
-
 def add_event(etype, text, tag=None):
-    STATE["events"].append({"t": STATE["clock"], "type": etype, "text": text, "tag": tag})
+    dt = tick()
+    STATE["events"].append({"t": clock.hhmm(dt), "at": clock.iso(dt),
+                            "type": etype, "text": text, "tag": tag})
 
 
 def add_audit(who, target, before, after, raw):
-    STATE["audit"].append({"t": STATE["clock"], "who": who, "target": target,
+    dt = tick()
+    STATE["audit"].append({"t": clock.hhmm(dt), "at": clock.iso(dt), "who": who, "target": target,
                            "before": before, "after": after, "raw": raw})
 
 
@@ -291,7 +331,7 @@ def change_visit(text, who, badge, event_type):
         if p.get("status") == "待家属确认":
             p["conflict"] = "档案：女儿%s来" % nv
     f = fact("visit")
-    f.update({"src": who, "when": STATE["clock"], "badge": badge, "changed": True})
+    f.update({"src": who, "when": stamp(), "badge": badge, "changed": True})
     add_audit(who, "女儿探视时间", before, nv, text)
     add_event(event_type, "探视时间：%s → %s（事实层更新）%s" % (before, nv, (" · " + note) if note else ""), "审计")
     return {"kind": "changed", "before": before, "after": nv, "note": note}
@@ -300,7 +340,7 @@ def change_visit(text, who, badge, event_type):
 # ─────────────────────────── 1 交班 ───────────────────────────
 def _agent_snapshot():
     """给智能体的只读快照。必须在锁外算，见 app.py 的 prepare。"""
-    return {"clock": STATE["clock"], "facts": list(STATE["facts"]), "events": list(STATE["events"]),
+    return {"clock": stamp(), "facts": list(STATE["facts"]), "events": list(STATE["events"]),
             "pending": list(STATE["pending"]), "slots": dict(STATE["nurse"]["slots"]),
             "visit": STATE["visit"], "guess_bed": bed_num(STATE["nurse"]["slots"].get("bed")),
             "step": STATE["nurse"]["step"] + 1}
@@ -380,10 +420,12 @@ def _clean_todo(text):
     return t.rstrip("。，")
 
 
-def nurse_say(text, ag=None):
+def nurse_say(text, ag=None, who=None):
     n = STATE["nurse"]
     if n["sheet"]:
         return
+    if who:
+        n["by"] = who
     text = (text or "").strip()
 
     if n["step"] == 0:
@@ -433,7 +475,7 @@ def nurse_say(text, ag=None):
                 add_event("沉淀事实", "%d 床 · %s（智能体写入档案）" % (f["bed"], f["text"]), "记忆")
                 STATE["facts"].append({"id": "ag%s" % len(STATE["facts"]), "bed": f["bed"],
                                        "text": f["text"], "dyn": False,
-                                       "src": "交班智能体", "when": "长期 · " + STATE["clock"],
+                                       "src": "交班智能体", "when": "长期 · " + stamp(),
                                        "badge": "", "changed": False})
         for s in n["side"]:
             add_event("交班口述", s)
@@ -441,7 +483,7 @@ def nurse_say(text, ag=None):
             if m:
                 STATE["facts"].append({"id": "side%s" % m.group(1), "bed": int(m.group(1)),
                                        "text": "忌口：" + m.group(2), "dyn": False,
-                                       "src": "护理员 李秀莲", "when": "长期 · " + STATE["clock"],
+                                       "src": "护理员 " + (n.get("by") or ""), "when": "长期 · " + stamp(),
                                        "badge": "", "changed": False})
         n["step"] = 1
         if res.get("ask"):
@@ -525,10 +567,12 @@ def build_handover():
         "okNames": [r["bed"] for r in others],
         "discussed": sorted(discussed),
         "side": list(n["side"]),
-        "by": "李秀莲", "at": STATE["clock"],
+        "by": n.get("by") or "", "at": stamp(), "atISO": stamp_iso(),
     }
-    add_event("无异常确认", "其余 %d 位老人今日无异常 · 护理员 %s 确认" % (len(others), STATE["clock"]), "证据")
-    add_event("交接单生成", "%s 早班 → 夜班 · %d 项 · 本班 %d 位" % (SHIFT["date"], handover_count(), len(RESIDENTS)))
+    add_event("无异常确认", "其余 %d 位老人今日无异常 · 护理员 %s 确认" % (len(others), stamp()), "证据")
+    _sh = shift_info()
+    add_event("交接单生成", "%s %s → %s · %d 项 · 本班 %d 位"
+              % (_sh["date"], _sh["name"], _sh["handoverTo"], handover_count(), len(RESIDENTS)))
     n["sheet"] = True
     n["just_filled"] = []
 
@@ -547,13 +591,14 @@ def confirm_shift(who):
         return
     if not STATE["handover"]:
         raise ValueError("还没有交接单，不能确认")
-    n["confirmed"] = STATE["clock"]
+    n["confirmed"] = stamp()
+    n["confirmedAt"] = stamp_iso()
     n["confirmedBy"] = who
     n["seenItems"] = handover_count()
     add_event("确认接班", "%s 已确认接班 · 交接单 %d 项" % (who, handover_count()), "回执")
 
 
-def edit_handover(index, text):
+def edit_handover(index, text, who=None):
     """交接单逐条改。空文本 = 删除。这是「记忆可修订」的最小实现。"""
     h = STATE["handover"]
     if not h:
@@ -563,7 +608,7 @@ def edit_handover(index, text):
         raise ValueError("没有这一条")
     before = item_text(items[index])
     after = (text or "").strip()
-    who = STATE["nurse"].get("confirmedBy") or "李秀莲"
+    who = who or STATE["nurse"].get("by") or ""
     if not after:
         items.pop(index)
         add_audit(who, "交接单：%s" % before, before, "（已删除）", "")
@@ -588,7 +633,8 @@ def close_open(oid, by, note):
             o["closed"] = True
             o["by"] = by
             o["resolution"] = note or "已处理"
-            o["closed_at"] = STATE["clock"]
+            o["closed_at"] = stamp_iso()
+            o["closedLabel"] = clock.hhmm(clock.parse(o["closed_at"]))
             add_event("关闭未闭合", "%s · 由 %s 关闭（%s）" % (o["text"], by, o["resolution"]))
             add_audit(by, "未闭合：" + o["text"], "未关闭", "已关闭：" + o["resolution"], note)
             return
@@ -599,7 +645,7 @@ def open_risk(text, reason, shift, kind="risk", pin=True):
     if any(o["text"] == text and not o["closed"] for o in STATE["open"]):
         return
     STATE["open"].append({"id": "risk%d" % len(STATE["events"]), "text": text, "reason": reason,
-                          "shift": shift, "last": STATE["clock"], "pin": pin, "closed": False,
+                          "shift": shift, "last": stamp(), "lastAt": stamp_iso(), "pin": pin, "closed": False,
                           "by": None, "kind": kind, "resolution": None, "closed_at": None})
 
 
@@ -644,7 +690,7 @@ def elder_say(text):
     elif re.search(r"女儿.{0,4}(今天|今儿)|(今天|今儿).{0,4}女儿", text):
         reply = "她惦记着您呢。"
         if not any(p["text"] == text for p in STATE["pending"]):
-            STATE["pending"].append({"t": STATE["clock"], "text": text, "who": "王老师（老人自述）",
+            STATE["pending"].append({"t": stamp(), "at": stamp_iso(), "text": text, "who": "王老师（老人自述）",
                                      "conflict": "档案：女儿%s来" % STATE["visit"], "status": "待家属确认"})
             add_event("待确认", "「%s」与档案冲突 → 进隔离区，不当事实用；不确认、不否定" % text, "?")
             open_risk("3 床自述：「%s」" % text, "与档案冲突 · 请家属核一句", "家属确认", kind="pending")
@@ -746,7 +792,7 @@ def family_undo():
     STATE["visit"] = prev
     STATE["visit_changed"] = True
     f = fact("visit")
-    f.update({"src": "家属（撤销）", "when": STATE["clock"], "badge": "已确认", "changed": True})
+    f.update({"src": "家属（撤销）", "when": stamp(), "badge": "已确认", "changed": True})
     add_audit("家属（女儿）", "女儿探视时间", before, prev, "撤销上一次修改")
     add_event("家属撤销", "探视时间：%s → %s（撤销）" % (before, prev), "审计")
     STATE["family"]["prev_visit"] = None
@@ -769,7 +815,8 @@ def family_resolve(index, accept, corrected=None):
             o["closed"] = True
             o["by"] = "家属（女儿）"
             o["resolution"] = "家属已核实"
-            o["closed_at"] = STATE["clock"]
+            o["closed_at"] = stamp_iso()
+            o["closedLabel"] = clock.hhmm(clock.parse(o["closed_at"]))
 
 
 # ───────────────────── 按角色裁剪的视图 ─────────────────────
@@ -882,16 +929,41 @@ def resident_rows():
 
 
 def shift_block():
+    """班次条。它只陈述班次本身的事：哪一班、几点到几点、交给谁、确认了没有。
+
+    在岗人数、排班表这些没有数据源，就不写——写一个数字出去，等于制造一条
+    没人能核对的陈述。
+    """
+    s = shift_info()
+    nxt = next_shift_info()
     n = STATE["nurse"]
     return {
-        "date": SHIFT["date"], "name": SHIFT["name"],
-        "from": SHIFT["from"], "to": SHIFT["to"],
-        "staff": SHIFT["staff"], "onDuty": SHIFT["on_duty"],
-        "handoverTo": SHIFT["handover_to"],
+        "date": s["date"], "dateFull": s["dateFull"],
+        "name": s["name"], "from": s["from"], "to": s["to"],
+        "handoverTo": s["handoverTo"], "handoverAt": s["handoverAt"],
+        "nextName": nxt["name"], "nextFrom": nxt["from"], "nextTo": nxt["to"],
+        "startsAt": s["startsAt"], "endsAt": s["endsAt"],
         "confirmed": bool(n["confirmed"]),
         "confirmedAt": n["confirmed"],
+        "confirmedAtISO": n.get("confirmedAt"),
         "confirmedBy": n.get("confirmedBy"),
     }
+
+
+def _shift_rows():
+    """院长端的交接链：当前班 + 下一班。谁交的、谁接的，只有记录里有才写。"""
+    cur, nxt = shift_info(), next_shift_info()
+    n = STATE["nurse"]
+    h = STATE["handover"]
+    return [
+        {"name": cur["name"], "who": n.get("by") or "",
+         "range": "%s–%s" % (cur["from"], cur["to"]),
+         "state": "已交接" if n["sheet"] else "进行中", "at": (h["at"] if h else None)},
+        {"name": nxt["name"], "who": n.get("confirmedBy") or "",
+         "range": "%s–%s" % (nxt["from"], nxt["to"]),
+         "state": "已确认" if n["confirmed"] else ("待确认" if h else "未开始"),
+         "at": n["confirmed"]},
+    ]
 
 
 def visit_options():
@@ -907,7 +979,7 @@ def view_for(role, who):
         n = STATE["nurse"]
         h = STATE["handover"]
         return {
-            "role": role, "who": who, "clock": STATE["clock"], "date": DATE_FULL,
+            "role": role, "who": who, "clock": stamp(), "clockAt": stamp_iso(), "date": date_full(),
             "shift": shift_block(),
             "residents": resident_rows(),
             "nurse": {"step": n["step"], "dialog": n["dialog"], "slots": n["slots"], "tag": n["tag"],
@@ -929,7 +1001,7 @@ def view_for(role, who):
         h = STATE["handover"]
         n = STATE["nurse"]
         return {
-            "role": role, "who": who, "clock": STATE["clock"], "date": DATE_FULL,
+            "role": role, "who": who, "clock": stamp(), "clockAt": stamp_iso(), "date": date_full(),
             "shift": shift_block(),
             "chat": STATE["relief"]["chat"],
             "profiles": {"3": profile_view(3), "5": profile_view(5)},
@@ -954,7 +1026,7 @@ def view_for(role, who):
         }
 
     if role == "elder":
-        return {"role": role, "who": who, "clock": STATE["clock"], "date": DATE_FULL,
+        return {"role": role, "who": who, "clock": stamp(), "clockAt": stamp_iso(), "date": date_full(),
                 "say": STATE["elder"]["say"], "music": STATE["elder"]["music"],
                 "call": call_state()}
 
@@ -962,14 +1034,18 @@ def view_for(role, who):
         h = STATE["handover"]
         n = STATE["nurse"]
         return {
-            "role": role, "who": who, "clock": STATE["clock"], "date": DATE_FULL,
-            "resident": {"bed": 3, "name": "王秀兰", "date": DATE_FULL,
-                         "asks": STATE["elder"]["asks"], "age": 86},
+            "role": role, "who": who, "clock": stamp(), "clockAt": stamp_iso(), "date": date_full(),
+            "resident": {"bed": 3, "name": resident_name(3) or "", "date": date_full(),
+                         "asks": STATE["elder"]["asks"],
+                         "age": next((r["age"] for r in RESIDENTS if r["bed"] == 3), "")},
             "today": family_today(),
             "watch": family_watch(),
             "timeline": [{"t": e["t"], "text": e["text"], "k": care_kind(e)} for e in care_events()],
-            "staff": {"name": SHIFT["staff"], "shift": "早班 07:00–16:00",
-                      "next": ("夜班 %s 16:30 起" % (n.get("confirmedBy") or "小周"))},
+            "staff": {"name": (n.get("by") or ""),
+                      "shift": "%s %s–%s" % (shift_info()["name"], shift_info()["from"], shift_info()["to"]),
+                      "next": ("%s %s 起%s" % (shift_info()["handoverTo"], shift_info()["handoverAt"],
+                                               (" · " + n["confirmedBy"] + " 已接") if n.get("confirmedBy") else ""))
+                      if n["sheet"] else ""},
             "visit": STATE["visit"], "readback": STATE["family"]["readback"],
             "visitPending": bool(fact("visit") and fact("visit").get("badge") == "待家属确认"),
             "canUndo": bool(STATE["family"].get("prev_visit")),
@@ -991,19 +1067,13 @@ def view_for(role, who):
         for i in h["items5"]:
             items.append({"bed": 5, "text": item_text(i), "k": "fact"})
     return {
-        "role": role, "who": who, "clock": STATE["clock"], "date": DATE_FULL,
+        "role": role, "who": who, "clock": stamp(), "clockAt": stamp_iso(), "date": date_full(),
         "stats": {"residents": len(RESIDENTS), "beds": WARD_BEDS, "count": handover_count(),
                   "open": len(opened), "confirmed": bool(n["confirmed"]),
                   "confirmedBy": n.get("confirmedBy"), "confirmedAt": n["confirmed"],
                   "shiftsTotal": 1, "shiftsConfirmed": 1 if n["confirmed"] else 0},
         "open": opened,
-        "shifts": [
-            {"name": "早班", "who": SHIFT["staff"], "range": "07:00–16:00",
-             "state": "已交接" if n["sheet"] else "进行中", "at": (h["at"] if h else None)},
-            {"name": "夜班", "who": n.get("confirmedBy") or "小周", "range": "16:30–次日 07:00",
-             "state": "已确认" if n["confirmed"] else ("待确认" if h else "未开始"),
-             "at": n["confirmed"]},
-        ],
+        "shifts": _shift_rows(),
         "handover": ({"bed": _hbed_raw(), "by": h["by"], "at": h["at"],
                       "missing": h["todoMissing"], "items": items} if h else None),
         "ward": {"beds": WARD_BEDS, "occupied": WARD_BEDS, "changed": len(changed_beds()),
@@ -1015,13 +1085,13 @@ def view_for(role, who):
 # ─────────────────────────── 动作分发 ───────────────────────────
 def apply(role, who, action, payload, pre=None):
     if action == "nurse.say":
-        nurse_say(payload.get("text"), ag=pre)
+        nurse_say(payload.get("text"), ag=pre, who=who)
     elif action == "nurse.skip":
         nurse_skip()
     elif action == "nurse.confirm":
         confirm_shift(payload.get("by") or who)
     elif action == "nurse.edit":
-        edit_handover(int(payload.get("index", -1)), payload.get("text"))
+        edit_handover(int(payload.get("index", -1)), payload.get("text"), who=who)
     elif action == "elder.say":
         elder_say(payload.get("text"))
     elif action == "elder.call":

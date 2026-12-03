@@ -148,7 +148,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(403, {"ok": False, "error": "只有控制台能看真相源"})
             with _LOCK:
                 return self._json(200, {"ok": True, "raw": {
-                    "clock": state.STATE["clock"],
+                    "clock": state.stamp(),
+                    "clockAt": state.stamp_iso(),
+                    "shift": state.shift_info(),
                     "events": state.STATE["events"],
                     "facts": state.STATE["facts"],
                     "pending": state.STATE["pending"],
