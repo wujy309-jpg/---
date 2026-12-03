@@ -8,6 +8,9 @@ let V = null;
 const QS = new URLSearchParams(location.search);
 const TOKEN = QS.get('t') || 'boss';
 const LEDGER_MODE = QS.get('ledger') === '1';
+/* ?card=roster|items|open|confirm 直接打开某一块明细：
+   院长可以把「未闭合」这一页单独收藏或转给人，不用每次点一遍。 */
+const CARD = QS.get('card');
 
 async function load() {
   try {
@@ -15,6 +18,7 @@ async function load() {
     document.getElementById('who').textContent = s.session.title;
     V = (await JB.view()).view;
     render();
+    if (CARD && DRILL[CARD]) openDrill(CARD);
   } catch (e) { JB.renderAuthError(e); }
 }
 
@@ -69,7 +73,7 @@ function ledger(on) {
   return `<div class="ledger${on ? ' on' : ''}">
     <h1>接班 · 交班记录</h1>
     <div class="lg-meta">
-      <span>日期：${esc(V.date)}</span><span>早班 ${esc(a.range)} · ${esc(a.who)} → ${esc(b.name)}</span>
+      <span>日期：${esc(V.date)}</span><span>白班 ${esc(a.range)} · ${esc(a.who)} → ${esc(b.name)}</span>
       <span>本页生成：${esc(V.clock)}</span>
     </div>
 
@@ -101,7 +105,7 @@ function ledger(on) {
       : '<p>今天还没有关闭记录。</p>'}
 
     <h2>五、交接确认回执</h2>
-    <p>早班：${esc(a.state)}${a.at ? ' · ' + esc(a.at) : ''}。
+    <p>白班：${esc(a.state)}${a.at ? ' · ' + esc(a.at) : ''}。
        夜班：${esc(b.state)}${st.confirmed
       ? ` · ${esc(st.confirmedBy || '')} ${esc(st.confirmedAt || '')} 确认，看到 ${st.seenItems || 0} 项`
       : '（还没人确认）'}。</p>
@@ -135,7 +139,7 @@ function render() {
       <div class="boss-hd">
         <div>
           <h2>今日 · ${esc(V.date)}</h2>
-          <div class="sub">数据来自交接单和未闭合事项，实时算出来。没有折线图，没有趋势。</div>
+          <div class="sub">数据来自交接单和未闭合事项，实时算出来。</div>
         </div>
         <a class="btn-print" style="text-decoration:none" href="?t=${encodeURIComponent(TOKEN)}&ledger=1">看账本</a>
         <button class="btn-print" style="margin-left:0" onclick="window.print()">打印</button>
@@ -144,13 +148,29 @@ function render() {
       ${u.n ? `<div class="urgent">⚠ ${esc(urgentLine)}——已经在「未闭合」最上面标红，关掉时必须写一句怎么处理的。</div>` : ''}
 
       <div class="nums">
-        <div class="num"><div class="v">${st.residents}</div><div class="l">本班在院<span>全院 ${st.beds} 床</span></div></div>
-        <div class="num"><div class="v">${st.count}</div><div class="l">今日交接项<span>本班 ${w.handoverItems ? '已逐条列出' : '还没有交接单'}</span></div></div>
-        <div class="num ${st.open ? 'bad' : 'good'}"><div class="v">${st.open}</div><div class="l">未闭合<span>${u.n ? '其中 ' + u.n + ' 项有人在等' : '都是交班遗留'}</span></div></div>
-        <div class="num ${st.confirmed ? 'good' : 'text'}"><div class="v">${st.confirmed ? '已确认' : '待确认'}</div>
+        <button class="num" type="button" data-card="roster" aria-haspopup="dialog">
+          <div class="v">${st.residents}</div>
+          <div class="l">本班在册<span>本班名册 · 全院 ${st.beds} 张床</span></div>
+          <span class="num-more">看是哪几位 ›</span>
+        </button>
+        <button class="num" type="button" data-card="items" aria-haspopup="dialog">
+          <div class="v">${st.count}</div>
+          <div class="l">今日交接项<span>${w.handoverItems ? '可逐条核对' : '本班还没有交接单'}</span></div>
+          <span class="num-more">看每一条 ›</span>
+        </button>
+        <button class="num ${st.open ? 'bad' : 'good'}" type="button" data-card="open" aria-haspopup="dialog">
+          <div class="v">${st.open}</div>
+          <div class="l">未闭合<span>${u.n ? '其中 ' + u.n + ' 项有人在等'
+        : (st.open ? '都是交班遗留' : '今天没有没关掉的事')}</span></div>
+          <span class="num-more">看怎么没关的 ›</span>
+        </button>
+        <button class="num ${st.confirmed ? 'good' : 'text'}" type="button" data-card="confirm" aria-haspopup="dialog">
+          <div class="v">${st.confirmed ? '已确认' : '待确认'}</div>
           <div class="l">交接确认<span>${st.confirmed
         ? esc(st.confirmedBy || '') + ' ' + esc(st.confirmedAt || '') + (st.seenItems ? ' · 看到 ' + st.seenItems + ' 项' : '')
-        : '接班的人签，交班的人签不了'}</span></div></div>
+        : '接班的人签，交班的人签不了'}</span></div>
+          <span class="num-more">看回执 ›</span>
+        </button>
       </div>
 
       <div class="row2">
@@ -190,10 +210,183 @@ function render() {
         + (V.handover.missing ? '<div class="warn-line">⚠ 有一条「要你跟什么」没交代，夜班看不到。</div>' : '')
         : '<div class="rail-none">今天还没有生成交接单。</div>'}
       </div>
-
-      <div class="note">没有折线图，没有趋势，没有经营报表。就一页，回答一个问题。</div>
     </div>
     ${ledger()}`;
 }
 
+/* ── 四个数字点开：数字背后到底是谁、哪一条 ──
+   院长端只读，所以这里只做一件事——把已经发到前端的行摊开，不新算任何数。
+   每一块都先写口径，再列明细：数字和明细对不上，点开一眼就能发现。 */
+
+const COV = {
+  named: ['具名交接', 'is-named'],
+  verified: ['逐个核对过', 'is-verified'],
+  blanket: ['一句「都正常」带过', 'is-blanket'],
+  side: ['只在侧栏提了一句', 'is-side'],
+  miss: ['这一班没提到', 'is-miss'],
+  none: ['还没有交接单', ''],
+};
+
+const covTag = r => {
+  const c = COV[r.cov] || COV.none;
+  return `<em class="covtag ${c[1]}">${esc(c[0])}</em>`;
+};
+
+function rosterTable(list) {
+  return `<table class="drill-tb">
+    <thead><tr><th style="width:70px">床号</th><th>老人</th><th style="width:200px">这一班的结论</th></tr></thead>
+    <tbody>${list.map(r => `<tr>
+      <td>${esc(r.bed)} 床</td>
+      <td>${esc(r.name)}<span class="drill-note">${esc(r.age)} 岁 · ${esc(r.tag)}</span></td>
+      <td>${covTag(r)}</td></tr>`).join('')}</tbody></table>`;
+}
+
+function drillRoster() {
+  const st = V.stats, list = V.roster || [];
+  if (!list.length) {
+    return {
+      title: '本班在册', sub: `${st.residents} 位 · 全院 ${st.beds} 张床`,
+      body: `<div class="drill-lead">服务端这一版还没把名册发下来（跑的是旧进程）。
+        重启服务后，这里会列出这 ${st.residents} 位到底是谁、这一班各自交到没有。
+        数字本身不算错：${st.residents} 是本班名册人数，${st.beds} 是全院床位。</div>`,
+    };
+  }
+  const bedsTxt = list.map(r => r.bed + ' 床').join(' / ');
+  const lead = `<div class="drill-lead">
+    <b>${st.residents}</b> 位是本班名册上的（${esc(bedsTxt)}）。全院 ${st.beds} 张床，这个班只管其中这几位——
+    所以它是<b>本班人数</b>，不是全院入住人数，也不是此刻在院人数（请假外出、住院转出都不扣）。
+    <br>下面每位的结论是从交接单的覆盖情况推出来的，没被提到的就写「没提到」，不替护理员说「正常」。</div>`;
+  return {
+    title: '本班在册',
+    sub: `${st.residents} 位 · 全院 ${st.beds} 张床`,
+    body: lead + rosterTable(list)
+      + (V.handover
+        ? `<div class="drill-lead" style="margin:14px 0 0">这张表和上面「这一班交全了吗」是同一条数据：
+           具名交接 + 逐个核对 + 一句带过 + 侧栏提到 + 没提到，加起来正好 ${st.residents} 位。</div>`
+        : `<div class="drill-none" style="margin-top:14px">今天还没交班，所以这几位现在都还没有结论。</div>`),
+  };
+}
+
+function drillItems() {
+  const h = V.handover;
+  if (!h) {
+    return {
+      title: '今日交接项', sub: '0 条',
+      body: `<div class="drill-lead">今天还没有生成交接单。这里是 0——<b>不是「今天没事」，是「还没交班」</b>。</div>
+        <div class="drill-none">等白班把交接单交了，这一栏才有数字可核。</div>`,
+    };
+  }
+  const rows = h.items.map(i => `<tr>
+    <td style="width:70px">${i.bed ? esc(i.bed) + ' 床' : '—'}</td>
+    <td>${esc(i.text)}</td>
+    <td style="width:110px">${esc(ITEM[i.k] || '')}</td></tr>`).join('');
+  return {
+    title: '今日交接项', sub: `${h.items.length} 条 · ${h.by} ${h.at} 生成`,
+    body: `<div class="drill-lead">这个数数的是<b>条目</b>，不是人数：同一位老人说了三件事就是三条。
+      「系统建议」是系统按九防加的，不是护理员说的，单独列在来源里。
+      交班后补录的条目也在表里——卡片上的数字就是这张表的行数，对得上。</div>
+      <table class="drill-tb"><thead><tr><th>床号</th><th>内容</th><th>来源</th></tr></thead>
+      <tbody>${rows}</tbody></table>
+      ${h.missing ? '<div class="warn-line" style="margin-top:12px">⚠ 有一条「要你跟什么」没交代，夜班看不到。</div>' : ''}`,
+  };
+}
+
+function drillOpen() {
+  const list = V.open || [], closed = V.closed || [];
+  const openRows = list.map(o => `<tr>
+    <td style="width:84px"><em class="kind k-${esc(o.kind || 'task')}">${esc(KIND[o.kind] || '事项')}</em></td>
+    <td>${esc(o.text)}<span class="drill-note">${esc(o.reason)} · 由${esc(o.shift)}</span></td>
+    <td style="width:130px">${esc(o.last)}</td></tr>`).join('');
+  const closedRows = closed.map(o => `<tr>
+    <td style="width:84px"><em class="kind k-${esc(o.kind || 'task')}">${esc(KIND[o.kind] || '事项')}</em></td>
+    <td>${esc(o.text)}<span class="drill-note">${o.resolution ? '处理结果：' + esc(o.resolution) : '没写处理结果'}</span></td>
+    <td style="width:130px">${esc(o.by || '')}${o.at ? ' · ' + esc(o.at) : ''}</td></tr>`).join('');
+  return {
+    title: '未闭合', sub: `${list.length} 项还开着${closed.length ? ` · ${closed.length} 项今天已关` : ''}`,
+    body: `<div class="drill-lead">只算<b>还没关掉的</b>。关掉时必须写一句怎么处理的，才会移到下面那一节——
+      所以「关了」不等于「消失了」，是留痕。排序按「谁最等不起」：呼叫 &gt; 用药 &gt; 九防 &gt; 待核实 &gt; 遗留。</div>
+      ${list.length
+        ? `<table class="drill-tb"><thead><tr><th>类别</th><th>事项</th><th>上次执行</th></tr></thead><tbody>${openRows}</tbody></table>`
+        : '<div class="drill-none">✓ 今天没有没关掉的事。</div>'}
+      ${closed.length
+        ? `<h4 class="drill-h4">已关闭 · 怎么处理的</h4>
+           <table class="drill-tb"><thead><tr><th>类别</th><th>事项</th><th>关闭人 · 时间</th></tr></thead><tbody>${closedRows}</tbody></table>`
+        : ''}`,
+  };
+}
+
+function drillConfirm() {
+  const st = V.stats, sh = V.shifts || [];
+  const chain = sh.map(s => `<div class="shift-row">
+      <div class="sr-l"><b>${esc(s.name)}</b><span>${esc(s.who)} · ${esc(s.range)}</span></div>
+      <div class="sr-r"><span class="spill ${s.state === '待确认' ? 'warn' : (s.state === '已确认' || s.state === '已交接' ? 'ok' : '')}">${esc(s.state)}</span>${s.at ? `<span class="sr-t">${esc(s.at)}</span>` : ''}</div>
+    </div>`).join('');
+  const receipt = st.confirmed
+    ? `<dl class="drill-kv"><dt>谁签的</dt><dd>${esc(st.confirmedBy || '')}（夜班）</dd>
+        <dt>几点签的</dt><dd>${esc(st.confirmedAt || '')}</dd>
+        <dt>签的时候看到几条</dt><dd>${st.seenItems || 0} 条</dd></dl>`
+    : `<div class="drill-none">还没人签。现在该轮到夜班（小周）签——交班的人签不了。</div>`;
+  return {
+    title: '交接确认',
+    sub: st.confirmed ? `已确认 · ${st.confirmedBy || ''} ${st.confirmedAt || ''}` : '待确认',
+    body: `<div class="drill-lead">回执必须由<b>接班的人</b>签，交班的人不能替对方签字。
+      这在服务端是硬拦的：护理员的 token 调这个动作直接 403，不是前端把按钮藏起来。</div>
+      ${chain}
+      <h4 class="drill-h4">回执</h4>${receipt}
+      <div class="drill-lead" style="margin:14px 0 0">这一条不是流程装饰。出事那天要能拿出四样东西：
+      几点交的、谁交的、谁接了、接的时候看到了几条。</div>`,
+  };
+}
+
+const DRILL = { roster: drillRoster, items: drillItems, open: drillOpen, confirm: drillConfirm };
+let drillFrom = null;
+
+function drillShell() {
+  const el = document.createElement('div');
+  el.id = 'drill';
+  el.className = 'drill';
+  el.hidden = true;
+  el.innerHTML = `<div class="drill-bg"></div>
+    <section class="drill-panel" role="dialog" aria-modal="true" aria-labelledby="drill-t">
+      <header class="drill-hd">
+        <div><h3 id="drill-t"></h3><div class="drill-sub" id="drill-s"></div></div>
+        <button class="drill-x" type="button">关闭</button>
+      </header>
+      <div class="drill-body" id="drill-b"></div>
+    </section>`;
+  document.body.appendChild(el);
+}
+
+function openDrill(key) {
+  const make = DRILL[key];
+  if (!make || !V) return;
+  const c = make();
+  document.getElementById('drill-t').textContent = c.title;
+  document.getElementById('drill-s').innerHTML = c.sub || '';
+  document.getElementById('drill-b').innerHTML = c.body;
+  document.getElementById('drill-b').scrollTop = 0;
+  const el = document.getElementById('drill');
+  el.hidden = false;
+  document.body.classList.add('drill-open');
+  drillFrom = document.activeElement;
+  el.querySelector('.drill-x').focus();
+}
+
+function closeDrill() {
+  const el = document.getElementById('drill');
+  if (!el || el.hidden) return;
+  el.hidden = true;
+  document.body.classList.remove('drill-open');
+  if (drillFrom && drillFrom.focus) drillFrom.focus();
+  drillFrom = null;
+}
+
+document.addEventListener('click', e => {
+  const card = e.target.closest('[data-card]');
+  if (card) { openDrill(card.dataset.card); return; }
+  if (e.target.closest('.drill-x') || e.target.classList.contains('drill-bg')) closeDrill();
+});
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeDrill(); });
+
+drillShell();
 load();

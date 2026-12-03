@@ -64,8 +64,10 @@ DATE_SHORT = "%d/%d" % (TODAY.month, TODAY.day)
 DATE_LONG = "%d 月 %d 日" % (TODAY.month, TODAY.day)
 DATE_FULL = "%s 星期%s" % (DATE_LONG, _WD[TODAY.weekday()])
 
-SHIFT = {"date": DATE_SHORT, "name": "早班", "from": "07:00", "to": "16:00",
-         "staff": "李秀莲", "on_duty": 3, "handover_to": "夜班", "handover_at": "16:30"}
+# 两班对半：白班 07:00–19:00，夜班 19:00–次日 07:00。
+# 交班点在 19:00，所以演示时钟从 18:50 起——她还没下班，交接单在 19:00 前生成。
+SHIFT = {"date": DATE_SHORT, "name": "白班", "from": "07:00", "to": "19:00",
+         "staff": "李秀莲", "on_duty": 3, "handover_to": "夜班", "handover_at": "19:00"}
 
 # 今日已经发生的事 —— 这是演示用的**种子记录**，进 events 表，走和其它记录一样的路。
 # 不再由视图层直接吐给家属端。
@@ -88,7 +90,7 @@ def _seed_events():
 # ─────────────────────────── 初始状态 ───────────────────────────
 def fresh():
     return {
-        "clock": "16:30",
+        "clock": "18:50",
         "visit": "周三上午",
         "visit_changed": False,
         "nurse": {"step": 0, "dialog": [], "slots": {"bed": None, "anomaly": [], "done": None, "todo": None},
@@ -393,7 +395,7 @@ def nurse_say(text, ag=None):
     text = (text or "").strip()
 
     if n["step"] == 0:
-        bump("16:40")
+        bump("18:52")
         uttered = text or NURSE_SAY[0]
         n["dialog"].append({"who": "nurse", "text": uttered})
         res = _understand(uttered, ag)
@@ -502,7 +504,7 @@ def nurse_skip():
 
 def build_handover():
     n = STATE["nurse"]
-    bump("16:42")
+    bump("18:55")
     sl = n["slots"]
     bed = bed_num(sl.get("bed"))
     items3 = []
@@ -535,7 +537,7 @@ def build_handover():
         "by": "李秀莲", "at": STATE["clock"],
     }
     add_event("无异常确认", "其余 %d 位老人今日无异常 · 护理员 %s 确认" % (len(others), STATE["clock"]), "证据")
-    add_event("交接单生成", "%s 早班 → 夜班 · %d 项 · 本班 %d 位" % (SHIFT["date"], handover_count(), len(RESIDENTS)))
+    add_event("交接单生成", "%s %s → 夜班 · %d 项 · 本班 %d 位" % (SHIFT["date"], SHIFT["name"], handover_count(), len(RESIDENTS)))
     n["sheet"] = True
     n["just_filled"] = []
 
@@ -679,12 +681,12 @@ def elder_say(text):
     g = engine.guard(text)
 
     if g["rule"] == "用药":
-        bump("18:20")
+        bump("20:30")
         reply = "这个我不能替您定。我帮您记下来，现在叫护士来跟您确认。"
         add_event("安全闸门", "用药类问题，规则层硬拦（未进入模型）：「%s」" % text, "红线")
         open_risk("3 床问：「%s」" % text, "用药问题 · 需护士确认", "当班护士", kind="med")
     elif g["blocked"]:
-        bump("18:20")
+        bump("20:30")
         reply = "我马上叫护士来，您先别动。"
         add_event("关键词兜底", "老人说「%s」→ 强制触发九防：%s" % (text, g["rule"]), "GB 38600")
         open_risk("3 床 · 床边出现「%s」" % text, "关键词兜底触发 · 请护士到床边", "当班护士", kind="risk")
@@ -701,9 +703,9 @@ def elder_say(text):
     elif re.search(r"接我|什么时候.*来|妈.*(来|接)", text):
         e["asks"] += 1
         if e["asks"] == 5:
-            bump("17:10")
+            bump("19:20")
         elif e["asks"] == 6:
-            bump("17:30")
+            bump("19:40")
         if STATE["visit_changed"]:
             # 不许因为老人问了一句就把全院时钟推到深夜：以前这里 bump("23:40")，
             # 结果床边屏、交接确认时间、院长端全部变成 23:40，而演示其实才下午。
@@ -779,7 +781,7 @@ def family_change(raw):
             if "女儿" in p["text"]:
                 p["status"] = "已核实：以档案为准"
     elif nv:
-        bump("19:00")
+        bump("20:45")
         prev = STATE["visit"]
         res = change_visit(raw, "家属（女儿）", "已确认", "家属更正")
         STATE["family"]["prev_visit"] = prev if res["kind"] == "changed" else None
@@ -949,6 +951,7 @@ def shift_block():
         "from": SHIFT["from"], "to": SHIFT["to"],
         "staff": SHIFT["staff"], "onDuty": SHIFT["on_duty"],
         "handoverTo": SHIFT["handover_to"],
+        "handover_at": SHIFT["handover_at"],
         "confirmed": bool(n["confirmed"]),
         "confirmedAt": n["confirmed"],
         "confirmedBy": n.get("confirmedBy"),
@@ -1030,8 +1033,8 @@ def view_for(role, who):
             "today": family_today(),
             "watch": family_watch(),
             "timeline": [{"t": e["t"], "text": e["text"], "k": care_kind(e)} for e in care_events()],
-            "staff": {"name": SHIFT["staff"], "shift": "早班 07:00–16:00",
-                      "next": ("夜班 %s 16:30 起" % (n.get("confirmedBy") or "小周"))},
+            "staff": {"name": SHIFT["staff"], "shift": "%s %s–%s" % (SHIFT["name"], SHIFT["from"], SHIFT["to"]),
+                      "next": ("夜班 %s 19:00 起" % (n.get("confirmedBy") or "小周"))},
             "visit": STATE["visit"], "readback": STATE["family"]["readback"],
             "visitPending": bool(fact("visit") and fact("visit").get("badge") == "待家属确认"),
             "canUndo": bool(STATE["family"].get("prev_visit")),
@@ -1098,9 +1101,33 @@ def view_for(role, who):
             "by": h["by"], "at": h["at"],
         }
 
+    # 院长点开「本班在册」要看的是：这 6 位到底是哪 6 位、这一班各自交到没有。
+    # 所以给名册，但结论只从交接单的覆盖情况推——**不写「正常」**：
+    # 没被提到就是「没提到」，不替护理员保证她看过。
+    # 边界不变：给身份与结论，不给原始口述、不给待确认原文、不给用药明细。
+    cov_of = {}
+    if coverage:
+        for b in coverage["namedBeds"]:
+            cov_of[b] = ("named", "具名交接")
+        for b in coverage["verifiedBeds"]:
+            cov_of[b] = ("verified", "逐个核对过")
+        for b in coverage["blanketBeds"]:
+            cov_of[b] = ("blanket", "一句「都正常」带过")
+        for b in coverage["sideOnlyBeds"]:
+            cov_of[b] = ("side", "只在侧栏提了一句")
+        for b in coverage["unmentionedBeds"]:
+            cov_of[b] = ("miss", "这一班没提到")
+    roster = [{"bed": r["bed"], "name": r["name"], "age": r["age"], "tag": r["tag"],
+               "cov": cov_of.get(r["bed"], ("none", "还没有交接单"))[0],
+               "covLabel": cov_of.get(r["bed"], ("none", "还没有交接单"))[1]}
+              for r in RESIDENTS]
+
     return {
         "role": role, "who": who, "clock": STATE["clock"], "date": DATE_FULL,
-        "stats": {"residents": len(RESIDENTS), "beds": WARD_BEDS, "count": handover_count(),
+        # count 数的是**下面那份 item 列表的长度**，不是 handover_count()。
+        # 两者差在「交班后补录」：补录会进列表但不进 handover_count，
+        # 于是卡片写 6、点开看到 7 条——数字和明细对不上，院长第一个就会问。
+        "stats": {"residents": len(RESIDENTS), "beds": WARD_BEDS, "count": len(items),
                   "open": len(opened), "confirmed": bool(n["confirmed"]),
                   "confirmedBy": n.get("confirmedBy"), "confirmedAt": n["confirmed"],
                   "seenItems": n.get("seenItems"),
@@ -1117,17 +1144,19 @@ def view_for(role, who):
         # 逐个核对过的名单（带时间）：账本第二节要分「逐个核对」和「一句带过」两行
         "verified": list(n.get("checked") or []),
         "shifts": [
-            {"name": "早班", "who": SHIFT["staff"], "range": "07:00–16:00",
+            {"name": SHIFT["name"], "who": SHIFT["staff"], "range": "%s–%s" % (SHIFT["from"], SHIFT["to"]),
              "state": "已交接" if n["sheet"] else "进行中", "at": (h["at"] if h else None)},
-            {"name": "夜班", "who": n.get("confirmedBy") or "小周", "range": "16:30–次日 07:00",
+            {"name": "夜班", "who": n.get("confirmedBy") or "小周", "range": "19:00–次日 07:00",
              "state": "已确认" if n["confirmed"] else ("待确认" if h else "未开始"),
              "at": n["confirmed"]},
         ],
         "handover": ({"bed": _hbed_raw(), "by": h["by"], "at": h["at"],
                       "missing": h["todoMissing"], "items": items} if h else None),
         "ward": {"beds": WARD_BEDS, "occupied": WARD_BEDS, "changed": len(changed_beds()),
-                 "pending": len(unverified), "handoverItems": handover_count(),
+                 "pending": len(unverified), "handoverItems": len(items),
                  "records": len(care_events()), "shiftResidents": len(RESIDENTS)},
+        # 本班名册 + 这一班每位的结论。院长核对聚合数字时摊开的就是这张表。
+        "roster": roster,
     }
 
 

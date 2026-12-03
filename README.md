@@ -52,7 +52,7 @@ cd 接班-v2 && python3 -m unittest discover -s tests -v
 
 | 入口 | 身份 | 它是什么 |
 |---|---|---|
-| `/nurse/?t=nurse-li` | 李秀莲 · 早班护理员 | 交班：说一段话，生成交接单 |
+| `/nurse/?t=nurse-li` | 李秀莲 · 白班护理员 | 交班：说一段话，生成交接单 |
 | `/nurse/?t=relief-zhou` | 小周 · 夜班替班 | 同一应用换身份：只能问画像和更正 |
 | `/elder/?t=elder-wang` | 3 床 王秀兰 | kiosk，一屏一个按钮 |
 | `/family/?t=fam-daughter` | 女儿 | 微信里点开的链接 |

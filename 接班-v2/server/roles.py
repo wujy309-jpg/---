@@ -8,7 +8,7 @@ token 放 URL 里当然不是生产做法（生产应该是登录态 + JWT + 设
 import os
 
 TOKENS = {
-    "nurse-li":     {"role": "nurse",  "name": "李秀莲", "title": "早班护理员",  "app": "/nurse/"},
+    "nurse-li":     {"role": "nurse",  "name": "李秀莲", "title": "白班护理员",  "app": "/nurse/"},
     "relief-zhou":  {"role": "relief", "name": "小周",   "title": "夜班替班",    "app": "/nurse/"},
     "elder-wang":   {"role": "elder",  "name": "王秀兰", "title": "3 床",        "app": "/elder/"},
     "fam-daughter": {"role": "family", "name": "女儿",   "title": "家属",        "app": "/family/"},

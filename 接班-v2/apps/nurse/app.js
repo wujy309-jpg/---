@@ -27,8 +27,13 @@ async function doAct(body) {
     NOTE_BED = null;
     render();
   } catch (e) {
-    if (e.status === 403) alert('这个身份不能做这件事：' + e.message);
-    else alert(e.message || '出错了');
+    if (e.status === 403) {
+      // 最常见的误操作：在旧标签页里改了地址栏的 t=，但页面没刷新——
+      // 按钮还是上一个身份的画法，请求却带上了新 token，于是 403。
+      alert('这个身份不能做这件事：' + e.message + '\n\n（如果刚改过地址栏里的 t=，按 F5 刷新一次）');
+    } else {
+      alert(e.message || '出错了');
+    }
     render();
   }
 }
@@ -132,7 +137,7 @@ function shiftBar() {
     <div class="si"><span class="k">班次</span><b>${esc(s.name)} ${esc(s.from)}–${esc(s.to)}</b></div>
     <div class="si"><span class="k">日期</span><b>${esc(s.date)}</b></div>
     <div class="si"><span class="k">在岗</span><b>${s.onDuty} 人</b></div>
-    <div class="si"><span class="k">交接给</span><b>${esc(s.handoverTo)} · ${esc(s.handover_at || '16:30')}</b></div>
+    <div class="si"><span class="k">交接给</span><b>${esc(s.handoverTo)} · ${esc(s.handover_at || '19:00')}</b></div>
     <div class="grow"></div>
     <span class="statepill ${state[1]}">${state[0]}</span>
   </div>`;
@@ -209,7 +214,7 @@ function vNurse() {
     <div class="room">
       ${shiftBar()}
       <div class="room-head">
-        <b>${V.clock}</b><span>${esc(WHO)} · 早班下班</span>
+        <b>${V.clock}</b><span>${esc(WHO)} · 白班下班</span>
         <span class="r">四格已填 ${progress} / 4</span>
       </div>
       <div class="nurse-grid">
@@ -319,7 +324,7 @@ function vSheet() {
       ${shiftBar()}
       <div class="room-head"><b>${esc(h.at)}</b><span>${esc(WHO)} → 夜班</span><span class="r">交接单</span></div>
       <div class="sheet">
-        <div class="sh-head"><h2>交接单 ${esc(V.shift.date)} 早班 → 夜班</h2><span>${V.count} 项 · 本班 ${V.residents.length} 位</span></div>
+        <div class="sh-head"><h2>交接单 ${esc(V.shift.date)} 白班 → 夜班</h2><span>${V.count} 项 · 本班 ${V.residents.length} 位</span></div>
         <div class="card red"><h3>🔴 ${esc(h.bedLabel)} ${n.tag ? `<span class="pill red">🏷 ${esc(n.tag)}</span>` : ''}</h3>
           <ul>${c3}</ul><div class="by">已做：${esc(h.done3)} · ${esc(h.by)} ${esc(h.at)}</div></div>
         ${(() => {
@@ -376,7 +381,7 @@ function vRelief() {
     return `<div class="b sys">${esc(m.text)}</div>`;
   }).join('') : `<div class="empty-chat">
       <div class="ec-t">半夜没人可问？问我。</div>
-      <div class="ec-s">每条回答都会告诉你：谁说的、什么时候说的。右边是${b.hasHandover ? ` ${esc(b.by)} ${esc(b.at)} 生成的交接单` : '空的——早班还没交班'}。</div>
+      <div class="ec-s">每条回答都会告诉你：谁说的、什么时候说的。右边是${b.hasHandover ? ` ${esc(b.by)} ${esc(b.at)} 生成的交接单` : '空的——白班还没交班'}。</div>
     </div>`;
 
   const alert = alertStrip();
@@ -410,12 +415,12 @@ function vRelief() {
       ? (b.items.length
         ? `<ul class="rail-list">${b.items.slice(0, 8).map(railItem).join('')}</ul>`
         : `<div class="rail-none">交接单没有条目</div>`)
-      : `<div class="rail-none">早班还没交班。<br>现在看到的只有长期档案。</div>`}
+      : `<div class="rail-none">白班还没交班。<br>现在看到的只有长期档案。</div>`}
           </section>
           <section class="rail-sec">
             <h4>交接确认 <span>${!b.hasHandover ? '等交班' : (c.needed ? '待我确认' : '已完成')}</span></h4>
             ${!b.hasHandover
-      ? `<div class="rail-none">早班还没生成交接单，现在没有可接的东西。</div>`
+      ? `<div class="rail-none">白班还没生成交接单，现在没有可接的东西。</div>`
       : (c.needed
         ? `<div class="rail-none" style="color:var(--ink)">这 ${c.count} 项我逐条看过，接。</div>
                  <button class="btn" style="width:100%;margin-top:8px" onclick="doAct({action:'nurse.confirm',by:'${esc(WHO)}'})">确认接班</button>`

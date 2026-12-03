@@ -118,3 +118,67 @@ body { background: var(--page); display: flex; flex-direction: column; }
 .item.miss { background: var(--red-s); color: var(--red); border-color: #E3B7AE; font-weight: 600; }
 .warn-line { margin-top: 10px; font-size: 13.5px; color: var(--amber); }
 .rail-none { font-size: 13px; color: var(--muted); }
+
+/* ── 四个数字可点：点开看数字背后到底是谁、哪一条 ── */
+.nums > button.num {
+  font: inherit; color: inherit; width: 100%; cursor: pointer;
+  display: block; position: relative; transition: border-color .12s, box-shadow .12s;
+}
+.nums > button.num:hover { border-color: var(--clay); box-shadow: 0 2px 10px rgba(158, 91, 55, .12); }
+.nums > button.num:focus-visible { outline: 3px solid var(--clay); outline-offset: 2px; }
+.num .num-more { display: block; margin-top: 6px; font-size: 12px; color: var(--clay); opacity: .6; }
+.nums > button.num:hover .num-more { opacity: 1; }
+
+/* ── 明细抽屉：右侧滑出，只读摊开，不新算数 ── */
+.drill[hidden] { display: none !important; }
+.drill { position: fixed; inset: 0; z-index: 60; display: flex; justify-content: flex-end; }
+.drill-bg { position: absolute; inset: 0; background: rgba(28, 22, 16, .45); }
+.drill-panel {
+  position: relative; width: min(700px, 94vw); height: 100%; background: var(--card);
+  border-left: 2px solid var(--clay); display: flex; flex-direction: column;
+  box-shadow: -12px 0 40px rgba(0, 0, 0, .18); animation: drill-in .16s ease-out;
+}
+@keyframes drill-in { from { transform: translateX(28px); opacity: .3; } to { transform: none; opacity: 1; } }
+.drill-hd {
+  display: flex; align-items: flex-start; gap: 16px;
+  padding: 18px 22px 14px; border-bottom: 1px solid var(--line);
+}
+.drill-hd h3 { margin: 0 0 3px; font-size: 20px; }
+.drill-sub { font-size: 13.5px; color: var(--muted); }
+.drill-x {
+  margin-left: auto; flex: none; background: var(--card); color: var(--ink);
+  border: 1px solid var(--line); border-radius: 8px; padding: 6px 14px; font: inherit; font-size: 14px;
+}
+.drill-x:hover { background: var(--paper-2); }
+.drill-body { flex: 1; min-height: 0; overflow: auto; padding: 16px 22px 30px; font-size: 14.5px; }
+.drill-lead {
+  font-size: 13.5px; color: var(--ink-2); line-height: 1.75;
+  background: var(--paper-2); border-radius: 10px; padding: 10px 14px; margin-bottom: 14px;
+}
+.drill-tb { width: 100%; border-collapse: collapse; font-size: 14px; }
+.drill-tb th {
+  text-align: left; font-weight: 600; font-size: 12.5px; color: var(--muted);
+  padding: 6px 8px; border-bottom: 1px solid var(--line); white-space: nowrap;
+}
+.drill-tb td { padding: 8px; border-bottom: 1px solid var(--line-2); vertical-align: top; }
+.drill-tb tr:last-child td { border-bottom: 0; }
+.drill-note { display: block; font-size: 11.5px; color: var(--faint); margin-top: 2px; }
+.drill-none { font-size: 15px; color: var(--green); }
+.drill-h4 { margin: 22px 0 8px; font-size: 13px; letter-spacing: 1px; color: var(--muted); }
+.drill-kv { display: grid; grid-template-columns: auto 1fr; gap: 7px 16px; margin: 6px 0 0; font-size: 14.5px; }
+.drill-kv dt { color: var(--muted); }
+.drill-kv dd { margin: 0; font-variant-numeric: tabular-nums; }
+
+/* 交班覆盖：五种结论各一个颜色，跟「这一班交全了吗」的色带同源 */
+.covtag {
+  display: inline-block; font-style: normal; font-size: 12px; padding: 1px 8px;
+  border-radius: 8px; white-space: nowrap; background: var(--paper-2);
+  color: var(--muted); border: 1px solid var(--line);
+}
+.covtag.is-named { background: var(--red-s); color: var(--red); border-color: #E9BEB6; }
+.covtag.is-verified { background: var(--blue-s); color: var(--blue); border-color: #C9D9E7; }
+.covtag.is-blanket { background: var(--green-s); color: var(--green); border-color: #BFD9CB; }
+.covtag.is-side { background: var(--amber-s); color: var(--amber); border-color: #E8CE96; }
+.covtag.is-miss { background: #EFE8DA; color: #4A4038; border-color: #D9CFBF; }
+
+@media print { .drill { display: none !important; } }
