@@ -129,6 +129,13 @@ class DomainTest(unittest.TestCase):
         self.assertEqual(len(risks), 1)
         self.assertIn("跌倒", risks[0]["text"])
 
+    def test_plain_cough_is_an_anomaly_not_a_choking_incident(self):
+        """普通咳嗽/痰黄先记四格，不能一咳就升九防。"""
+        state.apply("nurse", "李秀莲", "nurse.say", {"text": "三床今天咳嗽，痰偏黄"})
+        self.assertFalse([o for o in state.STATE["open"] if "噎食" in (o.get("text") or "")])
+        state.apply("nurse", "李秀莲", "nurse.say", {"text": "四床咳得厉害，痰黏堵住了"})
+        self.assertTrue([o for o in state.STATE["open"] if "噎食" in (o.get("text") or "")])
+
     def test_close_risk_requires_resolution(self):
         self.say("三床痰黄咳得厉害")
         rid = [o for o in state.STATE["open"] if o["kind"] == "risk"][0]["id"]
@@ -138,6 +145,33 @@ class DomainTest(unittest.TestCase):
         item = [o for o in state.STATE["open"] if o["id"] == rid][0]
         self.assertTrue(item["closed"])
         self.assertEqual(item["resolution"], "已看过，痰色转浅")
+
+    def test_elder_timing_question_follows_corrected_visit(self):
+        """问「女儿什么时候来」要按更正后的时间答，不能被「女儿」分支吞掉。"""
+        state.set_visit(3, "周五下午")
+        state.mark_visit_changed(3)
+        state.apply("elder", "王秀兰", "elder.say", {"text": "我女儿什么时候来接我？"}, bed=3)
+        self.assertIn("周五下午", state.view_for("elder", "王秀兰", bed=3)["say"])
+        # 「今天来接我吗」是冲突陈述/疑问，仍进待确认，不承诺
+        before = len(state.STATE["pending"])
+        state.apply("elder", "王秀兰", "elder.say", {"text": "我女儿今天来接我吗？"}, bed=3)
+        self.assertGreater(len(state.STATE["pending"]), before)
+
+    def test_visit_facts_are_unique_per_bed(self):
+        """两位老人各有一条探视事实；主键不能都叫 visit。"""
+        state.ensure_visit_fact(3)
+        state.ensure_visit_fact(4)
+        ids = [f["id"] for f in state.STATE["facts"] if f.get("dyn")]
+        self.assertEqual(len(ids), len(set(ids)), ids)
+        memory.save(state.STATE)      # 真写一次 SQLite，主键冲突会在这里炸
+
+    def test_relief_correction_remembers_the_last_bed(self):
+        """刚问过 3 床，下一句「不对，她女儿周五来」不该再问床号。"""
+        state.relief_ask("3 床晚上怎么盯？", "小周", "x")
+        state.relief_ask("不对，她女儿是周五下午来。", "小周", "x")
+        self.assertEqual(state.visit_of(3), "周五下午")
+        chat = state.relief_state("x")["chat"]
+        self.assertFalse(any(m.get("askBed") for m in chat), chat)
 
     def test_elder_catchall_creates_task(self):
         state.apply("elder", "王秀兰", "elder.say", {"text": "我想上厕所"}, bed=3)

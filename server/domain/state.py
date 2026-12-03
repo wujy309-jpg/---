@@ -428,10 +428,22 @@ def fact(fid, bed=None):
     return None
 
 
+def _visit_fid(bed):
+    return "visit-%d" % bed
+
+
 def ensure_visit_fact(bed):
-    f = fact("visit", bed)
+    # 探视事实是「每位老人一条」，主键必须带床位号。
+    # 上一版所有床都用 id="visit"，第二位老人改探视就会撞 facts 主键。
+    fid = _visit_fid(bed)
+    f = fact(fid, bed)
     if not f:
-        f = {"id": "visit", "bed": bed, "text": None, "dyn": True, "src": "家属",
+        legacy = fact("visit", bed)      # 兼容老库
+        if legacy:
+            legacy["id"] = fid
+            f = legacy
+    if not f:
+        f = {"id": fid, "bed": bed, "text": None, "dyn": True, "src": "家属",
              "when": "长期", "badge": "已确认", "changed": False}
         STATE["facts"].append(f)
     return f
@@ -1074,6 +1086,18 @@ def elder_say(text, bed):
     elif re.search(r"你是不是|你是我", text):
         reply = "我不是您的家人，我是护理站的小助手。我在这陪着您。"
         add_event("身份声明", "老人询问系统身份 → 明示非亲人", bed=bed)
+    elif re.search(r"什么时候|几点|啥时候|多久", text) and re.search(r"女儿|儿子|孩子|家里|接我|来看", text):
+        # “女儿什么时候来”问的是时间，不是“今天来吗”的冲突陈述。
+        # 先按已更正的探视时间回答；没更正过就问护理员，不编一个时间。
+        e["asks"] += 1
+        if visit_changed(bed):
+            reply = visit + "就来。"
+            add_event("床边", "「%s」 · 今日第 %d 次 · 按已更正的探视时间回答" % (text, e["asks"]),
+                      "事实层生效", bed=bed)
+        else:
+            reply = "我帮您问一下护理员，问到了就告诉您。"
+            add_event("床边", "「%s」 · 今日第 %d 次 · 档案未更正，不编时间" % (text, e["asks"]),
+                      "不编造", bed=bed)
     elif re.search(r"女儿|儿子|孩子|家里.{0,4}(来|接)|(今天|今儿).{0,6}(来|接)", text):
         reply = "她惦记着您呢。"
         if not any(p["text"] == text and p.get("bed") == bed for p in STATE["pending"]):
@@ -1126,7 +1150,8 @@ def relief_ask(text, who_name, key):
     r["opened"] = True
     r["chat"].append({"who": "user", "text": text})
     if re.search(r"不对|改成|改为|其实", text):
-        bed = bed_of(text)
+        # 刚聊过 3 床，下一句「不对，她女儿周五来」不该再问一次床号。
+        bed = bed_of(text) or r.get("lastBed")
         if bed is None:
             if len(residents()) == 1:
                 bed = residents()[0]["bed"]
@@ -1137,6 +1162,7 @@ def relief_ask(text, who_name, key):
         if not resident_name(bed):
             r["chat"].append({"who": "sys", "text": "%d 床现在没有在院老人。" % bed})
             return
+        r["lastBed"] = bed
         res = change_visit(text, "%s（更正）" % who_name, "待家属确认", "护理员更正", bed)
         if res["kind"] == "same":
             r["chat"].append({"who": "sys", "text": "档案里已经是「%s」了，不用改。" % res["value"]})
@@ -1148,8 +1174,9 @@ def relief_ask(text, who_name, key):
                               "text": "%s：探视时间从「%s」改为「%s」。%s家属是最终校验源，她的手机上有待确认。"
                                        % (resident_label(bed), res["before"], res["after"], note)})
     else:
-        bed = bed_of(text)
+        bed = bed_of(text) or r.get("lastBed")
         if bed and resident_name(bed):
+            r["lastBed"] = bed
             r["chat"].append({"who": "sys", "profile": bed})
         else:
             r["chat"].append({"who": "sys",
@@ -1464,7 +1491,9 @@ def view_for(role, who, bed=None, key=None):
                       "trace": n.get("trace") or [], "ask": n.get("ask"), "askWhy": n.get("askWhy"),
                       "multi": n.get("multi") or []},
             "handover": STATE["handover"], "handovers": _handovers_rows(), "count": handover_count(),
-            "open": STATE["open"], "alert": [o for o in opened if o["pin"]],
+            "open": STATE["open"],
+            "alert": sorted([o for o in opened if o["pin"]],
+                            key=lambda o: o.get("atISO") or o.get("at") or "", reverse=True),
             "elderAsks": sum(e.get("asks", 0) for e in (STATE.get("elders") or {}).values()),
             "pendingCount": len(STATE["pending"]),
             "summary": {"total": len(residents()),
@@ -1483,7 +1512,9 @@ def view_for(role, who, bed=None, key=None):
             "shift": shift_block(),
             "chat": relief_state(key if key is not None else who)["chat"],
             "profiles": {str(r["bed"]): profile_view(r["bed"]) for r in residents()},
-            "open": STATE["open"], "alert": [o for o in opened if o["pin"]],
+            "open": STATE["open"],
+            "alert": sorted([o for o in opened if o["pin"]],
+                            key=lambda o: o.get("atISO") or o.get("at") or "", reverse=True),
             "tag": tag,
             "brief": {
                 "hasHandover": bool(rows),
@@ -1533,7 +1564,7 @@ def view_for(role, who, bed=None, key=None):
                                                (" · " + conf["by"] + " 已接") if conf.get("by") else ""))
                       if h else ""},
             "visit": visit_of(bed), "readback": fam["readback"],
-            "visitPending": bool(fact("visit", bed) and fact("visit", bed).get("badge") == "待家属确认"),
+            "visitPending": bool(fact(_visit_fid(bed), bed) and fact(_visit_fid(bed), bed).get("badge") == "待家属确认"),
             "canUndo": bool(fam.get("prev_visit")),
             "sheetOpen": fam["open"],
             "options": visit_options(bed),
