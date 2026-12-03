@@ -57,7 +57,7 @@ a.e span{color:#6F6558;font-size:14px}
 .f code{background:#EFE8DA;padding:2px 6px;border-radius:4px}
 </style></head><body><div class="box">
 <h1>接班</h1><p class="s">四个角色，四个入口，一份记忆。每个入口有各自的 token，不能互相打开。</p>
-<a class="e" href="/nurse/?t=nurse-li"><b>护理端 · 交班</b><span>李秀莲 · 早班护理员 → 口述交班、生成交接单</span></a>
+<a class="e" href="/nurse/?t=nurse-li"><b>护理端 · 交班</b><span>李秀莲 · 白班护理员 → 口述交班、生成交接单</span></a>
 <a class="e" href="/nurse/?t=relief-zhou"><b>护理端 · 替班</b><span>小周 · 夜班 → 问画像、确认接班、更正</span></a>
 <a class="e" href="/elder/?t=elder-wang"><b>老人端</b><span>3 床 王秀兰 · 床边 kiosk</span></a>
 <a class="e" href="/family/?t=fam-daughter"><b>家属端</b><span>王老师的女儿 · 微信里点开</span></a>
@@ -216,9 +216,23 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(500, {"ok": False, "error": traceback.format_exc()[-400:]})
 
 
+class Server(ThreadingHTTPServer):
+    """只为两件事存在：关页面时的连接重置不该刷红字，别的异常照常打。"""
+
+    daemon_threads = True
+
+    def handle_error(self, request, client_address):
+        exc = sys.exc_info()[1]
+        if isinstance(exc, (ConnectionResetError, ConnectionAbortedError, BrokenPipeError)):
+            # 浏览器关标签页 / 切页面时一定会发生。现场投屏时刷一屏 Traceback 很难看，
+            # 而且会让人以为是系统崩了——它不是。
+            return
+        super().handle_error(request, client_address)
+
+
 if __name__ == "__main__":
     state.boot()
-    srv = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
+    srv = Server(("127.0.0.1", PORT), Handler)
     from domain import llm as _llm
     print("接班 v2  →  http://127.0.0.1:%d/console/" % PORT)
     print("智能体：%s" % ("开（%s @ %s）" % (_llm.MODEL, _llm.BASE) if _llm.available() else "关（未设置 DEEPSEEK_API_KEY，走规则引擎）"))
