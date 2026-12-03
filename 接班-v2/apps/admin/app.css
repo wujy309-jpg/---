@@ -129,12 +129,18 @@ body { background: var(--page); display: flex; flex-direction: column; }
 .num .num-more { display: block; margin-top: 6px; font-size: 12px; color: var(--clay); opacity: .6; }
 .nums > button.num:hover .num-more { opacity: 1; }
 
-/* 点卡片滚到对应面板时闪一下，不然不知道滚到了哪 */
-@keyframes jb-flash {
-  0%   { box-shadow: 0 0 0 0 rgba(158, 91, 55, .55); }
-  100% { box-shadow: 0 0 0 10px rgba(158, 91, 55, 0); }
+/* 只剩两张卡：一个数人，一个看签没签字。数字那两栏已经并进下面的区块。
+   横过来排——数字在左、说明在右，读起来像一条统计带，而不是两个空卡片。 */
+.nums { grid-template-columns: repeat(2, 1fr); }
+.nums > button.num {
+  display: flex; align-items: center; gap: 18px;
+  text-align: left; padding: 14px 22px;
 }
-.flash { animation: jb-flash .9s ease-out 1; border-color: var(--clay) !important; }
+.nums > button.num .v { font-size: 40px; min-width: 76px; }
+.nums > button.num.text .v { font-size: 28px; min-width: 108px; }
+.nums > button.num .l { font-size: 15.5px; }
+.nums > button.num .num-more { margin: 0 0 0 auto; white-space: nowrap; }
+
 
 /* ── 明细抽屉：右侧滑出，只读摊开，不新算数 ── */
 .drill[hidden] { display: none !important; }

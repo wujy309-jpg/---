@@ -256,24 +256,13 @@ function render() {
         <button class="btn-print" style="margin-left:0" onclick="window.print()">打印</button>
       </div>
 
-      ${u.n ? `<div class="urgent">⚠ ${esc(urgentLine)}——已经在「没关掉的事」最上面标红，关掉时必须写一句怎么处理的。</div>` : ''}
+      ${u.n ? `<div class="urgent">⚠ ${esc(urgentLine)}——已经在下面「哪几件还没关掉」里标红，关掉时必须写一句怎么处理的。</div>` : ''}
 
       <div class="nums">
         <button class="num" type="button" data-card="roster" aria-haspopup="dialog">
           <div class="v">${st.residents}</div>
           <div class="l">本班在册<span>本班名册 · 全院 ${st.beds} 张床</span></div>
           <span class="num-more">看是哪几位 ›</span>
-        </button>
-        <button class="num" type="button" data-jump="sec-items">
-          <div class="v">${st.count}</div>
-          <div class="l">今日交接项<span>${w.handoverItems ? '可逐条核对' : '本班还没有交接单'}</span></div>
-          <span class="num-more">看每一条 ›</span>
-        </button>
-        <button class="num ${st.open ? 'bad' : 'good'}" type="button" data-jump="sec-open">
-          <div class="v">${st.open}</div>
-          <div class="l">没关掉的事<span>${u.n ? '其中 ' + u.n + ' 项有人在等'
-        : (st.open ? '都是交班遗留' : '今天没有没关掉的事')}</span></div>
-          <span class="num-more">看怎么没关的 ›</span>
         </button>
         <button class="num ${st.confirmed ? 'good' : 'text'}" type="button" data-card="confirm" aria-haspopup="dialog">
           <div class="v">${st.confirmed ? '已确认' : '待确认'}</div>
@@ -315,7 +304,9 @@ function render() {
       </div>
 
       <div class="panel wide" id="sec-items">
-        <h3>今日交接了什么 <span>${V.handover ? esc(V.handover.by) + ' · ' + esc(V.handover.at) : '交接单还没生成'}</span></h3>
+        <h3>今日交接了什么 <span>${V.handover
+        ? `${V.handover.items.length} 条 · ${esc(V.handover.by)} · ${esc(V.handover.at)}`
+        : '交接单还没生成'}</span></h3>
         ${V.handover
         ? `<div class="items">${V.handover.items.map(i => `<span class="item${i.k === 'miss' ? ' miss' : ''}">${i.bed ? esc(i.bed) + ' 床 · ' : ''}${esc(i.text)}${i.k === 'advice' ? ' <em class="itag">系统建议</em>' : i.k === 'todo' ? ' <em class="itag amber">下一班执行</em>' : i.k === 'fact' ? ' <em class="itag">档案</em>' : ''}</span>`).join('')}</div>`
         + (V.handover.missing ? '<div class="warn-line">⚠ 有一条「要你跟什么」没交代，夜班看不到。</div>' : '')
@@ -447,18 +438,6 @@ function closeDrill() {
 }
 
 document.addEventListener('click', e => {
-  /* 有等价面板的两张卡：不弹第二份列表，滚到下面那块并闪一下。
-     明细只留一份，卡片负责把你带过去。 */
-  const jump = e.target.closest('[data-jump]');
-  if (jump) {
-    const tgt = document.getElementById(jump.dataset.jump);
-    if (tgt) {
-      tgt.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      tgt.classList.add('flash');
-      setTimeout(() => tgt.classList.remove('flash'), 1200);
-    }
-    return;
-  }
   const card = e.target.closest('[data-card]');
   if (card) { openDrill(card.dataset.card); return; }
   if (e.target.closest('.drill-x') || e.target.classList.contains('drill-bg')) closeDrill();
