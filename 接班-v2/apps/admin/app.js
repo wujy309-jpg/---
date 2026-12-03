@@ -77,6 +77,73 @@ function openDetail(o) {
     + `<br>${created} · ${lock}`;
 }
 
+/* ── 查账：把「12 月 12 日 / 上周三 / 昨天」翻成一个日期 ──
+
+   纯规则，不走模型。它只做一件事：听懂你要哪一天，然后把那天的账打开。
+   它不回答问题、不总结、不比较——所以它说不出记录里没有的东西。
+   认不出来就返回 null，界面直说"没听明白"，绝不猜成"最近一天"。 */
+const WEEKDAY = { '一': 1, '二': 2, '三': 3, '四': 4, '五': 5, '六': 6, '日': 0, '天': 0 };
+
+function isoOf(d) {
+  const p = n => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
+function parseDay(raw) {
+  const t = String(raw || '')
+    .replace(/[０-９]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xFEE0))
+    .trim();
+  if (!t || !V || !V.today_key) return null;
+  const base = new Date(V.today_key + 'T00:00:00');
+  const shift = n => { const d = new Date(base); d.setDate(d.getDate() + n); return isoOf(d); };
+
+  if (/今天|当天/.test(t)) return isoOf(base);
+  if (/昨天|昨日/.test(t)) return shift(-1);
+  if (/前天/.test(t)) return shift(-2);
+
+  const wk = /(上上|上)?\s*(?:周|星期|礼拜)([一二三四五六日天])/.exec(t);
+  if (wk) {
+    let diff = WEEKDAY[wk[2]] - base.getDay();
+    if (diff > 0) diff -= 7;                 // 落在本周之内（已经过去的那个）
+    if (wk[1] === '上') diff -= 7;
+    if (wk[1] === '上上') diff -= 14;
+    return shift(diff);
+  }
+
+  const ymd = /(\d{4})\s*[-\/年]\s*(\d{1,2})\s*[-\/月]\s*(\d{1,2})/.exec(t);
+  if (ymd) return `${ymd[1]}-${String(+ymd[2]).padStart(2, '0')}-${String(+ymd[3]).padStart(2, '0')}`;
+
+  const md = /(\d{1,2})\s*[月\/\-]\s*(\d{1,2})/.exec(t);
+  if (md) {
+    const m = +md[1], d = +md[2];
+    if (m >= 1 && m <= 12 && d >= 1 && d <= 31) {
+      return `${base.getFullYear()}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    }
+  }
+  return null;
+}
+
+function lookupDay() {
+  const el = document.getElementById('dayIn');
+  const hint = document.getElementById('dayHint');
+  const key = parseDay(el ? el.value : '');
+  const list = (V && V.archive) || [];
+  if (!key) {
+    hint.textContent = '我没听明白是哪一天。可以试：12/12、12 月 12 日、上周三、昨天。';
+    hint.className = 'lookup-hint bad';
+    return;
+  }
+  const hit = list.find(a => a.date_key === key);
+  if (!hit) {
+    hint.textContent = list.length
+      ? `那天没有存档（${key}）。现在有 ${list.length} 天：` + list.map(a => a.date_key).join('、')
+      : '还没有任何存档。每天交接确认后会自动冻结一份。';
+    hint.className = 'lookup-hint bad';
+    return;
+  }
+  location.href = `?t=${encodeURIComponent(TOKEN)}&ledger=1&day=${encodeURIComponent(key)}`;
+}
+
 /* ── 屏幕版：一页看板 ── */
 function coveragePanel() {
   const c = V.coverage;
@@ -183,6 +250,16 @@ function render() {
       </div>
       <div class="panel wide">
         <h3>往期存档 <span>${list.length} 天 · 每天交接确认后自动冻结一份</span></h3>
+
+        <!-- 查账：说一句哪一天，直接把那天的账打开。
+             它只做「听懂 → 打开」，不生成任何说法；认不出就直说认不出。 -->
+        <div class="lookup">
+          <label>查哪一天：</label>
+          <input id="dayIn" placeholder="12 月 12 日 / 12/12 / 上周三 / 昨天"
+                 onkeydown="if(event.key==='Enter'){lookupDay()}">
+          <button class="btn-print" style="margin-left:0" onclick="lookupDay()">查</button>
+          <span class="lookup-hint" id="dayHint"></span>
+        </div>
         ${list.length ? `<table class="drill-tb">
           <thead><tr><th style="width:190px">日期</th><th style="width:170px">交班人</th><th>交接项</th><th>没关掉</th><th>交接确认</th><th style="width:90px"></th></tr></thead>
           <tbody>${list.map(a => {

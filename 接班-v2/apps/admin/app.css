@@ -194,4 +194,19 @@ body { background: var(--page); display: flex; flex-direction: column; }
 .covtag.is-side { background: var(--amber-s); color: var(--amber); border-color: #E8CE96; }
 .covtag.is-miss { background: #EFE8DA; color: #4A4038; border-color: #D9CFBF; }
 
-@media print { .drill { display: none !important; } }
+/* 查账：说一句哪一天，把那天打开。认不出就直说认不出，不猜。 */
+.lookup {
+  display: flex; align-items: center; gap: 10px;
+  padding: 10px 12px; margin-bottom: 14px;
+  background: var(--paper-2); border: 1px solid var(--line); border-radius: 10px;
+}
+.lookup label { font-size: 14px; color: var(--muted); flex: none; }
+.lookup input {
+  flex: 1; min-width: 200px; font: inherit; font-size: 15px; padding: 7px 12px;
+  border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--ink);
+}
+.lookup input:focus { outline: 2px solid var(--clay); outline-offset: 1px; }
+.lookup-hint { font-size: 13.5px; color: var(--muted); }
+.lookup-hint.bad { color: var(--red); }
+
+@media print { .drill, .lookup { display: none !important; } }
