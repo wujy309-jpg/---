@@ -1,0 +1,42 @@
+/* 院长端：一页，只回答一个问题——今天有什么没关掉。 */
+html, body { height: 100%; }
+body { background: var(--page); display: flex; flex-direction: column; }
+.appbar { background: var(--ink); color: #FBF6EC; padding: 10px 22px; display: flex; align-items: center; gap: 16px; border-bottom: 2px solid var(--clay); }
+.appbar .brand { font-size: 20px; font-weight: 700; letter-spacing: 2px; }
+.appbar .brand small { font-weight: 400; font-size: 12px; opacity: .55; margin-left: 8px; letter-spacing: 0; }
+.appbar .who { margin-left: auto; font-size: 14px; color: var(--frame-text); }
+.appbar .clock { font-variant-numeric: tabular-nums; background: var(--frame-chip); padding: 4px 12px; border-radius: 6px; font-size: 14px; }
+.root { flex: 1; min-height: 0; overflow: auto; padding: 22px 28px; }
+
+.boss-hd { margin-bottom: 18px; }
+.boss-hd h2 { margin: 0 0 4px; font-size: 24px; }
+.boss-hd .sub { color: var(--muted); font-size: 14.5px; }
+
+.row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-bottom: 18px; }
+.panel { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px 20px; }
+.panel h3 { margin: 0 0 10px; font-size: 15px; display: flex; gap: 8px; align-items: baseline; }
+.panel h3 span { font-size: 12px; color: var(--muted); font-weight: 400; }
+
+.shift-row { display: flex; align-items: center; gap: 12px; padding: 9px 0; border-top: 1px solid var(--line-2); }
+.shift-row:first-of-type { border-top: 0; }
+.sr-l b { font-size: 16px; }
+.sr-l span { display: block; font-size: 13px; color: var(--muted); }
+.sr-r { margin-left: auto; text-align: right; }
+.spill { display: inline-block; font-size: 13px; padding: 2px 10px; border-radius: 10px; background: var(--paper-2); color: var(--muted); }
+.spill.ok { background: var(--green-s); color: var(--green); }
+.spill.warn { background: var(--amber-s); color: var(--amber); }
+.sr-t { display: block; font-size: 12px; color: var(--muted); margin-top: 2px; font-variant-numeric: tabular-nums; }
+
+.mini { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 18px; }
+.mini b { display: block; font-size: 26px; font-variant-numeric: tabular-nums; line-height: 1.25; }
+.mini span { font-size: 13px; color: var(--muted); }
+
+.unc h3 { display: flex; gap: 10px; align-items: baseline; }
+.unc h3 span { font-size: 13px; color: var(--muted); font-weight: 400; }
+
+.panel.wide { margin-bottom: 18px; }
+.items { display: flex; flex-wrap: wrap; gap: 8px; }
+.item { font-size: 14px; padding: 5px 12px; border-radius: 8px; background: var(--paper-2); color: var(--ink-2); border: 1px solid var(--line-2); }
+.item.miss { background: var(--red-s); color: var(--red); border-color: #E3B7AE; font-weight: 600; }
+.warn-line { margin-top: 10px; font-size: 13.5px; color: var(--amber); }
+.rail-none { font-size: 13px; color: var(--muted); }

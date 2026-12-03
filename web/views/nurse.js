@@ -1,0 +1,1441 @@
+/* 护理端 / 替班端：同一个模块，两种岗位。
+     护理员（nurse）：班次条 → 四格 → 排队 → 花名册 / 交班对话；交接单逐条可改可删。
+     替班（relief）：交接单概要、每位老人画像、问一句、确认接班。
+   数据只读 store.view，动作只走 store.act；语音只上传 /api/asr。
+   页面整体重渲染，但用户正在输入框里打字时跳过；自己发起的动作例外（否则回包不显示）。 */
+import { store } from "../lib/store.js";
+import { esc } from "../lib/dom.js";
+import { toast, confirmBox, ask as askBox } from "../lib/ui.js";
+import { Rec } from "../lib/recorder.js";
+
+const KIND_LABEL = { risk: "风险", med: "用药", call: "呼叫", pending: "待确认", task: "待办" };
+const KIND_PILL = { risk: "red", med: "red", call: "red", pending: "amber", task: "" };
+const ITEM_LABEL = {
+  anomaly: "观察", todo: "下一班执行", advice: "系统建议 · 行为级",
+  miss: "缺项", fact: "档案", note: "备注",
+};
+const NOTE_KINDS = [["meal", "吃饭"], ["vital", "体征"], ["rest", "休息"], ["act", "活动"], ["talk", "说话"]];
+const PILL_COLORS = new Set(["red", "amber", "green", "blue", "clay"]);
+
+function asList(value) { return Array.isArray(value) ? value : []; }
+
+function num(value) {
+  const n = typeof value === "number" ? value : parseFloat(value);
+  return Number.isFinite(n) ? n : 0;
+}
+
+function textOf(value) { return value == null ? "" : String(value); }
+
+function dash(value) {
+  const text = textOf(value).trim();
+  return text || "—";
+}
+
+function metaBits(reason, shift) {
+  const out = [];
+  const why = textOf(reason).trim();
+  const duty = textOf(shift).trim();
+  if (why) out.push(why);
+  if (duty && !why.includes(duty)) out.push(duty);
+  return out;
+}
+
+function pill(label, color) {
+  const tone = PILL_COLORS.has(color) ? " " + color : "";
+  return '<span class="pill' + tone + '">' + esc(label) + "</span>";
+}
+
+function normItem(raw) {
+  if (typeof raw === "string") return { t: raw, k: "anomaly", src: "nurse" };
+  if (!raw || typeof raw !== "object") return { t: textOf(raw), k: "note", src: "nurse" };
+  return { t: textOf(raw.t), k: raw.k || "note", src: raw.src || "nurse" };
+}
+
+function itemBadge(item) {
+  if (item.k === "advice") return pill(ITEM_LABEL.advice, "amber");
+  if (item.k === "miss") return pill(ITEM_LABEL.miss, "red");
+  if (item.k === "todo") return pill(ITEM_LABEL.todo, "amber");
+  if (item.k === "anomaly") return pill(ITEM_LABEL.anomaly, "");
+  if (item.k === "fact") return pill(ITEM_LABEL.fact, "");
+  return "";
+}
+
+function kindLabel(kind) { return KIND_LABEL[kind] || KIND_LABEL.task; }
+
+function bedOf(label) {
+  const hit = /(\d+)\s*床/.exec(textOf(label));
+  return hit ? Number(hit[1]) : null;
+}
+
+function residentOf(view, bed) {
+  const target = num(bed);
+  return asList(view && view.residents).find((row) => row && num(row.bed) === target) || null;
+}
+
+function activeBedOf(view) {
+  const slots = (view && view.nurse && view.nurse.slots) || {};
+  const direct = bedOf(slots.bed);
+  if (direct) return direct;
+  const summary = view && view.summary ? view.summary : {};
+  return num(summary.total) === 1 ? num(asList(view.residents)[0] && view.residents[0].bed) : null;
+}
+
+function line(value) { return '<span class="n-ln">' + esc(value) + "</span>"; }
+
+function wait(label, cls) {
+  return '<span class="n-wait' + (cls ? " " + cls : "") + '">' + esc(label) + "</span>";
+}
+
+function slotCell(label, inner, opts) {
+  const o = opts || {};
+  const cls = ["n-slot-v", o.on ? "n-on" : "", o.miss ? "n-miss" : "", o.pop ? "n-pop" : ""]
+    .filter(Boolean).join(" ");
+  return '<div class="n-slot"><div class="n-slot-l">' + esc(label) + "</div>" +
+    '<div class="' + cls + '">' + inner + "</div></div>";
+}
+
+function noteKindLabel(kind) {
+  const hit = NOTE_KINDS.find((x) => x[0] === kind);
+  return hit ? hit[1] : NOTE_KINDS[NOTE_KINDS.length - 1][1];
+}
+
+/* ───────────────────────── 班次条 / 紧急项 ───────────────────────── */
+
+function shiftBar(view) {
+  const shift = (view && view.shift) || {};
+  const summary = (view && view.summary) || {};
+  const total = num(summary.total) || asList(view && view.residents).length;
+  const done = num(summary.done);
+  const remaining = num(summary.remaining);
+
+  const relief = view && view.role === "relief";
+  const reliefNeedsConfirm = !!(view && view.confirm && view.confirm.needed);
+  let state;
+  if (shift.confirmed) state = pill("已确认接班", "green");
+  else if (!total) state = pill("本班没有名册", "");
+  else if (relief) state = reliefNeedsConfirm ? pill("待我确认", "amber") : pill("等待交班", "");
+  else if (remaining > 0) state = pill("交接中 " + done + "/" + total, "clay");
+  else state = pill("本班已交完 · 待确认", "amber");
+
+  const seen = num((view && view.nurse && view.nurse.seenItems) || (view && view.confirm && view.confirm.seen));
+  const confirmedLine = shift.confirmed
+    ? "由 " + dash(shift.confirmedBy) + " 在 " + dash(shift.confirmedAt) + " 确认" +
+      (seen ? " · 看到 " + seen + " 项" : "")
+    : (relief
+      ? "确认后记录谁、几点、看到几张单、几条"
+      : "接班确认由替班在替班端完成，交班的人不能代签");
+
+  return '<section class="n-shift" aria-label="班次">' +
+    '<div class="n-shift-main">' +
+      '<div class="n-si"><span class="n-k">班次</span><b>' + esc(dash(shift.name)) + " " +
+        esc(dash(shift.from)) + "–" + esc(dash(shift.to)) + "</b></div>" +
+      '<div class="n-si"><span class="n-k">日期</span><b>' + esc(dash(shift.date)) + "</b></div>" +
+      '<div class="n-si"><span class="n-k">交接给</span><b>' + esc(dash(shift.handoverTo)) + " " +
+        esc(dash(shift.handoverAt)) + "</b></div>" +
+    "</div>" +
+    '<div class="n-shift-side">' +
+      '<span class="n-clock" title="服务端时间">' + esc(dash(view && view.clock)) + "</span>" +
+      state +
+    "</div>" +
+    '<div class="n-shift-note">' + esc(confirmedLine) + "</div>" +
+  "</section>";
+}
+
+function alertStrip(view) {
+  const list = asList(view && view.alert).filter((item) => item && !item.closed);
+  if (!list.length) return "";
+  const first = list[0];
+  const sub = metaBits(first.reason, first.shift)
+    .concat(list.length > 1 ? ["另有 " + (list.length - 1) + " 项"] : [])
+    .join(" · ");
+  return '<section class="n-alert" role="alert">' +
+    '<div class="n-alert-main">' +
+      '<div class="n-alert-line"><span class="n-alert-tag">紧急</span><b>' + esc(first.text) + "</b></div>" +
+      (sub ? '<div class="n-alert-sub">' + esc(sub) + "</div>" : "") +
+    "</div>" +
+    '<div class="n-alert-actions">' +
+      '<button type="button" class="btn sm n-alert-btn" data-n-act="close-open" ' +
+        'data-n-id="' + esc(first.id) + '" data-n-open-kind="' + esc(first.kind || "task") + '">处理</button>' +
+    "</div>" +
+  "</section>";
+}
+
+/* ───────────────────────── 护理员：四格 / 排队 / 花名册 ───────────────────────── */
+
+function currentPanel(view) {
+  const nurse = (view && view.nurse) || {};
+  const slots = nurse.slots || {};
+  const residents = asList(view && view.residents);
+  const empty = residents.length === 0;
+  const anomalies = asList(slots.anomaly).map(textOf).filter(Boolean);
+  const bedText = textOf(slots.bed);
+  const doneText = textOf(slots.done);
+  const todoText = textOf(slots.todo);
+  const step = num(nurse.step);
+  const just = asList(nurse.justFilled);
+  const progress = [bedText, anomalies.length, doneText, todoText].filter(Boolean).length;
+
+  const s1 = slotCell("① 几号床", bedText ? line(bedText) : wait(empty ? "—" : "等你说"), {
+    on: !!bedText, pop: just.includes("s1"),
+  });
+  const s2 = slotCell("② 什么异常", anomalies.length
+    ? anomalies.map(line).join("")
+    : wait(empty ? "—" : "等你说"), {
+    on: anomalies.length > 0, pop: just.includes("s2"),
+  });
+  const s3 = slotCell("③ 已经做了什么", doneText ? line(doneText) : wait(empty ? "—" : "等你说"), {
+    on: !!doneText, pop: just.includes("s3"),
+  });
+
+  let s4;
+  if (todoText) s4 = slotCell("④ 要你跟什么", line(todoText), { on: true, pop: just.includes("s4") });
+  else if (step === 0) s4 = slotCell("④ 要你跟什么", wait(empty ? "—" : "等你说"), {});
+  else {
+    s4 = slotCell("④ 要你跟什么",
+      wait(nurse.skipped ? "未确认（已跳过）" : "还没交代", "n-miss-line"), { miss: true });
+  }
+
+  const tags = [];
+  if (nurse.tag) tags.push(pill("九防：" + textOf(nurse.tag), "red"));
+  if (nurse.gate) tags.push(pill("九防规则已触发", "amber"));
+  if (nurse.draft) tags.push(pill("待补录", "amber"));
+  asList(nurse.side).map(textOf).filter(Boolean).forEach((note) => tags.push(pill(note, "green")));
+  const multi = asList(nurse.multi).map(textOf).filter(Boolean);
+  if (multi.length) tags.push(pill("这段还提到 " + multi.join("、") + "，请另起一次", "amber"));
+
+  return '<section class="n-panel" aria-label="当前在交的老人">' +
+    '<header class="n-panel-h"><h3>当前在交</h3><span class="n-sub">' +
+      (empty ? "名册为空" : esc(textOf(nurse.bedLabel) || "未指定床位") + " · 四格 " + progress + "/4") +
+    "</span></header>" +
+    (empty
+      ? '<div class="n-inline-empty">本班名册还是空的。等院长在「看板与名册」里加上老人，这里才有可交的人。</div>'
+      : "") +
+    '<div class="n-slots">' + s1 + s2 + s3 + s4 + "</div>" +
+    (tags.length ? '<div class="n-tagrow">' + tags.join("") + "</div>" : "") +
+  "</section>";
+}
+
+function queuePanel(view) {
+  const list = asList(view && view.queue);
+  const residents = asList(view && view.residents);
+  const summary = (view && view.summary) || {};
+  const total = num(summary.total) || residents.length;
+  const allDone = total > 0 && num(summary.done) >= total;
+
+  let emptyText;
+  if (!residents.length) emptyText = "名册里还没有老人，暂时没有人可交。";
+  else if (allDone) emptyText = "本班 " + total + " 位都已经交过了。";
+  else emptyText = "排队里没有别人了；当前这位还在手上。";
+
+  return '<section class="n-panel" aria-label="待交班队列">' +
+    '<header class="n-panel-h"><h3>排队</h3><span class="n-sub">' +
+      (list.length ? list.length + " 位待交" : "没有待交的人") + "</span></header>" +
+    (list.length
+      ? '<div class="n-queue-line">' + list.map((row) => (
+          '<span class="n-queue-chip" data-st="' + esc(row.status === "待补录" ? "待补录" : "待交班") + '">' +
+            "<b>" + esc(num(row.bed)) + " 床</b> " + esc(dash(row.name)) +
+            "<em>" + esc(row.status === "待补录" ? "待补录" : "待交班") + "</em>" +
+          "</span>"
+        )).join("") + "</div>"
+      : '<div class="n-emptyline">' + esc(emptyText) + "</div>") +
+    '<button type="button" class="btn n-next" data-n-act="next"' +
+      (list.length ? "" : " disabled") + ">" +
+      (list.length ? "交下一位 →" : "没有待交") +
+    "</button>" +
+  "</section>";
+}
+
+function rosterPanel(view) {
+  const rows = asList(view && view.residents);
+  const changed = num((view && view.summary ? view.summary.changed : 0));
+
+  return '<section class="n-panel" aria-label="本班花名册">' +
+    '<header class="n-panel-h"><h3>本班花名册</h3><span class="n-sub">' +
+      rows.length + " 位" + (changed ? " · 有变化 " + changed + " 位" : "") + "</span></header>" +
+    (rows.length
+      ? '<ul class="n-roster-grid">' + rows.map((row) => {
+          const status = textOf(row.status) || "待交班";
+          const meta = [];
+          if (textOf(row.age)) meta.push(textOf(row.age) + " 岁");
+          if (textOf(row.tag)) meta.push(textOf(row.tag));
+          if (textOf(row.room)) meta.push(textOf(row.room));
+          return '<li class="n-res" data-st="' + esc(status) + '">' +
+            '<div class="n-res-top"><b>' + esc(num(row.bed)) + " 床 · " + esc(dash(row.name)) + "</b>" +
+              '<span class="n-res-st">' + esc(status) + "</span></div>" +
+            '<div class="n-res-meta">' + esc(meta.length ? meta.join(" · ") : "档案未填") + "</div>" +
+          "</li>";
+        }).join("") + "</ul>"
+      : '<div class="empty n-empty"><b>还没有老人档案</b>院长添加名册后，这里会显示本班的人。</div>') +
+  "</section>";
+}
+
+/* ───────────────────────── 护理员：对话 / 输入 / 语音 ───────────────────────── */
+
+function bubbles(view, ui) {
+  const dialog = asList(view && view.nurse && view.nurse.dialog);
+  return dialog.map((message) => {
+    if (!message || typeof message !== "object") return "";
+    if (message.who === "nurse") {
+      return '<div class="n-b n-b-nurse"><small>' + esc(ui.meName) + "</small>" +
+        esc(message.text) + "</div>";
+    }
+    return '<div class="n-b n-b-sys"><small>' + esc(message.sub || "接班") + "</small>" +
+      esc(message.text) + "</div>";
+  }).join("");
+}
+
+function dialogMeta(nurse, count) {
+  const bits = [];
+  if (count) bits.push(count + " 句");
+  if (nurse.engine === "agent") bits.push("智能体理解");
+  else if (nurse.engine === "rule") bits.push("规则抽取");
+  return bits.join(" · ") || "还没开始";
+}
+
+function dialogEmpty(view) {
+  const nurse = (view && view.nurse) || {};
+  if (!asList(view && view.residents).length) {
+    return '<div class="n-chat-empty"><b>名册还是空的</b>院长添加老人档案后，这里才有可交的人。</div>';
+  }
+  if (nurse.sheet) {
+    return '<div class="n-chat-empty"><b>这一位已经交过了</b>再说一句会补进原来的交接单；也可以按「交下一位」。</div>';
+  }
+  return '<div class="n-chat-empty"><b>她只需要说话</b>不用组织语言，也不用先填表。漏掉的，系统会单独问一句。</div>';
+}
+
+function draftPanel(ui) {
+  if (ui.draft == null) return "";
+  return '<div class="n-draft">' +
+    '<label class="n-draft-lab" for="nDraftIn">听到的是这句，对吗？不对就直接改</label>' +
+    '<form class="n-draft-row" data-n-form="draft">' +
+      '<input id="nDraftIn" name="text" data-n-focus="draft" value="' + esc(ui.draft) + '" ' +
+        'autocomplete="off" enterkeyhint="send" aria-label="转写结果">' +
+      '<button class="btn sm" type="submit">对，入表</button>' +
+      '<button class="btn ghost sm" type="button" data-n-act="draft-no">重说</button>' +
+    "</form>" +
+  "</div>";
+}
+
+function micClass(ui) {
+  return ["n-mic",
+    ui.micState === "rec" ? "n-rec" : "",
+    ui.micState === "starting" || ui.micState === "busy" ? "n-busy" : "",
+    ui.asrOff || !Rec.supported ? "n-off" : ""].filter(Boolean).join(" ");
+}
+
+function micLabel(ui) {
+  if (!Rec.supported) return "用键盘输入";
+  if (ui.asrOff) return "语音未配置 · 用键盘";
+  if (ui.micState === "rec") return "松手结束";
+  if (ui.micState === "starting") return "准备中…";
+  if (ui.micState === "busy") return "转写中…";
+  return "按住说话";
+}
+
+function micNote(ui) {
+  if (!Rec.supported) return "这个浏览器不能录音，请用下方键盘输入。";
+  if (ui.asrOff) {
+    const reason = ui.asrNote || "语音未配置";
+    return /键盘/.test(reason) ? reason : reason + "；请用键盘输入。";
+  }
+  if (ui.micState === "rec") return "在听……松手结束。";
+  if (ui.micState === "starting") return "正在打开麦克风…";
+  if (ui.micState === "busy") return "正在转写，稍等。";
+  return "按住说话，松手转写；听不清或没配置语音时，直接用键盘。";
+}
+
+function voiceRow(view, ui) {
+  const step = num(view && view.nurse && view.nurse.step);
+  return '<div class="n-voice">' +
+    '<button type="button" class="' + micClass(ui) + '" data-n-mic aria-label="按住说话，松手转写" ' +
+      'aria-pressed="' + (ui.micState === "rec" ? "true" : "false") + '">' +
+      '<span class="n-mic-o" aria-hidden="true"></span>' +
+      "<span data-n-mic-label>" + esc(micLabel(ui)) + "</span>" +
+    "</button>" +
+    (step === 1 ? '<button type="button" class="n-skip" data-n-act="skip">跳过追问</button>' : "") +
+    "</div>" +
+    '<div class="n-micnote" data-n-micnote>' + esc(micNote(ui)) + "</div>";
+}
+
+function dock(view, ui) {
+  const empty = asList(view && view.residents).length === 0;
+  if (empty) {
+    return '<div class="n-dock"><div class="n-dock-empty">名册里还没有老人，暂时不能交班。等院长添加档案后再来。</div></div>';
+  }
+  const nurse = (view && view.nurse) || {};
+  const step = num(nurse.step);
+  const placeholder = nurse.sheet ? "再补一句情况…" : step === 1 ? "回答上面那一句…" : "说说这位今天的情况…";
+  return '<div class="n-dock">' + draftPanel(ui) +
+    '<form class="n-sayform" data-n-form="say" autocomplete="off">' +
+      '<input name="text" data-n-focus="say" placeholder="' + esc(placeholder) + '" ' +
+        'autocomplete="off" spellcheck="false" enterkeyhint="send" aria-label="说一句交班内容">' +
+      '<button class="btn n-send" type="submit">发</button>' +
+    "</form>" +
+    voiceRow(view, ui) +
+  "</div>";
+}
+
+function dialogPanel(view, ui) {
+  const nurse = (view && view.nurse) || {};
+  const messages = asList(nurse.dialog);
+  return '<section class="n-panel n-dialog-panel" aria-label="交班对话">' +
+    '<header class="n-panel-h"><h3>交班对话</h3><span class="n-sub">' +
+      esc(dialogMeta(nurse, messages.length)) + "</span></header>" +
+    '<div class="n-dialog" data-n-dialog>' +
+      (messages.length ? bubbles(view, ui) : dialogEmpty(view)) +
+    "</div>" +
+    dock(view, ui) +
+  "</section>";
+}
+
+/* ───────────────────────── 交接单 / 未闭合 / 护理记录 ───────────────────────── */
+
+function sheetItem(raw, index, ui) {
+  const item = normItem(raw);
+  if (ui.editing === index) {
+    return '<li class="n-item n-item-edit">' +
+      '<form class="n-editform" data-n-form="edit" data-n-i="' + index + '">' +
+        '<input name="text" data-n-focus="edit" value="' + esc(item.t) + '" ' +
+          'autocomplete="off" enterkeyhint="done" aria-label="修改这一条">' +
+        '<button class="btn sm" type="submit">存</button>' +
+        '<button class="btn ghost sm" type="button" data-n-act="cancel-edit">取消</button>' +
+      "</form>" +
+      '<div class="n-hintx">清空后保存 = 删除这条</div>' +
+    "</li>";
+  }
+  return '<li class="n-item' + (item.k === "miss" ? " n-miss" : "") + '">' +
+    '<span class="n-item-t">' + esc(item.t) + "</span>" +
+    itemBadge(item) +
+    '<span class="n-item-act">' +
+      '<button type="button" class="n-icon" data-n-act="edit-item" data-n-i="' + index + '" ' +
+        'title="改这一条" aria-label="改这一条">改</button>' +
+      '<button type="button" class="n-icon n-icon-del" data-n-act="del-item" data-n-i="' + index + '" ' +
+        'title="删除这一条" aria-label="删除这一条">删</button>' +
+    "</span>" +
+  "</li>";
+}
+
+function bedTitle(handover) {
+  if (textOf(handover && handover.bedLabel)) return textOf(handover.bedLabel);
+  if (handover && handover.bed != null) return num(handover.bed) + " 床";
+  return "未指定床位";
+}
+
+function sheetCard(handover, ui) {
+  const items3 = asList(handover.items3);
+  const items5 = asList(handover.items5);
+  const missing = !!handover.todoMissing;
+  const shift = handover.shift || {};
+  const meta = [];
+  if (textOf(shift.date)) meta.push(textOf(shift.date));
+  if (textOf(shift.name)) meta.push(textOf(shift.name));
+  if (textOf(shift.handoverTo)) meta.push("交给 " + textOf(shift.handoverTo));
+  if (textOf(handover.by)) meta.push(textOf(handover.by));
+  if (textOf(handover.at)) meta.push(textOf(handover.at));
+
+  const done = textOf(handover.done3).trim();
+  const side = asList(handover.side).map(textOf).filter(Boolean);
+
+  return '<article class="n-sheet' + (missing ? " n-sheet-warn" : "") + '">' +
+    '<header class="n-sheet-h">' +
+      "<div><h3>" + esc(bedTitle(handover)) + "</h3>" +
+        '<div class="n-sheet-meta">' + esc(meta.length ? meta.join(" · ") : "班次未记录") + "</div></div>" +
+      '<div class="n-sheet-badges">' +
+        (missing ? pill("④ 未确认", "red") : "") +
+        '<span class="pill">' + (items3.length + items5.length) + " 条</span>" +
+      "</div>" +
+    "</header>" +
+    '<ol class="n-items">' +
+      (items3.length
+        ? items3.map((raw, index) => sheetItem(raw, index, ui)).join("")
+        : '<li class="n-item"><span class="n-item-t n-muted">交接单没有条目</span></li>') +
+    "</ol>" +
+    '<div class="n-sheet-done"><span class="n-k">已做</span><span>' +
+      esc(done && done !== "—" ? done : "未填") + "</span></div>" +
+    (items5.length
+      ? '<div class="n-facts"><div class="n-k">长期事实 · 档案</div><ul>' +
+          items5.map((raw) => "<li>" + esc(normItem(raw).t) + "</li>").join("") + "</ul></div>"
+      : "") +
+    (side.length
+      ? '<div class="n-facts"><div class="n-k">另外记住的</div><ul>' +
+          side.map((note) => "<li>" + esc(note) + "</li>").join("") + "</ul></div>"
+      : "") +
+    (missing
+      ? '<p class="n-warnline">④「要你跟什么」还没交代。夜班会在单子上看到这个缺口。</p>'
+      : "") +
+  "</article>";
+}
+
+function otherSheets(rows) {
+  return '<details class="n-fold"' + (rows.length <= 3 ? " open" : "") + ">" +
+    "<summary>本班已交 " + rows.length + " 位 · 点开看摘要</summary>" +
+    '<div class="n-fold-body">' + rows.map((row) => {
+      const items = asList(row.items);
+      return '<div class="n-sheet-row">' +
+        '<div class="n-sheet-row-h"><b>' +
+          esc(dash(row.bedLabel || (row.bed ? row.bed + " 床" : ""))) + "</b>" +
+          "<span>" + esc([textOf(row.by), textOf(row.at)].filter(Boolean).join(" ") || "—") + "</span>" +
+          (row.missing ? pill("④ 未确认", "red") : "") +
+        "</div>" +
+        (items.length
+          ? '<ul class="n-mini-items">' + items.map((raw) => {
+              const item = normItem(raw);
+              return "<li>" + esc(item.t) + itemBadge(item) + "</li>";
+            }).join("") + "</ul>"
+          : '<div class="n-none">没有条目。</div>') +
+      "</div>";
+    }).join("") + "</div></details>";
+}
+
+function handoverSection(view, ui) {
+  const handover = view && view.handover && typeof view.handover === "object" ? view.handover : null;
+  const rows = asList(view && view.handovers);
+  const items3 = handover ? asList(handover.items3) : [];
+  if (ui.editing >= items3.length) ui.editing = -1;
+
+  const residents = asList(view && view.residents);
+  const queue = asList(view && view.queue);
+  let emptyDetail = "还没有生成交接单。";
+  if (!residents.length) emptyDetail = "本班名册是空的，还没有可生成的交接单。";
+  else if (queue.length) emptyDetail = "还有 " + queue.length + " 位没交。交完一位，这里就会出现他的交接单。";
+  else if (!handover) emptyDetail = "当前这位还没生成交接单；说一句或补录完后会出现在这里。";
+
+  const others = rows.filter((row) => {
+    if (!handover) return true;
+    if (handover.bed == null && row.bed == null) return false;
+    return String(row.bed) !== String(handover.bed);
+  });
+
+  const sub = handover
+    ? bedTitle(handover) + " · " + (items3.length + asList(handover.items5).length) + " 条"
+    : (rows.length ? "本班已交 " + rows.length + " 位 · " + num(view && view.count) + " 项" : "还没有生成");
+
+  return '<section class="n-sec" id="nHandover" aria-label="交接单">' +
+    '<header class="n-sec-h"><h2>交接单</h2><span class="n-sub">' + esc(sub) + "</span></header>" +
+    '<div class="n-sec-body">' +
+      (handover
+        ? sheetCard(handover, ui)
+        : '<div class="empty n-empty"><b>还没有交接单</b>' + esc(emptyDetail) + "</div>") +
+      (others.length ? otherSheets(others) : "") +
+    "</div>" +
+  "</section>";
+}
+
+function openSection(view) {
+  const all = asList(view && view.open).filter((item) => item && typeof item === "object");
+  const list = all.filter((item) => !item.closed);
+  const closed = all.length - list.length;
+
+  return '<section class="n-sec" aria-label="未闭合事项">' +
+    '<header class="n-sec-h"><h2>未闭合事项</h2><span class="n-sub">' +
+      list.length + " 项待处理" + (closed ? " · 已关 " + closed + " 项" : "") + "</span></header>" +
+    '<div class="n-sec-body">' +
+      (list.length
+        ? '<ul class="n-open-list">' + list.map((item) => {
+            const kind = textOf(item.kind) || "task";
+            const bits = metaBits(item.reason, item.shift);
+            const last = textOf(item.last) || (textOf(item.lastAt) ? textOf(item.lastAt).slice(11, 16) : "");
+            if (last) bits.push("最后 " + last);
+            const label = kind === "risk" || kind === "med"
+              ? "填结果并关闭"
+              : kind === "call" ? "已到床边" : "关闭";
+            const btnKind = kind === "risk" || kind === "med" ? "danger" : (kind === "call" ? "" : "ghost");
+            const btnClass = ["btn", "sm", btnKind].filter(Boolean).join(" ");
+            return '<li class="n-open-item">' +
+              pill(kindLabel(kind), KIND_PILL[kind] || "") +
+              '<div class="n-open-main">' +
+                '<div class="n-open-text">' + esc(item.text) + "</div>" +
+                (bits.length ? '<div class="n-open-meta">' + esc(bits.join(" · ")) + "</div>" : "") +
+              "</div>" +
+              '<button type="button" class="' + btnClass + '" data-n-act="close-open" ' +
+                'data-n-id="' + esc(item.id) + '" data-n-open-kind="' + esc(kind) + '">' + esc(label) + "</button>" +
+            "</li>";
+          }).join("") + "</ul>"
+        : '<div class="n-emptyline">没有未闭合事项。</div>') +
+    "</div>" +
+  "</section>";
+}
+
+function noteSection(view, ui) {
+  const residents = asList(view && view.residents);
+  if (!residents.length) {
+    return '<section class="n-sec" aria-label="护理记录">' +
+      '<header class="n-sec-h"><h2>护理记录</h2><span class="n-sub">家属端的「今天怎么样」只看这里</span></header>' +
+      '<div class="n-sec-body"><div class="empty n-empty"><b>没有可记的人</b>名册里还没有老人，暂时没有可记的对象。</div></div>' +
+    "</section>";
+  }
+
+  const picked = ui.noteBed == null ? "" : String(ui.noteBed);
+  const options = '<option value=""' + (picked ? "" : " selected") + ">选床位</option>" +
+    residents.map((row) => {
+      const value = String(num(row.bed));
+      const label = num(row.bed) + " 床" + (textOf(row.name) ? " · " + textOf(row.name) : "");
+      return '<option value="' + esc(value) + '"' + (picked === value ? " selected" : "") + ">" +
+        esc(label) + "</option>";
+    }).join("");
+
+  const kinds = NOTE_KINDS.map(([kind, label]) =>
+    '<button type="button" class="n-kind' + (ui.noteKind === kind ? " n-on" : "") + '" ' +
+      'data-n-act="note-kind" data-n-kind="' + esc(kind) + '" aria-pressed="' +
+      (ui.noteKind === kind ? "true" : "false") + '">' + esc(label) + "</button>"
+  ).join("");
+
+  return '<section class="n-sec" aria-label="护理记录">' +
+    '<header class="n-sec-h"><h2>护理记录</h2><span class="n-sub">家属端的「今天怎么样」只看这里</span></header>' +
+    '<div class="n-sec-body">' +
+      '<form class="n-note-form" data-n-form="note" autocomplete="off">' +
+        '<div class="n-note-grid">' +
+          '<label class="n-field"><span class="n-k">哪一位</span>' +
+            '<select name="bed" data-n-focus="note-bed">' + options + "</select></label>" +
+          '<div class="n-field n-kindfield"><span class="n-k">记什么</span>' +
+            '<div class="n-kindbar" role="group" aria-label="护理记录类型">' + kinds + "</div></div>" +
+          '<label class="n-field n-note-text"><span class="n-k">写一句</span>' +
+            '<textarea name="text" rows="2" data-n-focus="note-text" ' +
+              'placeholder="例：午饭吃了半碗粥，说不想吃">' + esc(ui.noteDraft) + "</textarea></label>" +
+          '<div class="n-note-actions"><button class="btn" type="submit">记一条</button></div>' +
+        "</div>" +
+      "</form>" +
+      (ui.lastNote
+        ? '<div class="okline n-lastnote">已记下 · ' + esc(num(ui.lastNote.bed)) + " 床 · " +
+            esc(noteKindLabel(ui.lastNote.kind)) + "：" + esc(ui.lastNote.text) +
+            (ui.lastNote.at ? " · " + esc(ui.lastNote.at) : "") + "</div>"
+        : "") +
+    "</div>" +
+  "</section>";
+}
+
+/* ───────────────────────── 替班：概要 / 确认 / 画像 / 问句 ───────────────────────── */
+
+function briefCard(view) {
+  const brief = (view && view.brief) || {};
+  const items = asList(brief.items);
+  const beds = asList(brief.beds).map((bed) => num(bed) + " 床").join(" / ");
+
+  return '<section class="n-rail-sec" aria-label="交接单概要">' +
+    "<h4>交接单概要 <span>" + (brief.hasHandover ? num(brief.count) + " 张" : "还没交") + "</span></h4>" +
+    (textOf(view && view.tag) ? '<div class="n-brief-tag">' + pill("九防：" + textOf(view.tag), "red") + "</div>" : "") +
+    (brief.hasHandover
+      ? '<div class="n-brief-meta">' +
+          esc([textOf(brief.by), textOf(brief.at)].filter(Boolean).join(" ") || "记录人未标") +
+          (brief.missing ? " " + pill("④ 未确认", "red") : "") +
+        "</div>" +
+        (beds ? '<div class="n-brief-beds">' + esc(beds) + "</div>" : "") +
+        (items.length
+          ? '<ul class="n-brief-items">' + items.map((raw) => {
+              const item = normItem(raw);
+              const bed = raw && raw.bed ? '<span class="n-brief-bed">' + esc(num(raw.bed)) + " 床</span>" : "";
+              return "<li>" + bed + '<span class="n-brief-text">' + esc(item.t) + "</span>" +
+                itemBadge(item) + "</li>";
+            }).join("") + "</ul>"
+          : '<p class="n-none">交接单没有条目。</p>')
+      : '<p class="n-none">上一班还没生成交接单。现在能看的只有长期档案和未闭合事项。</p>') +
+    '<div class="n-brief-foot">未闭合 ' + num(brief.openCount) + " · 待确认 " + num(brief.pending) +
+      " · 老人问过 " + num(brief.asks) + "</div>" +
+  "</section>";
+}
+
+function confirmCard(view) {
+  const brief = (view && view.brief) || {};
+  const confirm = (view && view.confirm) || {};
+
+  if (!brief.hasHandover) {
+    return '<section class="n-rail-sec n-confirm" aria-label="交接确认">' +
+      "<h4>交接确认 <span>等交班</span></h4>" +
+      '<p class="n-none">上一班还没交班，现在没有可接的东西。</p>' +
+    "</section>";
+  }
+
+  if (!confirm.needed) {
+    const seen = num(confirm.seen);
+    return '<section class="n-rail-sec n-confirm" aria-label="交接确认">' +
+      "<h4>交接确认 <span>已完成</span></h4>" +
+      '<p class="okline">' + esc(dash(confirm.by)) + " 已确认 · " + esc(dash(confirm.at)) +
+        (seen ? " · 看到 " + seen + " 项" : "") + "</p>" +
+    "</section>";
+  }
+
+  const beds = asList(confirm.beds).map((bed) => num(bed) + " 床").join(" / ");
+  return '<section class="n-rail-sec n-confirm" aria-label="交接确认">' +
+    "<h4>交接确认 <span>待我确认</span></h4>" +
+    "<p>" + num(confirm.count) + " 项" + (beds ? " · " + esc(beds) : "") + "，逐条看过再确认。</p>" +
+    '<button type="button" class="btn block" data-n-act="confirm">确认接班</button>' +
+    '<p class="n-note">会记录谁、几点、看到几张单、几条。交班的人不能替你签字。</p>' +
+  "</section>";
+}
+
+function profileCard(view, bed, profile) {
+  const info = residentOf(view, bed);
+  const rows = asList(profile && profile.rows);
+  const pending = asList(profile && profile.pending);
+  const meta = [];
+  if (info) {
+    if (textOf(info.age)) meta.push(textOf(info.age) + " 岁");
+    if (textOf(info.tag)) meta.push(textOf(info.tag));
+    if (textOf(info.room)) meta.push(textOf(info.room));
+  }
+
+  return '<article class="n-prof">' +
+    '<header class="n-prof-h"><b>' + esc(num(bed)) + " 床" +
+      (info && textOf(info.name) ? " · " + esc(info.name) : "") + "</b>" +
+      (meta.length ? "<span>" + esc(meta.join(" · ")) + "</span>" : "") +
+    "</header>" +
+    (textOf(profile && profile.sum) ? '<div class="n-prof-sum">' + esc(profile.sum) + "</div>" : "") +
+    (rows.length
+      ? rows.map((row) => (
+          '<div class="n-prof-row"><div class="n-prof-t">' + esc(row.t) + "</div>" +
+          '<div class="n-prof-m">' + (textOf(row.m) ? "<span>" + esc(row.m) + "</span>" : "") +
+            asList(row.tags).map((tag) => {
+              if (Array.isArray(tag)) return pill(textOf(tag[0]), textOf(tag[1]));
+              return pill(textOf(tag), "");
+            }).join("") +
+          "</div></div>"
+        )).join("")
+      : '<div class="n-prof-note">这位老人还没有画像记录。</div>') +
+    (textOf(profile && profile.note) ? '<div class="n-prof-note">' + esc(profile.note) + "</div>" : "") +
+    pending.map((item) => '<div class="n-pend"><span class="n-q">?</span>待确认（不当事实用）：' +
+      esc(item.text) + (textOf(item.conflict) || textOf(item.status)
+        ? "<br><small>" + esc([textOf(item.conflict), textOf(item.status)].filter(Boolean).join(" · ")) +
+          "</small>"
+        : "") + "</div>").join("") +
+  "</article>";
+}
+
+function profilesSection(view) {
+  const profiles = view && view.profiles && typeof view.profiles === "object" ? view.profiles : {};
+  const beds = Object.keys(profiles).sort((a, b) => (num(a) || 0) - (num(b) || 0));
+  return '<section class="n-sec" aria-label="每位老人画像">' +
+    '<header class="n-sec-h"><h2>每位老人</h2><span class="n-sub">' +
+      beds.length + " 位 · 画像与长期事实</span></header>" +
+    '<div class="n-prof-grid">' +
+      (beds.length
+        ? beds.map((bed) => profileCard(view, bed, profiles[bed])).join("")
+        : '<div class="empty n-empty"><b>还没有老人档案</b>本班名册为空，暂时没有画像可看。</div>') +
+    "</div>" +
+  "</section>";
+}
+
+function reliefChat(view, ui) {
+  const messages = asList(view && view.chat);
+  if (!messages.length) {
+    const brief = (view && view.brief) || {};
+    const empty = asList(view && view.residents).length;
+    let body;
+    if (!empty) body = "<b>名册还是空的</b>暂时没有可以问的人。";
+    else if (!brief.hasHandover) body = "<b>先看长期档案</b>上一班还没交班，现在只能问档案和未闭合事项。";
+    else body = "<b>先看单，再问</b>问哪一位都行，说床号就行。";
+    return '<div class="n-chat-empty">' + body + "</div>";
+  }
+  return messages.map((message) => {
+    if (!message || typeof message !== "object") return "";
+    if (message.profile != null) {
+      const profile = view.profiles && view.profiles[String(message.profile)];
+      return '<div class="n-b n-b-wide">' +
+        (profile ? profileCard(view, message.profile, profile) : '<div class="n-none">这位老人的画像还没有数据。</div>') +
+      "</div>";
+    }
+    if (message.who === "user") {
+      return '<div class="n-b n-b-nurse"><small>' + esc(ui.meName) + "</small>" + esc(message.text) + "</div>";
+    }
+    return '<div class="n-b n-b-sys"><small>' + esc(message.sub || "替班问询") + "</small>" +
+      esc(message.text) + "</div>";
+  }).join("");
+}
+
+function reliefAskBar(view) {
+  const residents = asList(view && view.residents);
+  const beds = residents.map((row) => num(row.bed)).filter((bed) => bed > 0).slice(0, 4);
+  const chips = beds.map((bed) =>
+    '<button type="button" class="n-chip" data-n-act="ask-chip" data-n-text="' +
+      esc(bed + " 床我要注意什么？") + '">' + esc(bed + " 床要注意什么？") + "</button>"
+  ).join("");
+  const disabled = residents.length ? "" : " disabled";
+  const sample = beds.length ? beds[0] : 1;
+
+  return '<div class="n-askbar">' +
+    (chips ? '<div class="n-chips">' + chips + "</div>" : "") +
+    '<form class="n-sayform" data-n-form="relief" autocomplete="off">' +
+      '<input name="text" data-n-focus="relief" ' +
+        'placeholder="' + esc(residents.length ? "说个床号问一句，比如「" + sample + " 床晚上怎么盯」" : "名册为空，暂时没有可问的人") + '" ' +
+        'autocomplete="off" spellcheck="false" enterkeyhint="send" aria-label="问一句" ' +
+        (residents.length ? "" : 'disabled aria-disabled="true"') + ">" +
+      '<button class="btn" type="submit"' + disabled + ">问</button>" +
+    "</form>" +
+    '<div class="n-micnote">不对就直接说「不对，她女儿周五下午来」；改完会回读，家属手机上会出现待确认。</div>' +
+  "</div>";
+}
+
+function reliefView(view, ui) {
+  const brief = (view && view.brief) || {};
+  return '<div class="n-view">' +
+    shiftBar(view) + alertStrip(view) +
+    '<div class="n-relief">' +
+      '<section class="n-chat-panel" aria-label="替班问询">' +
+        '<header class="n-panel-h"><h3>替班问询</h3><span class="n-sub">' +
+          (brief.hasHandover ? "交接单 " + num(brief.count) + " 张" : "还没有交接单") + "</span></header>" +
+        '<div class="n-chat" data-n-dialog>' + reliefChat(view, ui) + "</div>" +
+        reliefAskBar(view) +
+      "</section>" +
+      '<aside class="n-rail">' + briefCard(view) + confirmCard(view) + "</aside>" +
+    "</div>" +
+    profilesSection(view) +
+    openSection(view) +
+  "</div>";
+}
+
+/* ───────────────────────── 视图挂载 ───────────────────────── */
+
+function loadingHtml() {
+  return '<div class="n-view"><div class="n-state n-loading">正在打开交接班…</div></div>';
+}
+
+function errorHtml(message) {
+  return '<div class="n-view"><div class="n-state">' +
+    '<div class="errline">' + esc(message || "视图没有加载出来") + "</div>" +
+    '<button type="button" class="btn" data-n-act="reload">重试</button>' +
+  "</div></div>";
+}
+
+export function mount(root) {
+  let disposed = false;
+  let off = null;
+  let loadError = "";
+  let scheduled = false;
+  let pendingFocus = "";
+  let busy = false;
+  let actDepth = 0;
+  let releaseAttached = false;
+  let micTimer = 0;
+
+  const ui = {
+    meName: (store.me && store.me.name) || "我",
+    editing: -1,
+    draft: null,
+    noteBed: undefined,
+    noteBedPicked: false,
+    noteKind: "act",
+    noteDraft: "",
+    lastNote: null,
+    micState: "idle",
+    asrOff: false,
+    asrNote: "",
+    holding: false,
+  };
+
+  function roleIsRelief() {
+    const view = store.view;
+    if (view && view.role) return view.role === "relief";
+    return !!(store.me && store.me.role === "relief");
+  }
+
+  function schedule() {
+    if (disposed || scheduled) return;
+    scheduled = true;
+    queueMicrotask(() => {
+      scheduled = false;
+      if (!disposed) render();
+    });
+  }
+
+  function onView() {
+    if (disposed) return;
+    if (actDepth > 0) return;
+    if (ui.micState !== "idle") return;
+    const active = typeof document !== "undefined" ? document.activeElement : null;
+    if (active && active.tagName === "SELECT") return;
+    if (store.isTyping()) return;
+    schedule();
+  }
+
+  function focusByKey(key, selStart, selEnd) {
+    if (!key) return;
+    const nodes = root.querySelectorAll("[data-n-focus]");
+    for (const node of nodes) {
+      if (node.getAttribute("data-n-focus") !== key) continue;
+      try { node.focus({ preventScroll: true }); } catch (exc) { try { node.focus(); } catch (exc2) { /* noop */ } }
+      if (typeof node.setSelectionRange === "function" && selStart != null) {
+        try { node.setSelectionRange(selStart, selEnd == null ? selStart : selEnd); } catch (exc) { /* noop */ }
+      }
+      return;
+    }
+  }
+
+  function render() {
+    if (disposed) return;
+    const view = store.view;
+
+    if (!view) {
+      root.innerHTML = loadError ? errorHtml(loadError) : loadingHtml();
+      return;
+    }
+    loadError = "";
+
+    if (!ui.noteBedPicked && view.role !== "relief") {
+      const bed = activeBedOf(view);
+      const rows = asList(view.residents);
+      ui.noteBed = bed && rows.some((row) => num(row.bed) === bed) ? bed : "";
+    }
+    if (!ui.meName && store.me) ui.meName = store.me.name || "我";
+
+    const active = typeof document !== "undefined" ? document.activeElement : null;
+    const textFocus = !!(active && (active.tagName === "INPUT" || active.tagName === "TEXTAREA" || active.isContentEditable));
+    const focused = textFocus && root.contains && root.contains(active) ? active.getAttribute("data-n-focus") : "";
+    const selStart = active && typeof active.selectionStart === "number" ? active.selectionStart : null;
+    const selEnd = active && typeof active.selectionEnd === "number" ? active.selectionEnd : null;
+    const oldDialog = root.querySelector("[data-n-dialog]");
+    const stick = oldDialog
+      ? oldDialog.scrollHeight - oldDialog.scrollTop - oldDialog.clientHeight < 56
+      : true;
+
+    root.innerHTML = roleIsRelief() ? reliefView(view, ui) : nurseView(view, ui);
+
+    const dialogNode = root.querySelector("[data-n-dialog]");
+    if (dialogNode && stick) dialogNode.scrollTop = dialogNode.scrollHeight;
+
+    if (ui.editing >= 0) {
+      focusByKey("edit");
+    } else if (pendingFocus) {
+      focusByKey(pendingFocus, null, null);
+    } else if (focused) {
+      focusByKey(focused, selStart, selEnd);
+    }
+    pendingFocus = "";
+  }
+
+  function nurseView(view) {
+    return '<div class="n-view">' +
+      shiftBar(view) + alertStrip(view) +
+      '<div class="n-grid">' +
+        '<div class="n-col n-col-main">' + currentPanel(view) + "</div>" +
+        '<div class="n-col n-col-right">' + dialogPanel(view, ui) + "</div>" +
+        '<div class="n-col n-col-lower">' + queuePanel(view) + rosterPanel(view) + "</div>" +
+      "</div>" +
+      handoverSection(view, ui) +
+      openSection(view) +
+      noteSection(view, ui) +
+    "</div>";
+  }
+
+  function load() {
+    loadError = "";
+    if (!store.view) root.innerHTML = loadingHtml();
+    store.loadView().then(() => {
+      if (!disposed) schedule();
+    }).catch((err) => {
+      if (disposed) return;
+      const message = (err && err.message) || "视图没有加载出来";
+      if (store.view) toast(message, "err");
+      else loadError = message;
+      render();
+    });
+  }
+
+  async function runAction(action, payload) {
+    if (busy || ui.micState !== "idle") return false;
+    busy = true;
+    actDepth += 1;
+    if (action !== "nurse.edit") ui.editing = -1;
+    let ok = false;
+    try {
+      await store.act(action, payload);
+      ok = true;
+    } catch (err) {
+      toast((err && err.message) || "动作没成功", "err");
+    } finally {
+      actDepth = Math.max(0, actDepth - 1);
+      busy = false;
+      render();
+    }
+    return ok;
+  }
+
+  function findOpen(id) {
+    return asList(store.view && store.view.open).find((item) => item && String(item.id) === String(id)) || null;
+  }
+
+  async function closeOpen(node) {
+    if (busy) return;
+    const id = node.getAttribute("data-n-id") || "";    const kind = node.getAttribute("data-n-open-kind") || "task";
+    if (!id) return;
+    const item = findOpen(id);
+    let note = "";
+    if (kind === "risk" || kind === "med") {
+      note = await askBox({
+        title: kind === "med" ? "关闭用药问题" : "关闭风险事项",
+        label: kind === "med" ? "用药问题怎么答复的？" : "怎么处理的？",
+        placeholder: "写一句处理结果，夜班要能看到",
+        help: item ? item.text : "",
+        okLabel: "关闭",
+        multiline: true,
+      });
+      if (note == null) return;
+    } else if (kind === "call") {
+      note = await askBox({
+        title: "呼叫已处理？",
+        label: "到床边了吗？写一句",
+        value: "已到床边",
+        help: item ? item.text : "",
+        okLabel: "关闭",
+      });
+      if (note == null) return;
+    } else {
+      const ok = await confirmBox("关闭这条未闭合事项？", (item && item.text) || "关闭后不可撤销。", {
+        okLabel: "已处理",
+      });
+      if (!ok) return;
+    }
+    await runAction("open.close", { id, note });
+  }
+
+  async function deleteItem(index) {
+    if (busy) return;
+    const handover = store.view && store.view.handover;
+    const raw = handover ? asList(handover.items3)[index] : null;
+    if (raw == null) return;
+    const ok = await confirmBox("删掉这一条？", normItem(raw).t, { okLabel: "删除", danger: true });
+    if (!ok) return;
+    ui.editing = -1;
+    await runAction("nurse.edit", { index, text: "" });
+  }
+
+  async function submitEdit(form) {
+    if (busy) return;
+    const index = parseInt(form.getAttribute("data-n-i"), 10);
+    if (!Number.isInteger(index) || index < 0) return;
+    const input = form.querySelector('[name="text"]');
+    const value = input ? input.value.trim() : "";
+    if (!value) {
+      const ok = await confirmBox("清空这一条并删除？", "空文本保存等于删除。审计里会留下改动记录。", {
+        okLabel: "删除", danger: true,
+      });
+      if (!ok) { focusByKey("edit"); return; }
+    }
+    ui.editing = -1;
+    await runAction("nurse.edit", { index, text: value });
+  }
+
+  async function submitSay(form) {
+    if (busy) return;
+    const input = form.querySelector('[name="text"]');
+    const value = input ? input.value.trim() : "";
+    if (!value) {
+      toast("先说一句再发", "err");
+      if (input) input.focus();
+      return;
+    }
+    if (input) input.value = "";
+    pendingFocus = "say";
+    const ok = await runAction("nurse.say", { text: value });
+    if (!ok) {
+      const again = root.querySelector('[data-n-focus="say"]');
+      if (again && !again.value) again.value = value;
+      if (again) again.focus();
+    }
+  }
+
+  async function submitDraft(form) {
+    if (busy) return;
+    const input = form.querySelector('[name="text"]');
+    const value = input ? input.value.trim() : "";
+    if (!value) {
+      toast("这句是空的，重说一次或用键盘", "err");
+      if (input) input.focus();
+      return;
+    }
+    ui.draft = null;
+    pendingFocus = "say";
+    const ok = await runAction("nurse.say", { text: value });
+    if (!ok) {
+      ui.draft = value;
+      pendingFocus = "draft";
+      render();
+    }
+  }
+
+  async function submitNote(form) {
+    if (busy) return;
+    const bedNode = form.querySelector('[name="bed"]');
+    const textNode = form.querySelector('[name="text"]');
+    const bed = bedNode && bedNode.value ? parseInt(bedNode.value, 10) : null;
+    const value = textOf(textNode ? textNode.value : ui.noteDraft).trim();
+    if (!bed) {
+      toast("先选一位老人", "err");
+      focusByKey("note-bed");
+      return;
+    }
+    if (!value) {
+      toast("先写一句再记", "err");
+      focusByKey("note-text");
+      return;
+    }
+    ui.noteBed = bed;
+    ui.noteBedPicked = true;
+    ui.noteDraft = value;
+    pendingFocus = "note-text";
+    const kind = ui.noteKind;
+    const ok = await runAction("nurse.note", { bed, text: value, kind });
+    if (ok) {
+      ui.noteDraft = "";
+      ui.lastNote = { bed, text: value, kind, at: (store.view && store.view.clock) || "" };
+      pendingFocus = "note-text";
+      render();
+      toast("已记一条", "ok");
+    } else {
+      ui.noteDraft = value;
+      const again = root.querySelector('[data-n-focus="note-text"]');
+      if (again && !again.value) again.value = value;
+      focusByKey("note-text");
+    }
+  }
+
+  async function submitRelief(form) {
+    if (busy) return;
+    const input = form.querySelector('[name="text"]');
+    const value = input ? input.value.trim() : "";
+    if (!value) {
+      toast("先问一句", "err");
+      if (input) input.focus();
+      return;
+    }
+    if (input) input.value = "";
+    pendingFocus = "relief";
+    const ok = await runAction("relief.ask", { text: value });
+    if (!ok) {
+      const again = root.querySelector('[data-n-focus="relief"]');
+      if (again && !again.value) again.value = value;
+      if (again) again.focus();
+    }
+  }
+
+  async function askChip(text) {
+    if (busy) return;
+    const value = textOf(text).trim();
+    if (!value) return;
+    pendingFocus = "relief";
+    const ok = await runAction("relief.ask", { text: value });
+    if (!ok) {
+      const input = root.querySelector('[data-n-focus="relief"]');
+      if (input && !input.value) input.value = value;
+    }
+  }
+
+  async function confirmShift() {
+    if (busy) return;
+    const view = store.view;
+    const confirm = view && view.confirm;
+    if (!confirm || !confirm.needed) return;
+    const ok = await confirmBox("确认接班？", "会记录谁、几点、看到几张单、几条。确认后不重复签。", {
+      okLabel: "确认接班",
+    });
+    if (!ok) return;
+    await runAction("nurse.confirm", {});
+  }
+
+  /* ── 语音：按住说话，松手转写；没配置就明说，让键盘兜底 ── */
+  function transcribe(blob) {
+    return fetch("/api/asr", {
+      method: "POST",
+      headers: {
+        "Content-Type": blob.type || "audio/webm",
+        "X-CSRF-Token": store.csrf,
+      },
+      credentials: "same-origin",
+      body: blob,
+    }).then((res) => {
+      if (res.status === 401) {
+        location.replace("/login");
+        throw new Error("登录已过期，请重新登录");
+      }
+      return res.json().catch(() => null).then((data) => {
+        if (!data) throw new Error("语音服务没有返回结果");
+        if (!data.ok) throw new Error(data.error || "转写失败，请用键盘输入");
+        const text = textOf(data.text).trim();
+        if (!text) throw new Error("没听清，再说一次或用键盘输入");
+        return text;
+      });
+    });
+  }
+
+  function paintMic() {
+    const button = root.querySelector("[data-n-mic]");
+    if (button) {
+      button.classList.toggle("n-rec", ui.micState === "rec");
+      button.classList.toggle("n-busy", ui.micState === "starting" || ui.micState === "busy");
+      button.classList.toggle("n-off", !!ui.asrOff || !Rec.supported);
+      button.setAttribute("aria-pressed", ui.micState === "rec" ? "true" : "false");
+      const label = button.querySelector("[data-n-mic-label]");
+      if (label) label.textContent = micLabel(ui);
+    }
+    const note = root.querySelector("[data-n-micnote]");
+    if (note) note.textContent = micNote(ui);
+  }
+
+  function attachRelease() {
+    if (releaseAttached) return;
+    releaseAttached = true;
+    window.addEventListener("pointerup", onWindowRelease, true);
+    window.addEventListener("pointercancel", onWindowRelease, true);
+  }
+
+  function detachRelease() {
+    window.removeEventListener("blur", onWindowBlur);
+    if (!releaseAttached) return;
+    releaseAttached = false;
+    window.removeEventListener("pointerup", onWindowRelease, true);
+    window.removeEventListener("pointercancel", onWindowRelease, true);
+  }
+
+  function onWindowRelease() {
+    if (ui.micState === "rec" || ui.micState === "starting") endTalk();
+  }
+
+  function onWindowBlur() {
+    if (ui.micState === "rec" || ui.micState === "starting") endTalk();
+  }
+
+  function clearMicTimer() {
+    if (micTimer) {
+      window.clearTimeout(micTimer);
+      micTimer = 0;
+    }
+  }
+
+  function armMicTimer() {
+    clearMicTimer();
+    micTimer = window.setTimeout(() => {
+      micTimer = 0;
+      if (ui.micState !== "rec") return;
+      toast("录音超过 60 秒，已停止", "err");
+      endTalk();
+    }, 60000);
+  }
+
+  async function beginTalk() {
+    if (disposed || ui.holding || busy) return;
+    if (!Rec.supported) {
+      toast("这个浏览器不能录音，请用键盘输入", "err");
+      focusByKey("say");
+      return;
+    }
+    if (ui.asrOff) {
+      toast(ui.asrNote || "语音未配置，请用键盘输入", "err");
+      focusByKey("say");
+      return;
+    }
+    if (ui.micState !== "idle") return;
+    ui.holding = true;
+    ui.micState = "starting";
+    attachRelease();
+    paintMic();
+    try {
+      await Rec.start();
+    } catch (err) {
+      if (disposed) return;
+      ui.holding = false;
+      ui.micState = "idle";
+      clearMicTimer();
+      detachRelease();
+      paintMic();
+      toast("麦克风打不开：" + ((err && err.message) || "未知原因"), "err");
+      return;
+    }
+    if (disposed || !ui.holding) {
+      ui.micState = "idle";
+      clearMicTimer();
+      detachRelease();
+      try { await Rec.stop(); } catch (exc) { /* 丢掉这段录音 */ }
+      if (!disposed) paintMic();
+      return;
+    }
+    ui.micState = "rec";
+    window.addEventListener("blur", onWindowBlur);
+    armMicTimer();
+    paintMic();
+  }
+
+  async function endTalk() {
+    clearMicTimer();
+    ui.holding = false;
+    if (ui.micState === "starting") { detachRelease(); return; }
+    if (ui.micState !== "rec") return;
+    detachRelease();
+    ui.micState = "busy";
+    paintMic();
+
+    let blob = null;
+    try { blob = await Rec.stop(); } catch (exc) { blob = null; }
+    if (disposed) return;
+    if (!blob) {
+      ui.micState = "idle";
+      render();
+      toast("太短了，按住多说一句", "err");
+      return;
+    }
+    try {
+      const text = await transcribe(blob);
+      if (disposed) return;
+      ui.micState = "idle";
+      ui.draft = text;
+      pendingFocus = "draft";
+      render();
+    } catch (err) {
+      if (disposed) return;
+      const message = (err && err.message) || "转写失败，请用键盘输入";
+      ui.micState = "idle";
+      if (/未配置|不支持|无权|禁止|403/.test(message)) ui.asrOff = true;
+      ui.asrNote = message;
+      render();
+      toast(message, "err");
+      focusByKey("say");
+    }
+  }
+
+  /* ── 事件委托 ── */
+  function onClick(ev) {
+    const hit = ev.target.closest && ev.target.closest("[data-n-act]");
+    if (!hit || !root.contains(hit)) return;
+    const action = hit.getAttribute("data-n-act");
+    if (action === "next") { runAction("nurse.next"); }
+    else if (action === "skip") { runAction("nurse.skip"); }
+    else if (action === "close-open") { closeOpen(hit); }
+    else if (action === "edit-item") {
+      const index = parseInt(hit.getAttribute("data-n-i"), 10);
+      if (Number.isInteger(index) && index >= 0) {
+        ui.editing = index;
+        render();
+      }
+    } else if (action === "cancel-edit") {
+      ui.editing = -1;
+      render();
+    } else if (action === "del-item") {
+      const index = parseInt(hit.getAttribute("data-n-i"), 10);
+      if (Number.isInteger(index) && index >= 0) deleteItem(index);
+    } else if (action === "note-kind") {
+      ui.noteKind = hit.getAttribute("data-n-kind") || "act";
+      const chips = root.querySelectorAll('[data-n-act="note-kind"]');
+      chips.forEach((chip) => {
+        const on = chip.getAttribute("data-n-kind") === ui.noteKind;
+        chip.classList.toggle("n-on", on);
+        chip.setAttribute("aria-pressed", on ? "true" : "false");
+      });
+    } else if (action === "draft-no") {
+      ui.draft = null;
+      pendingFocus = "say";
+      render();
+    } else if (action === "confirm") {
+      confirmShift();
+    } else if (action === "ask-chip") {
+      askChip(hit.getAttribute("data-n-text"));
+    } else if (action === "reload") {
+      load();
+    }
+  }
+
+  function onSubmit(ev) {
+    const form = ev.target;
+    if (!form || !form.getAttribute) return;
+    const kind = form.getAttribute("data-n-form");
+    if (!kind) return;
+    ev.preventDefault();
+    if (kind === "say") submitSay(form);
+    else if (kind === "draft") submitDraft(form);
+    else if (kind === "edit") submitEdit(form);
+    else if (kind === "note") submitNote(form);
+    else if (kind === "relief") submitRelief(form);
+  }
+
+  function onKeyDown(ev) {
+    const target = ev.target;
+    if (!target || !target.closest) return;
+    const mic = target.closest("[data-n-mic]");
+    if (mic && (ev.key === " " || ev.key === "Enter")) {
+      ev.preventDefault();
+      beginTalk();
+      return;
+    }
+    if (ev.key === "Escape" && ui.editing >= 0) {
+      ui.editing = -1;
+      render();
+      return;
+    }
+    if (ev.key === "Enter" && target.tagName === "INPUT" && (ev.isComposing || ev.keyCode === 229)) {
+      ev.preventDefault();
+      return;
+    }
+    if (ev.key === "Enter" && (ev.metaKey || ev.ctrlKey)) {
+      const noteForm = target.closest('form[data-n-form="note"]');
+      if (noteForm) {
+        ev.preventDefault();
+        submitNote(noteForm);
+      }
+    }
+  }
+
+  function onKeyUp(ev) {
+    const target = ev.target;
+    if (!target || !target.closest) return;
+    const mic = target.closest("[data-n-mic]");
+    if (mic && (ev.key === " " || ev.key === "Enter")) {
+      ev.preventDefault();
+      endTalk();
+    }
+  }
+
+  function onPointerDown(ev) {
+    const mic = ev.target.closest && ev.target.closest("[data-n-mic]");
+    if (!mic || !root.contains(mic)) return;
+    if (ev.pointerType === "mouse" && ev.button !== 0) return;
+    ev.preventDefault();
+    beginTalk();
+  }
+
+  function onChange(ev) {
+    const target = ev.target;
+    if (!target || !target.getAttribute) return;
+    if (target.getAttribute("data-n-focus") === "note-bed") {
+      ui.noteBed = target.value;
+      ui.noteBedPicked = true;
+    }
+  }
+
+  function onInput(ev) {
+    const target = ev.target;
+    if (!target || !target.getAttribute) return;
+    if (target.getAttribute("data-n-focus") === "note-text") ui.noteDraft = target.value;
+  }
+
+  root.addEventListener("click", onClick);
+  root.addEventListener("submit", onSubmit);
+  root.addEventListener("keydown", onKeyDown);
+  root.addEventListener("keyup", onKeyUp);
+  root.addEventListener("pointerdown", onPointerDown);
+  root.addEventListener("change", onChange);
+  root.addEventListener("input", onInput);
+
+  off = store.on(onView);
+  root.innerHTML = loadingHtml();
+
+  const roleNow = store.me && store.me.role;
+  if (roleNow === "nurse" || roleNow === "relief") ui.meName = store.me.name || "我";
+  load();
+
+  return function cleanup() {
+    disposed = true;
+    if (off) {
+      try { off(); } catch (exc) { /* noop */ }
+      off = null;
+    }
+    detachRelease();
+    root.removeEventListener("click", onClick);
+    root.removeEventListener("submit", onSubmit);
+    root.removeEventListener("keydown", onKeyDown);
+    root.removeEventListener("keyup", onKeyUp);
+    root.removeEventListener("pointerdown", onPointerDown);
+    root.removeEventListener("change", onChange);
+    root.removeEventListener("input", onInput);
+    clearMicTimer();
+    if (ui.micState === "rec" || ui.micState === "starting") {
+      Promise.resolve().then(() => Rec.stop()).catch(() => { /* noop */ });
+    }
+    ui.micState = "idle";
+  };
+}
