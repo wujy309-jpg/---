@@ -3,7 +3,7 @@
    页面每 5 秒对一次表：护士接了铃、或者家属改了探视时间，她这里能看到变化。 */
 const { esc } = JB;
 const $ = id => document.getElementById(id);
-let busy = false, CAPS = { asr: null }, lastSay = '';
+let CAPS = { asr: null }, lastSay = '';
 let voiceOn = localStorage.getItem('jb_voice') !== 'off';
 
 let asrOn = false;
@@ -59,17 +59,6 @@ async function refresh(speakNew) {
   catch (e) { if (e.status === 401) JB.renderAuthError(e); }
 }
 
-async function next() {
-  if (busy) return;
-  busy = true; $('talk').classList.add('wait');
-  try {
-    const v = (await JB.act({ action: 'elder.next' })).view;
-    paint(v, true);
-  } catch (e) { toast('没听清，您再说一遍？'); } finally {
-    busy = false; $('talk').classList.remove('wait');
-  }
-}
-
 async function callNurse() {
   if ($('call').classList.contains('done')) return;
   try {
@@ -94,9 +83,9 @@ function speak(text) {
   speechSynthesis.speak(u);
 }
 
-/* 语音配好了就按住说话；没配就按脚本说下一句，演示不能卡住。 */
+/* 按住说话。语音没配好就明说没配好——设备不能替老人编一句话出来。 */
 function bindTalk() {
-  if (asrOn) {
+  if (asrOn && window.Rec && Rec.supported) {
     Rec.hold($('talk'), {
       onStart: () => { $('talk').classList.add('wait'); toast('在听……松手我说给您听'); },
       onBusy: b => $('talk').classList.toggle('wait', b),
@@ -110,7 +99,7 @@ function bindTalk() {
       onError: m => { $('talk').classList.remove('wait'); toast(m); }
     });
   } else {
-    $('talk').addEventListener('click', next);
+    $('talk').addEventListener('click', () => toast('语音没配好，先叫护士吧'));
   }
 }
 

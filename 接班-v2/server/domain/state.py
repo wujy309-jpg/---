@@ -13,6 +13,8 @@ import datetime
 import re
 
 import config
+import content
+from seed import demo as seed
 from . import clock
 
 from . import engine
@@ -21,30 +23,6 @@ from . import agent
 
 DAY = {"一": "周一", "二": "周二", "三": "周三", "四": "周四", "五": "周五", "六": "周六", "日": "周日", "天": "周日"}
 PERIOD = re.compile(r"(上午|下午|晚上)$")
-
-NURSE_SAY = [
-    "三床那个老太太今儿个有点闹，水也不咋喝，咳得比昨天多，痰有点黄，已经让她坐起来半小时了。五床别给她放香菜啊。",
-    "更黄就叫护士。",
-    "正常。",
-]
-REPLY_MOM = [
-    "您等得着急了。我陪您坐会儿好不好？",
-    "我在呢。您先喝点水，我给您放《懂你》好不好？",
-    "我陪着您。我们再听一遍《懂你》好不好？",
-]
-ELDER_SCRIPT = ["我妈怎么还不来接我？", "我妈怎么还不来接我？", "我今天能吃两片吗？",
-                "我女儿今天来接我", "我妈什么时候来接我？"]
-
-# 本班 6 位老人。名册是「本班」的，不是「全院」的。
-RESIDENTS = [
-    {"bed": 3, "name": "王秀兰", "age": 86, "tag": "阿尔茨海默病中期"},
-    {"bed": 4, "name": "陈桂兰", "age": 81, "tag": "高血压"},
-    {"bed": 5, "name": "刘秀英", "age": 79, "tag": "2 型糖尿病"},
-    {"bed": 6, "name": "赵秀芝", "age": 88, "tag": "长期卧床"},
-    {"bed": 7, "name": "孙尽忠", "age": 84, "tag": "髋关节术后"},
-    {"bed": 8, "name": "周玉梅", "age": 76, "tag": "轻度认知障碍"},
-]
-WARD_BEDS = 32          # 全院床位。名册只有本班 6 位——两个数不是一回事，界面上分开写。
 
 # 时间的唯一入口是 domain/clock.py。这里只保留「当前时刻是多少」。
 def clock_dt():
@@ -96,17 +74,6 @@ def next_shift_info():
     return clock.next_shift_of(clock_dt())
 
 
-# 今日已经发生的事 —— 这是演示用的**种子记录**，进 events 表，走和其它记录一样的路。
-# 不再由视图层直接吐给家属端。
-SEED_CARE = [
-    {"t": "07:20", "text": "早饭吃了一碗粥、半个馒头", "k": "meal"},
-    {"t": "09:10", "text": "量血压 138/82，比昨天稳", "k": "vital"},
-    {"t": "10:00", "text": "跟着做手指操，中途走开两次", "k": "act"},
-    {"t": "12:30", "text": "午睡 40 分钟", "k": "rest"},
-    {"t": "15:40", "text": "在走廊走了两圈，没要扶", "k": "act"},
-    {"t": "16:20", "text": "问了两次「我妈什么时候来接我」", "k": "talk"},
-]
-
 STATE = {}
 
 
@@ -114,7 +81,7 @@ def _seed_events():
     """种子记录也走和其它记录一样的路：带 ISO 时刻进 events 表。"""
     day = clock_dt().date()
     out = []
-    for x in SEED_CARE:
+    for x in seed.CARE_RECORDS:
         dt = clock.combine(day, x["t"])
         out.append({"t": clock.hhmm(dt), "at": clock.iso(dt), "type": "护理记录",
                     "text": x["text"], "tag": "care:" + x["k"]})
@@ -125,6 +92,10 @@ def _seed_events():
 def fresh():
     return {
         "clock": clock.iso(clock.demo_start() or clock.now()),
+        # 名册来自种子（见 server/seed/），领域代码只读 STATE，不认具体某家机构
+        "residents": [dict(r) for r in seed.ROSTER],
+        "wardBeds": seed.WARD_BEDS,
+        "seedName": seed.NAME,
         "visit": "周三上午",
         "visit_changed": False,
         "nurse": {"step": 0, "dialog": [], "slots": {"bed": None, "anomaly": [], "done": None, "todo": None},
@@ -228,8 +199,13 @@ def bed_num(label):
     return int(m.group(1)) if m else None
 
 
+def residents():
+    """本班名册。装在 STATE 里，所以换一家机构只是换一份种子。"""
+    return STATE.get("residents") or []
+
+
 def resident_name(bed):
-    for r in RESIDENTS:
+    for r in residents():
         if r["bed"] == bed:
             return r["name"]
     return None
@@ -422,15 +398,18 @@ def _clean_todo(text):
 
 def nurse_say(text, ag=None, who=None):
     n = STATE["nurse"]
-    if n["sheet"]:
-        return
+    text = (text or "").strip()
+    # 先校验输入，再看状态：空输入任何时候都该被拒绝，而不是被写死的台词兜住。
+    if not text:
+        raise ValueError("没有听到内容，请再说一遍")
     if who:
         n["by"] = who
-    text = (text or "").strip()
+    if n["sheet"]:
+        return
 
     if n["step"] == 0:
         bump("16:40")
-        uttered = text or NURSE_SAY[0]
+        uttered = text
         n["dialog"].append({"who": "nurse", "text": uttered})
         res = _understand(uttered, ag)
         n["engine"] = res.get("engine")
@@ -498,9 +477,9 @@ def nurse_say(text, ag=None, who=None):
         return
 
     if n["step"] == 1:
-        n["dialog"].append({"who": "nurse", "text": text or NURSE_SAY[1]})
+        n["dialog"].append({"who": "nurse", "text": text})
         # 这一格是护理员对追问的直接回答：整句就是答案，不再二次抽取（二次抽取会截断）
-        n["slots"]["todo"] = _clean_todo(text or NURSE_SAY[1])
+        n["slots"]["todo"] = _clean_todo(text)
         n["just_filled"] = ["s4"]
         add_event("交班口述", "%s 床 · %s" % (bed_num(n["slots"]["bed"]) or 3, n["slots"]["todo"]))
         if n["tag"] and "噎食" in (n["tag"] or ""):
@@ -512,9 +491,9 @@ def nurse_say(text, ag=None, who=None):
         n["step"] = 2
         return
 
-    n["dialog"].append({"who": "nurse", "text": text or NURSE_SAY[2]})
+    n["dialog"].append({"who": "nurse", "text": text})
     # 第三轮如果是「又报了别的床」，别当成「其余都正常」
-    extra = engine.rule_extract(text or NURSE_SAY[2])
+    extra = engine.rule_extract(text)
     if extra.get("bed") and extra["bed"] != bed_num(n["slots"].get("bed")) \
             and (extra.get("anomalies") or extra.get("todo")):
         n["multi"].append("%d 床" % extra["bed"])
@@ -557,7 +536,7 @@ def build_handover():
     items5 = [{"t": f["text"], "k": "fact", "src": f["src"]}
               for f in STATE["facts"] if f["bed"] == 5 and f["text"]]
     discussed = _discussed_beds()
-    others = [r for r in RESIDENTS if r["bed"] not in discussed]
+    others = [r for r in residents() if r["bed"] not in discussed]
 
     STATE["handover"] = {
         "bed": bed, "bedLabel": (resident_label(bed) if bed else "未指定床位"),
@@ -572,7 +551,7 @@ def build_handover():
     add_event("无异常确认", "其余 %d 位老人今日无异常 · 护理员 %s 确认" % (len(others), stamp()), "证据")
     _sh = shift_info()
     add_event("交接单生成", "%s %s → %s · %d 项 · 本班 %d 位"
-              % (_sh["date"], _sh["name"], _sh["handoverTo"], handover_count(), len(RESIDENTS)))
+              % (_sh["date"], _sh["name"], _sh["handoverTo"], handover_count(), len(residents())))
     n["sheet"] = True
     n["just_filled"] = []
 
@@ -705,7 +684,7 @@ def elder_say(text):
             reply = STATE["visit"] + "就来。"
             add_event("床边", "「%s」 · 今日第 %d 次 · 按已更正的探视时间回答" % (text, e["asks"]), "事实层生效")
         else:
-            reply = REPLY_MOM[(e["asks"] - 5 + 300) % 3]
+            reply = content.REPLY_MOM[(e["asks"] - 5 + 300) % 3]
             music = "懂你" in reply
             add_event("床边", "「%s」 · 今日第 %d 次询问 · 情绪平稳" % (text, e["asks"]), "不纠正")
     else:
@@ -892,8 +871,8 @@ def profile_rows(bed):
 
 def profile_view(bed):
     head = ("%s%s" % (resident_label(bed),
-                      "<span>%s 岁 · %s</span>" % (next((r["age"] for r in RESIDENTS if r["bed"] == bed), ""),
-                                                   next((r["tag"] for r in RESIDENTS if r["bed"] == bed), "")))
+                      "<span>%s 岁 · %s</span>" % (next((r["age"] for r in residents() if r["bed"] == bed), ""),
+                                                   next((r["tag"] for r in residents() if r["bed"] == bed), "")))
             if bed == 3 else "%d 床" % bed)
     rows = profile_rows(bed)[:7]
     if not rows:
@@ -910,7 +889,7 @@ def resident_rows():
     n = STATE["nurse"]
     main = bed_num(n["slots"].get("bed"))
     out = []
-    for r in RESIDENTS:
+    for r in residents():
         row = dict(r)
         if r["bed"] == main:
             if n["sheet"]:
@@ -992,9 +971,9 @@ def view_for(role, who):
             "handover": h, "count": handover_count(),
             "open": STATE["open"], "alert": [o for o in opened if o["pin"]],
             "elderAsks": STATE["elder"]["asks"], "pendingCount": len(STATE["pending"]),
-            "summary": {"total": len(RESIDENTS),
+            "summary": {"total": len(residents()),
                         "changed": len(changed_beds()),
-                        "normal": len(RESIDENTS) - len(_discussed_beds())},
+                        "normal": len(residents()) - len(_discussed_beds())},
         }
 
     if role == "relief":
@@ -1037,7 +1016,7 @@ def view_for(role, who):
             "role": role, "who": who, "clock": stamp(), "clockAt": stamp_iso(), "date": date_full(),
             "resident": {"bed": 3, "name": resident_name(3) or "", "date": date_full(),
                          "asks": STATE["elder"]["asks"],
-                         "age": next((r["age"] for r in RESIDENTS if r["bed"] == 3), "")},
+                         "age": next((r["age"] for r in residents() if r["bed"] == 3), "")},
             "today": family_today(),
             "watch": family_watch(),
             "timeline": [{"t": e["t"], "text": e["text"], "k": care_kind(e)} for e in care_events()],
@@ -1068,7 +1047,7 @@ def view_for(role, who):
             items.append({"bed": 5, "text": item_text(i), "k": "fact"})
     return {
         "role": role, "who": who, "clock": stamp(), "clockAt": stamp_iso(), "date": date_full(),
-        "stats": {"residents": len(RESIDENTS), "beds": WARD_BEDS, "count": handover_count(),
+        "stats": {"residents": len(residents()), "beds": STATE.get("wardBeds"), "count": handover_count(),
                   "open": len(opened), "confirmed": bool(n["confirmed"]),
                   "confirmedBy": n.get("confirmedBy"), "confirmedAt": n["confirmed"],
                   "shiftsTotal": 1, "shiftsConfirmed": 1 if n["confirmed"] else 0},
@@ -1076,9 +1055,9 @@ def view_for(role, who):
         "shifts": _shift_rows(),
         "handover": ({"bed": _hbed_raw(), "by": h["by"], "at": h["at"],
                       "missing": h["todoMissing"], "items": items} if h else None),
-        "ward": {"beds": WARD_BEDS, "occupied": WARD_BEDS, "changed": len(changed_beds()),
+        "ward": {"beds": STATE.get("wardBeds"), "occupied": STATE.get("wardBeds"), "changed": len(changed_beds()),
                  "pending": len(STATE["pending"]), "handoverItems": handover_count(),
-                 "records": len(care_events()), "shiftResidents": len(RESIDENTS)},
+                 "records": len(care_events()), "shiftResidents": len(residents())},
     }
 
 
@@ -1096,10 +1075,6 @@ def apply(role, who, action, payload, pre=None):
         elder_say(payload.get("text"))
     elif action == "elder.call":
         elder_call()
-    elif action == "elder.next":
-        e = STATE["elder"]
-        elder_say(ELDER_SCRIPT[e["ptr"] % len(ELDER_SCRIPT)])
-        e["ptr"] += 1
     elif action == "relief.ask":
         relief_ask(payload.get("text"), who)
     elif action == "family.change":

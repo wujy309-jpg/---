@@ -64,5 +64,29 @@ async function paint() {
     </section>`;
 }
 
+/* 演示台词。它是控制台的数据，不是领域层的常量——所以状态机不会知道
+   「护理员该说什么」。as 指定代演身份，服务端按那个身份的权限校验。 */
+const SCRIPT = [
+  { who: 'nurse-li', tag: '交班', text: '三床那个老太太今儿个有点闹，水也不咋喝，咳得比昨天多，痰有点黄，已经让她坐起来半小时了。五床别给她放香菜啊。', act: { action: 'nurse.say' } },
+  { who: 'nurse-li', tag: '回答追问', text: '更黄就叫护士。', act: { action: 'nurse.say' } },
+  { who: 'nurse-li', tag: '跳过追问', text: '', act: { action: 'nurse.skip' } },
+  { who: 'nurse-li', tag: '其余正常', text: '都正常。', act: { action: 'nurse.say' } },
+  { who: 'elder-wang', tag: '床边 · 问妈妈', text: '我妈怎么还不来接我？', act: { action: 'elder.say' } },
+  { who: 'elder-wang', tag: '床边 · 问用药', text: '我今天能吃两片吗？', act: { action: 'elder.say' } },
+];
+
+const scriptBox = document.getElementById('script');
+scriptBox.innerHTML = SCRIPT.map((s, i) =>
+  `<button data-i="${i}"><span class="w">${esc(s.who)}</span>${esc(s.tag)}${s.text ? ` · ${esc(s.text.slice(0, 22))}${s.text.length > 22 ? '…' : ''}` : ''}</button>`).join('');
+scriptBox.onclick = async ev => {
+  const btn = ev.target.closest('button');
+  if (!btn) return;
+  const s = SCRIPT[Number(btn.dataset.i)];
+  try {
+    await JB.act({ ...s.act, ...(s.text ? { text: s.text } : {}), as: s.who });
+    await paint();
+  } catch (e) { alert(e.message); }
+};
+
 paint();
 setInterval(paint, 1500);

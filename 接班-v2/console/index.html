@@ -19,6 +19,10 @@
     <p class="hint">每个应用是独立的一份代码、自己的地址和数据边界。用不同浏览器窗口打开，就是四台设备。<b>护理端只有一个应用</b>，交班和替班是同一块屏的两个岗位。</p>
     <div id="entries" class="entries"></div>
 
+    <h2 style="margin-top:28px">演示台词</h2>
+    <p class="hint">这些句子以前写在 <code>domain/state.py</code> 里——状态机知道护理员该说什么。现在只存在这里。控制台按被代演的身份发出去，服务端按那个身份的权限校验，审计里记的也是那个人。</p>
+    <div id="script" class="script"></div>
+
     <h2 style="margin-top:28px">权限边界（服务端强制）</h2>
     <table class="perm">
       <tr><th>端</th><th>能做什么</th><th>拿不到什么</th></tr>

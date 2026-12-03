@@ -196,10 +196,17 @@ class Handler(BaseHTTPRequestHandler):
         except Exception:
             data = {}
         action = data.get("action", "")
-        if not roles.may(who["role"], action):
+
+        # 演示控制台可以代演产品动作（as=token 或人名）。权限按被代演的角色算，
+        # 所以它拿不到任何产品角色没有的权力；审计里记的也是被代演的那个人。
+        actor = who
+        if who["role"] == "console" and data.get("as"):
+            _token, ident = roles.resolve_actor(data["as"])
+            actor = ident or who
+        if not roles.may(actor["role"], action):
             # 这一条是「拆开」的证明：老人端调不到交班接口，家属端关不掉别人的事项。
             return self._json(403, {"ok": False,
-                                    "error": "角色 %s 无权执行 %s" % (who["role"], action)})
+                                    "error": "角色 %s 无权执行 %s" % (actor["role"], action)})
         # 慢的那一步（模型）挪到锁外：一个护理员的口述不再把老人端、家属端、院长端一起卡住。
         pre = None
         if action == "nurse.say":
@@ -209,8 +216,9 @@ class Handler(BaseHTTPRequestHandler):
                 pre = None
         try:
             with _LOCK:
-                state.apply(who["role"], who["name"], action, data, pre=pre)
-                view = state.view_for(who["role"], who["name"])
+                state.apply(actor["role"], actor["name"], action, data, pre=pre)
+                view = (state.view_for(who["role"], who["name"])
+                        if who["role"] != "console" else None)
             return self._json(200, {"ok": True, "view": view})
         except ValueError as exc:
             return self._json(400, {"ok": False, "error": str(exc)})

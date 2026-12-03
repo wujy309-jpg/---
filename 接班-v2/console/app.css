@@ -40,3 +40,9 @@ h2 { font-size: 14px; letter-spacing: 1px; color: #C9B79A; margin: 0 0 6px; font
 .entry .badge { display: inline-block; font-size: 11px; color: #C9B79A; border: 1px solid #4A4038; border-radius: 4px; padding: 0 6px; margin-right: 6px; }
 .entry .note { color: #8B7C68; font-size: 12px; margin-top: 2px; }
 .entry .u { margin-top: 0; }
+
+.script { display: flex; flex-direction: column; gap: 6px; margin-bottom: 6px; }
+.script button { text-align: left; background: #241E18; color: #D9CBB6; border: 1px solid #3A3128;
+  border-radius: 6px; padding: 7px 11px; font: inherit; font-size: 12.5px; cursor: pointer; }
+.script button:hover { background: #2C251E; border-color: #5A4C3A; }
+.script button .w { color: #8DC0A0; margin-right: 8px; }

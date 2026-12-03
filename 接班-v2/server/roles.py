@@ -1,8 +1,11 @@
 """
 角色与权限。这是「拆开」的第一层：入口不同、身份不同、能做的事不同。
 
-token 放 URL 里当然不是生产做法（生产应该是登录态 + JWT + 设备绑定），
-但骨架要先站住：**服务端认人，而不是前端藏按钮**。
+token 在这里是「设备凭证」，不是登录态。当前实现见 server/session.py：
+URL 里只出现一次，服务端换成 HttpOnly cookie，之后 API 一律用 cookie 或
+Authorization: Bearer。
+
+骨架先站住的那条没变：**服务端认人，而不是前端藏按钮**。
 """
 
 import config
@@ -26,9 +29,11 @@ TOKENS = {
 ALLOWED = {
     "nurse":   {"nurse.say", "nurse.skip", "nurse.edit", "open.close"},
     "relief":  {"relief.ask", "nurse.confirm", "open.close"},
-    "elder":   {"elder.say", "elder.next", "elder.call"},
+    "elder":   {"elder.say", "elder.call"},
     "family":  {"family.change", "family.open", "family.undo", "family.resolve"},
     "admin":   set(),
+    # 演示控制台可以「代演」产品里的动作（见 resolve_actor），但权限仍按被代演的角色算。
+    # 它自己只多一个 reset。
     "console": {"reset"},
 }
 
@@ -39,3 +44,19 @@ def resolve(token):
 
 def may(role, action):
     return action in ALLOWED.get(role, set())
+
+
+def resolve_actor(value):
+    """把 token 或人名解析成身份。只给演示控制台代演用。
+
+    返回 (token, identity) 或 (None, None)。调用方必须自己确认「调用者是 console」，
+    否则这就是一个后门。
+    """
+    if not value:
+        return None, None
+    if value in TOKENS:
+        return value, TOKENS[value]
+    for token, info in TOKENS.items():
+        if info["name"] == value:
+            return token, info
+    return None, None

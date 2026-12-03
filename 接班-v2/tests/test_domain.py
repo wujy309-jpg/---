@@ -71,6 +71,20 @@ class DomainTest(unittest.TestCase):
         self.assertEqual(state.STATE["nurse"]["slots"]["todo"],
                          "夜里每两小时看一次痰，更黄就叫护士")
 
+    def test_empty_utterance_is_rejected_not_fabricated(self):
+        """以前空输入会让状态机替护理员说一句写好的台词。那不是兜底，是伪造记录。"""
+        with self.assertRaises(ValueError):
+            self.say("")
+        self.assertEqual(state.STATE["nurse"]["dialog"], [])
+        self.assertFalse(state.STATE["nurse"]["slots"]["bed"])
+
+    def test_roster_comes_from_seed_not_from_code(self):
+        """名册在 STATE 里，所以换一家机构不需要改领域代码。"""
+        self.assertTrue(state.STATE["residents"])
+        state.STATE["residents"] = [{"bed": 9, "name": "测试老人", "age": 90, "tag": "测试"}]
+        self.assertEqual(state.resident_name(9), "测试老人")
+        self.assertIsNone(state.resident_name(3))
+
     def test_handover_keeps_all_anomalies(self):
         self.say("三床今天闹，水也不咋喝，咳得比昨天多，痰有点黄，已经让她坐起来了")
         self.say("两小时看一次")

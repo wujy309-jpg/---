@@ -19,7 +19,8 @@ ROOT = os.path.dirname(HERE)
 SERVER = os.path.join(ROOT, "server")
 sys.path.insert(0, SERVER)
 
-from domain import agent, engine, llm, state  # noqa: E402
+import roles  # noqa: E402
+from domain import agent, clock, engine, llm, state  # noqa: E402
 
 NETWORK = ("urllib.request", "http.client", "requests", "socket.connect", "httpx")
 
@@ -90,6 +91,24 @@ class ArchitectureTest(unittest.TestCase):
         self.assertNotIn("STATE", src, "智能体不该碰到全局状态")
         # 模型不可用时，它必须干净地说「我不能」，而不是自己造数据
         self.assertIsNone(agent.run("三床咳得厉害", {}) if not llm.available() else None)
+
+    def test_demo_script_lives_in_console_not_domain(self):
+        """演示台词属于演示，不属于状态机。它在 console/ 里，领域层一行都不许有。"""
+        blob = "\n".join(open(p, encoding="utf-8").read() for p in domain_modules())
+        for line in ("我妈怎么还不来接我", "三床那个老太太今儿个有点闹", "更黄就叫护士"):
+            self.assertNotIn(line, blob, "台词又回到领域层了：%s" % line)
+        console = open(os.path.join(ROOT, "console", "app.js"), encoding="utf-8").read()
+        for line in ("我妈怎么还不来接我", "更黄就叫护士"):
+            self.assertIn(line, console, "控制台里少了台词：%s" % line)
+
+    def test_console_needs_impersonation_to_act(self):
+        """控制台本身没有产品权限；代演时才按被代演的角色校验。"""
+        self.assertFalse(roles.may("console", "nurse.say"))
+        token, ident = roles.resolve_actor("李秀莲")
+        self.assertEqual(token, "nurse-li")
+        self.assertEqual(ident["role"], "nurse")
+        self.assertTrue(roles.may(ident["role"], "nurse.say"))
+        self.assertEqual(roles.resolve_actor("查无此人"), (None, None))
 
     def test_state_module_has_no_network(self):
         src = source(state)
