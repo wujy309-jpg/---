@@ -59,6 +59,65 @@ def next_shift_info():
     return clock.next_shift_of(clock_dt())
 
 
+# ─────────────────── 日期：一天从哪一刻算起 ───────────────────
+WEEKDAY = {"一": 0, "二": 1, "三": 2, "四": 3, "五": 4, "六": 5, "日": 6, "天": 6}
+
+
+def day_key():
+    """这一天的键：ISO 日期，按班次算。
+
+    凌晨 1 点还属于前一天的夜班，所以「今天」取班次开始那天，不取挂钟日期——
+    否则夜班记的账会在零点那一刻被切成两天。
+    """
+    return clock.shift_of(clock_dt())["startsAt"][:10]
+
+
+def parse_day(raw, today=None):
+    """把一句「哪一天」翻成 ISO 日期；认不出来返回 None。
+
+    纯规则，不走模型。它只做一件事：听懂你要哪一天，然后把那天的账打开。
+    它不回答问题、不总结、不比较——所以它说不出记录里没有的东西。
+    认不出来就说没听明白，绝不猜成「最近一天」。
+    """
+    text = "".join(chr(ord(c) - 0xFEE0) if "０" <= c <= "９" else c for c in str(raw or "")).strip()
+    text = text.replace("／", "/").replace("－", "-").replace("　", " ")
+    if not text:
+        return None
+    base = datetime.date.fromisoformat(today or day_key())
+
+    def move(n):
+        return (base + datetime.timedelta(days=n)).isoformat()
+
+    if re.search("今天|当天", text):
+        return base.isoformat()
+    if re.search("昨天|昨日", text):
+        return move(-1)
+    if re.search("前天", text):
+        return move(-2)
+
+    m = re.search(r"(上上|上)?\s*(?:周|星期|礼拜)([一二三四五六日天])", text)
+    if m:
+        diff = WEEKDAY[m.group(2)] - base.weekday()
+        if diff > 0:
+            diff -= 7                      # 只落在已经过去的那个，绝不指向未来
+        if m.group(1) == "上":
+            diff -= 7
+        elif m.group(1) == "上上":
+            diff -= 14
+        return move(diff)
+
+    m = re.search(r"(\d{4})\s*[-/年]\s*(\d{1,2})\s*[-/月]\s*(\d{1,2})", text)
+    if m:
+        return "%s-%02d-%02d" % (m.group(1), int(m.group(2)), int(m.group(3)))
+
+    m = re.search(r"(\d{1,2})\s*[月/-]\s*(\d{1,2})", text)
+    if m:
+        month, day = int(m.group(1)), int(m.group(2))
+        if 1 <= month <= 12 and 1 <= day <= 31:
+            return "%04d-%02d-%02d" % (base.year, month, day)
+    return None
+
+
 STATE = {}
 
 
@@ -331,6 +390,9 @@ def fresh(roster=None, ward_beds=None):
         "pending": [],
         "open": [],
         "audit": [],
+        # 按日期存档的账。键是 ISO 日期，值是「那一天原样长什么样」。
+        # 当天每次动作都会重写；换天之后旧的那天不再被碰，等于自动冻结。
+        "archive": {},
         "notify": [],
         "notifySeq": 0,
         "outbox": [],
@@ -405,6 +467,7 @@ def boot(roster=None, ward_beds=None, contacts=None):
             STATE.setdefault(name, [])
         for name in ("elders", "reliefs", "families", "visits", "visitChanged"):
             STATE.setdefault(name, {})
+        STATE.setdefault("archive", {})
         STATE.setdefault("notifySeq", 0)
         STATE.setdefault("outboxSeq", 0)
     _rebind()
@@ -1624,10 +1687,17 @@ def view_for(role, who, bed=None, key=None):
         }
 
     # admin
+    return dict(_admin_view(), role=role, who=who)
+
+
+def _admin_view():
+    """院长端的视图正文。存档快照与实时看板共用这一份，免得两套口径。"""
+    opened = [o for o in STATE["open"] if not o["closed"]]
     conf = STATE.get("confirmed") or {}
     rows = _handovers_rows()
     return {
-        "role": role, "who": who, "clock": stamp(), "clockAt": stamp_iso(), "date": date_full(),
+        "clock": stamp(), "clockAt": stamp_iso(), "date": date_full(),
+        "todayKey": day_key(),
         "stats": {"residents": len(residents()), "beds": STATE.get("wardBeds"), "count": handover_count(),
                   "open": len(opened), "confirmed": bool(conf),
                   "confirmedBy": conf.get("by"), "confirmedById": conf.get("byId"),
@@ -1641,7 +1711,43 @@ def view_for(role, who, bed=None, key=None):
                  "changed": len(changed_beds()),
                  "pending": len(STATE["pending"]), "handoverItems": handover_count(),
                  "records": len(care_events()), "shiftResidents": len(residents()), "done": len(rows)},
+        # 按日期倒序的存档：出问题时从最近一天往回翻。snap 里是那天的原账，
+        # 前端点开直接渲染它，不重算——查的是当时的记录，不是事后的结论。
+        "archive": archive_list(),
     }
+
+
+def archive_day():
+    """把「这一天」的账存一份；每次动作都重写当天这一份。
+
+    只存渲染要用的东西（交接单、未闭合、已关闭、班次、回执），不做汇总、
+    不做趋势：翻回来看到的是当时的记录，不是事后算出来的结论。
+    换天之后旧的那天不再被写，等于自动冻结。
+    """
+    key = day_key()
+    v = _admin_view()
+    STATE.setdefault("archive", {})[key] = {
+        "dateKey": key,
+        "date": date_full(),
+        "clock": stamp(),
+        "stats": v["stats"],
+        "shifts": v["shifts"],
+        "handovers": v["handovers"],
+        "handover": v["handover"],
+        "open": v["open"],
+        "ward": v["ward"],
+        "closed": [{"text": o["text"], "kind": o.get("kind"), "by": o.get("by"),
+                    "byId": o.get("by_id"), "resolution": o.get("resolution"),
+                    "at": o.get("closed_at"), "atLabel": o.get("closedLabel")}
+                   for o in STATE["open"] if o["closed"]],
+    }
+
+
+def archive_list():
+    """按日期倒序的存档，今天这一份标「还在长」。"""
+    today = day_key()
+    return [dict(s, frozen=(k != today))
+            for k, s in sorted((STATE.get("archive") or {}).items(), reverse=True)]
 
 
 def note_care(bed, text, kind, who):
@@ -1695,5 +1801,7 @@ def apply(role, who, action, payload, pre=None, bed=None, key=None):
                        payload.get("text"), bed)
     elif action == "open.close":
         close_open(payload.get("id"), payload.get("by") or who, payload.get("note"))
+    # 先冻结当天这一份，再落库：存档没算出来就不该写进去。
+    archive_day()
     memory.save(STATE)
     bump_rev()

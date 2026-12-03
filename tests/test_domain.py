@@ -328,6 +328,63 @@ class DomainTest(unittest.TestCase):
         self.assertTrue(closed)
         self.assertEqual(closed[0]["by_id"], "HL-0901")
         self.assertEqual([a for a in again["audit"] if a["by_id"]][0]["by_id"], "HL-0901")
+    # ── 7. 往期：按日期存档 + 查哪一天 ──
+    def test_archive_is_written_by_actions_not_by_reading(self):
+        self.assertEqual(state.view_for("admin", "院长")["archive"], [])
+        self.say("三床咳得厉害")
+        days = state.view_for("admin", "院长")["archive"]
+        self.assertEqual(len(days), 1)
+        self.assertEqual(days[0]["dateKey"], state.day_key())
+        self.assertFalse(days[0]["frozen"], "今天这一份还在长，不能标成已定稿")
+        self.assertEqual(days[0]["stats"]["count"], 0)      # 交接单还没生成
+
+    def test_todays_archive_follows_the_state(self):
+        self.say("三床咳得厉害")
+        self.say("两小时看一次")
+        self.finish()
+        a = state.view_for("admin", "院长")
+        snap = a["archive"][0]
+        self.assertEqual(snap["stats"]["count"], a["stats"]["count"])
+        self.assertEqual(len(snap["open"]), len(a["open"]))
+
+        oid = a["open"][0]["id"]
+        state.apply("relief", "小周", "open.close", {"id": oid, "note": "已处理"})
+        b = state.view_for("admin", "院长")
+        self.assertEqual(b["archive"][0]["stats"]["open"], snap["stats"]["open"] - 1)
+        self.assertEqual(len(b["archive"][0]["closed"]), 1)
+        self.assertEqual(b["archive"][0]["closed"][0]["resolution"], "已处理")
+
+    def test_old_days_are_frozen_today_is_not(self):
+        self.say("三床咳得厉害")
+        today = state.day_key()
+        state.STATE["archive"]["2020-01-01"] = {
+            "dateKey": "2020-01-01", "date": "2020 年 1 月 1 日", "clock": "09:00",
+            "stats": {}, "shifts": [], "handovers": [], "handover": None,
+            "open": [], "ward": {}, "closed": []}
+        days = state.view_for("admin", "院长")["archive"]
+        by_key = {d["dateKey"]: d for d in days}
+        self.assertTrue(by_key["2020-01-01"]["frozen"])
+        self.assertFalse(by_key[today]["frozen"])
+        self.assertEqual(days[0]["dateKey"], today, "按日期倒序：最近的在前")
+
+    def test_lookup_day_reads_plain_chinese(self):
+        """查账是纯规则：听懂哪一天就打开哪天，规则之外的说法一律不认。"""
+        today = "2026-12-03"                                  # 星期四
+        cases = {
+            "今天": "2026-12-03", "昨天": "2026-12-02", "前天": "2026-12-01",
+            "12/12": "2026-12-12", "12-12": "2026-12-12", "12 月 12 日": "2026-12-12",
+            "2026-11-30": "2026-11-30", "２０２６年１２月１２日": "2026-12-12",
+            "１２／１２": "2026-12-12",
+            "周三": "2026-12-02", "上周三": "2026-11-25", "上上周三": "2026-11-18",
+            "礼拜天": "2026-11-29",
+        }
+        for text, want in cases.items():
+            self.assertEqual(state.parse_day(text, today), want, text)
+
+    def test_lookup_day_admits_it_does_not_understand(self):
+        today = "2026-12-03"
+        for text in ("", "   ", "上次那事", "你说呢", "上个月"):
+            self.assertIsNone(state.parse_day(text, today), text)
 
 
 if __name__ == "__main__":
