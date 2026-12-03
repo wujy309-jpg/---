@@ -14,6 +14,7 @@ import json
 import os
 import sys
 import threading
+import time
 import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
@@ -21,6 +22,8 @@ from urllib.parse import urlparse, parse_qs
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import config                                   # noqa: E402
 import roles                                    # noqa: E402
+import session as session_store                 # noqa: E402
+from obs import log                             # noqa: E402
 from domain import state                        # noqa: E402
 from domain import asr                          # noqa: E402
 
@@ -83,9 +86,16 @@ class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
     def log_message(self, fmt, *args):
-        sys.stderr.write("%s %s\n" % (self.address_string(), fmt % args))
+        # 默认实现会把整条 URL（含 ?t=）写进日志。我们自己记，记的是去掉 query 的路径。
+        return
 
     # ── 工具 ──
+    def _begin(self):
+        self._t0 = time.monotonic()
+        self._rid = log.request_id()
+        self._actor = None
+        self._logged = False
+
     def _send(self, code, body, ctype="application/json; charset=utf-8", extra=None):
         if isinstance(body, str):
             body = body.encode("utf-8")
@@ -93,20 +103,44 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Request-Id", getattr(self, "_rid", "-"))
         for k, v in (extra or {}).items():
             self.send_header(k, v)
         self.end_headers()
         self.wfile.write(body)
+        self._log_request(code)
+
+    def _log_request(self, code):
+        if getattr(self, "_logged", True):
+            return
+        self._logged = True
+        path = urlparse(self.path).path
+        # 静态资源成功不记，否则一条交接流程会刷出几十行噪音；接口和错误一律记。
+        if not path.startswith("/api/") and code < 400:
+            return
+        elapsed = int((time.monotonic() - getattr(self, "_t0", time.monotonic())) * 1000)
+        log.info("http", rid=getattr(self, "_rid", "-"),
+                 method=self.command, path=path,
+                 status=code, ms=elapsed, actor=getattr(self, "_actor", None))
 
     def _json(self, code, obj):
         self._send(code, json.dumps(obj, ensure_ascii=False))
 
-    def _token(self):
+    def _query_token(self):
+        """URL 上的设备凭证。只在「打开页面」和「换取会话」时接受。"""
         q = parse_qs(urlparse(self.path).query)
         return (q.get("t") or [None])[0]
 
+    def _bearer(self):
+        auth = (self.headers.get("Authorization") or "").strip()
+        return auth[7:].strip() if auth.lower().startswith("bearer ") else ""
+
     def _who(self):
-        return roles.resolve(self._token())
+        token = session_store.resolve(self._bearer())
+        ident = roles.resolve(token) if token else None
+        if ident:
+            self._actor = "%s/%s" % (ident["role"], ident["name"])
+        return ident
 
     # ── 静态 ──
     def _static(self, path):
@@ -124,27 +158,35 @@ class Handler(BaseHTTPRequestHandler):
 
     # ── GET ──
     def do_GET(self):
+        self._begin()
         path = urlparse(self.path).path
         if path == "/":
             # 根路径只给产品入口。控制台不在这个页面上，也不自动带 token。
             return self._send(200, LANDING % {"port": PORT}, "text/html; charset=utf-8")
-        if path.rstrip("/") == "/console" and not self._token():
+        if path.rstrip("/") == "/console" and not self._who() and not self._query_token():
             # 控制台要自己的身份。不再自动发 token——以前那等于把全量真相源挂在门口。
             return self._send(401, CONSOLE_GATE % {"port": PORT}, "text/html; charset=utf-8")
+        if path.startswith("/api/") and path != "/api/health" and self._query_token():
+            # 凭证不再走 URL：日志、Referer、截图都不该拿到身份。
+            return self._json(401, {"ok": False,
+                                    "error": "接口不接受 URL 上的 t。请先 POST /api/session 换取会话，"
+                                             "再用 Authorization: Bearer <会话 id> 调用"})
         if path == "/api/session":
             who = self._who()
             if not who:
-                return self._json(401, {"ok": False, "error": "缺少或无效的 token"})
+                return self._json(401, {"ok": False, "error": "设备未授权：没有有效会话"})
             return self._json(200, {"ok": True, "session": who})
         if path == "/api/view":
             who = self._who()
             if not who:
-                return self._json(401, {"ok": False, "error": "缺少或无效的 token"})
+                return self._json(401, {"ok": False, "error": "设备未授权：会话无效或已过期"})
             with _LOCK:
                 return self._json(200, {"ok": True, "view": state.view_for(who["role"], who["name"])})
         if path == "/api/inspect":
             who = self._who()
-            if not who or who["role"] != "console":
+            if not who:
+                return self._json(401, {"ok": False, "error": "设备未授权：会话无效或已过期"})
+            if who["role"] != "console":
                 return self._json(403, {"ok": False, "error": "只有控制台能看真相源"})
             with _LOCK:
                 return self._json(200, {"ok": True, "raw": {
@@ -169,7 +211,31 @@ class Handler(BaseHTTPRequestHandler):
 
     # ── POST ──
     def do_POST(self):
+        self._begin()
         path = urlparse(self.path).path
+
+        if path == "/api/session":
+            length = int(self.headers.get("Content-Length") or 0)
+            try:
+                data = json.loads(self.rfile.read(length) or b"{}")
+            except Exception:
+                data = {}
+            token = (data.get("token") or "").strip()
+            ident = roles.resolve(token)
+            if not ident:
+                log.warn("auth.rejected", reason="bad_device_token")
+                return self._json(401, {"ok": False, "error": "设备凭证无效，请联系管理员重新配对"})
+            sid, expires_at = session_store.issue(token)
+            log.info("auth.session", role=ident["role"], name=ident["name"])
+            return self._json(200, {"ok": True, "sid": sid, "expiresAt": expires_at,
+                                    "session": ident})
+
+        if path == "/api/logout":
+            sid = self._bearer()
+            if sid:
+                session_store.revoke(sid)
+            return self._json(200, {"ok": True})
+
         if path == "/api/asr":
             who = self._who()
             if not who or who["role"] not in ("nurse", "relief", "elder"):
@@ -178,18 +244,30 @@ class Handler(BaseHTTPRequestHandler):
             if length <= 0:
                 return self._json(400, {"ok": False, "error": "空的音频"})
             if length > 8 * 1024 * 1024:
+                # 先把 body 读掉再回 413：不读就走，浏览器只会看到 broken pipe，
+                # 用户界面上是「上传失败」，而不是「太长了」。
+                left = length
+                while left > 0:
+                    chunk = self.rfile.read(min(65536, left))
+                    if not chunk:
+                        break
+                    left -= len(chunk)
                 return self._json(413, {"ok": False, "error": "音频超过 8MB，说短一点"})
             audio = self.rfile.read(length)
+            if not asr.backend():
+                return self._json(200, {"ok": False, "error": "语音未配置，请改用键盘输入"})
             try:
                 got = asr.transcribe(audio, self.headers.get("Content-Type") or "", "a.webm")
                 return self._json(200, {"ok": True, "text": got["text"], "provider": got["provider"]})
             except Exception as exc:
-                return self._json(200, {"ok": False, "error": str(exc)[:200]})
+                # ffmpeg / whisper 的命令行、绝对路径这些不往客户端吐；写日志里。
+                log.error("asr.failed", error=str(exc)[:300])
+                return self._json(200, {"ok": False, "error": "语音识别没成功，请再用键盘说一遍"})
         if path != "/api/act":
             return self._json(404, {"ok": False, "error": "no such endpoint"})
         who = self._who()
         if not who:
-            return self._json(401, {"ok": False, "error": "缺少或无效的 token"})
+            return self._json(401, {"ok": False, "error": "设备未授权：会话无效或已过期"})
         try:
             length = int(self.headers.get("Content-Length") or 0)
             data = json.loads(self.rfile.read(length) or b"{}")
@@ -229,17 +307,12 @@ class Handler(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     state.boot()
+    session_store.init()
     srv = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
-    from domain import llm as _llm
-    print("接班 v2  →  http://127.0.0.1:%d/console/" % PORT)
-    print("智能体：%s" % ("开（%s @ %s）" % (_llm.MODEL, _llm.BASE) if _llm.available() else "关（未设置 DEEPSEEK_API_KEY，走规则引擎）"))
-    print()
-    for name, info in roles.TOKENS.items():
-        if name == "console":
-            continue
-        print("  %-9s %s%s?t=%s" % (info["role"], "http://127.0.0.1:%d" % PORT, info["app"], name))
-    print()
+    log.info("server.start", port=PORT, config=config.describe())
+    sys.stderr.write("\n接班 v2  →  http://127.0.0.1:%d/   （入口页，四个端都在上面）\n" % PORT)
+    sys.stderr.write("演示控制台 →  http://127.0.0.1:%d/console/  （凭证见 CONSOLE_TOKEN 环境变量）\n\n" % PORT)
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
-        print("\nbye")
+        log.info("server.stop")

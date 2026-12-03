@@ -8,18 +8,40 @@ Authorization: Bearer。
 骨架先站住的那条没变：**服务端认人，而不是前端藏按钮**。
 """
 
-import config
+import json
 
-TOKENS = {
+import config
+from obs import log
+
+# 演示用的设备凭证。生产里应由机构签发（见 config.DEVICE_TOKENS）。
+DEFAULT_TOKENS = {
     "nurse-li":     {"role": "nurse",  "name": "李秀莲", "title": "早班护理员",  "app": "/nurse/"},
     "relief-zhou":  {"role": "relief", "name": "小周",   "title": "夜班替班",    "app": "/nurse/"},
     "elder-wang":   {"role": "elder",  "name": "王秀兰", "title": "3 床",        "app": "/elder/"},
     "fam-daughter": {"role": "family", "name": "女儿",   "title": "家属",        "app": "/family/"},
     "boss":         {"role": "admin",  "name": "院长",   "title": "院长",        "app": "/admin/"},
-    # 演示控制台 token 可用环境变量覆盖；它不该和产品共用一套身份
-    config.CONSOLE_TOKEN:
-        {"role": "console", "name": "演示控制台", "title": "开发者", "app": "/console/"},
 }
+
+
+def _tokens():
+    tokens = {k: dict(v) for k, v in DEFAULT_TOKENS.items()}
+    if config.DEVICE_TOKENS:
+        try:
+            configured = json.loads(config.DEVICE_TOKENS)
+            if not isinstance(configured, dict):
+                raise ValueError("JB_TOKENS 必须是对象")
+            tokens = configured
+        except (ValueError, TypeError) as exc:
+            # 配置坏了不能静默退回演示凭证——那样生产会悄悄用上 demo 的身份。
+            log.error("config.invalid", key="JB_TOKENS", error=str(exc)[:160])
+            raise SystemExit("JB_TOKENS 格式不对：%s" % exc)
+    # 控制台身份永远单独注入，且只来自 CONSOLE_TOKEN
+    tokens[config.CONSOLE_TOKEN] = {"role": "console", "name": "演示控制台",
+                                    "title": "开发者", "app": "/console/"}
+    return tokens
+
+
+TOKENS = _tokens()
 
 # 每个角色能调用哪些动作。不在表里的一律 403。
 #

@@ -43,6 +43,13 @@ LOG_MODE = env("JB_LOG").strip().lower()      # json | text | off，留空 = 按
 # 演示控制台的口令。它能看到全部真相源，所以必须和产品身份分开。
 CONSOLE_TOKEN = env("CONSOLE_TOKEN", "console")
 
+# 设备会话有效期（秒）。到期要重新用设备凭证换一次。
+SESSION_TTL = int_env("SESSION_TTL", 12 * 3600)
+
+# 生产里设备凭证由机构签发；这里允许整体替换默认的那几个演示凭证。
+# 格式与 server/roles.py 的 DEFAULT_TOKENS 一致：{"token": {"role","name","title","app"}}
+DEVICE_TOKENS = env("JB_TOKENS")
+
 # ── 存储 ──
 JB_DB = env("JB_DB")                       # 留空 = <repo>/data/memory.db
 JB_DAY = env("JB_DAY")                     # 固定演示日期 YYYY-MM-DD

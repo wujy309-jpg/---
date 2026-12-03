@@ -34,8 +34,10 @@ window.Rec = (function () {
   }
 
   async function upload(blob) {
-    const r = await fetch('/api/asr?t=' + encodeURIComponent(JB.token), {
-      method: 'POST', headers: { 'Content-Type': blob.type || 'audio/webm' }, body: blob
+    const r = await fetch('/api/asr', {
+      method: 'POST',
+      headers: JB.headers({ 'Content-Type': blob.type || 'audio/webm' }),
+      body: blob
     });
     return r.json();
   }
