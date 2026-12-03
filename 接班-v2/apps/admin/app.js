@@ -33,6 +33,47 @@ const SRC = {
 const ITEM = { anomaly: '观察', todo: '要你跟', advice: '系统建议', miss: '缺项', fact: '档案', note: '补录' };
 const beds = a => (a && a.length ? a.map(b => b + ' 床').join(' / ') : '');
 
+/* 「查看」展开的那一行：把一条未闭合的来龙去脉说清。
+   原来只有「上次执行 + 来源 + 一句规则」，缺的是——这条几点进的系统、应在哪个班次内关、
+   关掉它有没有门槛。这三样正是出事复盘时院长会追问的。 */
+const hm = s => { const m = /(\d{1,2}):(\d{2})/.exec(s || ''); return m ? (+m[1]) * 60 + (+m[2]) : null; };
+
+/* 现在这一班是谁：从班次表的时间和当前时钟算，不写死。
+   夜班的 range 是「19:00–次日 07:00」，跨零点，所以要分两种区间判断。 */
+function onDutyName() {
+  const c = hm(V.clock);
+  const row = (V.shifts || []).find(x => {
+    const p = String(x.range || '').split('–');
+    if (p.length < 2) return false;
+    const a = hm(p[0]), b = hm(p[1]);
+    if (a == null || b == null || c == null) return false;
+    return a <= b ? (c >= a && c < b) : (c >= a || c < b);
+  });
+  return row ? row.name : null;
+}
+
+function shiftWindow(shift) {
+  const s = shift || '';
+  const name = s.includes('夜班') ? '夜班'
+    : s.includes('白班') ? '白班'
+      : s.includes('当班') ? onDutyName() : null;
+  if (!name) return '';
+  const row = (V.shifts || []).find(x => x.name === name);
+  return row ? `（${row.range}）` : '';
+}
+
+function openDetail(o) {
+  const raw = o.last || '';
+  const last = /^\d{2}:\d{2}$/.test(raw) ? `上次执行 ${esc(raw)}` : esc(raw || '—');
+  // 种子那条「3 床·翻身」不是今天进的系统，created 为空就不编时间，如实写没记录
+  const created = o.created ? `建立于 ${esc(o.created)}` : '建立时间未记录（不是今天产生的）';
+  const lock = (o.kind === 'risk' || o.kind === 'med')
+    ? '关闭时必须写一句处理结果，不写关不掉'
+    : '关闭时可以附一句处理结果';
+  return `${last} · 来源：${esc(SRC[o.kind] || '交班遗留')} · 应做：${esc(o.shift)}${shiftWindow(o.shift)}`
+    + `<br>${created} · ${lock}`;
+}
+
 /* ── 屏幕版：一页看板 ── */
 function coveragePanel() {
   const c = V.coverage;
@@ -199,7 +240,7 @@ function render() {
         ${V.open.length ? V.open.map(o => `<div class="it k-${esc(o.kind || 'task')}">
           <div class="main"><span><em class="kind k-${esc(o.kind || 'task')}">${esc(KIND[o.kind] || '事项')}</em>${esc(o.text)} · ${esc(o.reason)} · 由${esc(o.shift)}</span>
           <button class="btn sm ghost" onclick="this.closest('.it').querySelector('.det').classList.toggle('hidden')">查看</button></div>
-          <div class="det hidden">${esc(o.last)} · 来源：${esc(SRC[o.kind] || '交班遗留')} · 关闭时要写处理结果</div></div>`).join('')
+          <div class="det hidden">${openDetail(o)}</div></div>`).join('')
         : `<div class="zero">✓ 今天没有没关掉的事。</div>`}
       </div>
 

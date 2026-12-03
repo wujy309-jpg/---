@@ -114,7 +114,7 @@ def fresh():
         "events": _seed_events(),
         "pending": [],
         "open": [{"id": "turn", "text": "3 床 · 翻身", "reason": "白班未完成", "shift": "夜班补",
-                  "last": "上次 14:00", "pin": False, "closed": False, "by": None,
+                  "last": "上次 14:00", "created": None, "pin": False, "closed": False, "by": None,
                   "kind": "task", "resolution": None, "closed_at": None}],
         "audit": [],
         "handover": None,
@@ -148,6 +148,7 @@ def boot():
             o.setdefault("kind", "task")
             o.setdefault("resolution", None)
             o.setdefault("closed_at", None)
+            o.setdefault("created", None)
         STATE["nurse"]["just_filled"] = []
         STATE["family"]["open"] = False
     else:
@@ -650,9 +651,13 @@ def close_open(oid, by, note):
 def open_risk(text, reason, shift, kind="risk", pin=True):
     if any(o["text"] == text and not o["closed"] for o in STATE["open"]):
         return
+    # created = 这条事项是什么时候进系统的。院长追问「谁建的、几点建的」时要能答。
+    # 种子那条（白班未完成的翻身）不是今天建的，所以 created 留空，界面就不显示——
+    # 不编一个不存在的时间。
     STATE["open"].append({"id": "risk%d" % len(STATE["events"]), "text": text, "reason": reason,
-                          "shift": shift, "last": STATE["clock"], "pin": pin, "closed": False,
-                          "by": None, "kind": kind, "resolution": None, "closed_at": None})
+                          "shift": shift, "last": STATE["clock"], "created": STATE["clock"],
+                          "by": None, "pin": pin, "closed": False,
+                          "kind": kind, "resolution": None, "closed_at": None})
 
 
 # ─────────────────────────── 2 床边 ───────────────────────────
