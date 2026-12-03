@@ -24,7 +24,7 @@ TOKENS = {
 #   1. nurse.confirm 只给 relief —— 接班的人确认，交班的人不能替对方签字。
 #   2. 交接单的修改（nurse.edit）只给交班的人 —— 那是她口述的东西。
 ALLOWED = {
-    "nurse":   {"nurse.say", "nurse.skip", "nurse.edit", "open.close"},
+    "nurse":   {"nurse.say", "nurse.skip", "nurse.edit", "nurse.check", "nurse.note", "open.close"},
     "relief":  {"relief.ask", "nurse.confirm", "open.close"},
     "elder":   {"elder.say", "elder.next", "elder.call"},
     "family":  {"family.change", "family.open", "family.undo", "family.resolve"},

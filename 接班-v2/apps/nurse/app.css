@@ -199,4 +199,45 @@ body { background: var(--page); display: flex; flex-direction: column; }
   .nurse-input { padding: 8px 14px 10px; }
   .nurse-input .lab { font-size: 12px; margin-bottom: 5px; }
   .nurse-input .row-in input { padding: 8px 12px; font-size: 16px; }
+
+  /* 交接单也要压缩：1024×768 上一屏要能看到「其余 4 位」和「5 床 · 忌口」——
+     验收脚本会指着这两块讲，看不到就等于没有。 */
+  .sheet { padding: 10px 14px; gap: 8px; }
+  .sh-head h2 { font-size: 20px; }
+  .sh-head span { font-size: 14px; }
+  .card { padding: 8px 14px; }
+  .card h3 { font-size: 18px; margin-bottom: 2px; }
+  .card.ok h3 { font-size: 18px; }
+  .card li { padding: 1px 0; font-size: 17px; }
+  .card .by { font-size: 12.5px; }
+  .pair { gap: 8px; }
+  .openbox { padding: 6px 14px; font-size: 15px; }
+  .openbox .row { padding: 1px 0; }
+  .sh-foot { padding: 8px 14px; font-size: 15px; }
+  .cklist li { font-size: 15px; }
+  .notebeds .chip-lite { font-size: 13px; padding: 3px 10px; }
 }
+
+/* ── 「其余 N 位」的逐个核对清单 + 补录 ── */
+.ckprog {
+  font-size: 13px; font-weight: 400; color: var(--muted);
+  margin-left: 8px; font-variant-numeric: tabular-nums;
+}
+.cklist { margin: 6px 0 4px !important; }
+.cklist li {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  padding: 4px 0 !important; border-top: 1px solid var(--line-2);
+}
+.cklist li:first-child { border-top: 0; }
+.cklist li::before { content: "○ " !important; color: var(--muted); }
+.cklist li.on::before { content: "✓ " !important; color: var(--green); }
+.cklist li b { font-weight: 600; }
+.cklist li em { font-style: normal; font-size: 13px; color: var(--muted); }
+.cklist li button { margin-left: auto; }
+.notebeds { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.chip-lite {
+  background: var(--card); border: 1px solid var(--line); border-radius: 16px;
+  padding: 5px 14px; font: inherit; font-size: 14px; color: var(--ink-2); cursor: pointer;
+}
+.chip-lite:hover { border-color: var(--ink); }
+.chip-lite.on { background: var(--clay); border-color: var(--clay-deep); color: #FFF6EE; }

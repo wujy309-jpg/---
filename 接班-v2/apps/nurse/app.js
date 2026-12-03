@@ -6,6 +6,7 @@ const { esc } = JB;
 let V = null, ROLE = null, WHO = null, CAPS = { asr: null };
 let pendingText = null;   // 转写草稿：先给人看，确认了才进状态机
 let EDIT = null;          // 交接单正在改的那一条
+let NOTE_BED = null;      // 正在补录哪一位住民
 
 async function load() {
   try {
@@ -23,6 +24,7 @@ async function doAct(body) {
   try {
     V = (await JB.act(body)).view;
     EDIT = null;
+    NOTE_BED = null;
     render();
   } catch (e) {
     if (e.status === 403) alert('这个身份不能做这件事：' + e.message);
@@ -56,6 +58,13 @@ function render() {
 }
 
 function asrReady() { return !!(CAPS.asr && CAPS.asr.ready); }
+
+/* 语音没配 / 配的是云服务时，别写「录音不出这台机器」——那是本地识别才成立的话。 */
+function asrNote() {
+  if (!asrReady()) return '语音未配置 · 点一下按示例说一句';
+  return CAPS.asr.provider === 'local' ? '松手就转写 · 本地识别，录音不出这台机器'
+    : '松手就转写 · 录音只上传这一段，不连续录';
+}
 
 /* 顶部待处理：只占一行，完整清单在右边「还没关掉」 */
 function alertStrip() {
@@ -226,11 +235,11 @@ function vNurse() {
       <div class="micbar">
         <button class="mic" id="micBtn"><span class="o"></span>${n.step === 0 ? '按住说话' : '按住说话 · 回答'}</button>
         ${n.step === 1 ? `<button class="skip" onclick="doAct({action:'nurse.skip'})">跳过追问</button>` : ''}
-        <span class="micnote">${asrReady() ? '松手就转写 · 本地识别，录音不出这台机器' : '语音未配置 · 点一下 = 按脚本说一句'}</span>
+        <span class="micnote">${asrNote()}</span>
       </div>
     </div>
     <div class="nurse-input">
-      <div class="lab">也可以直接打字。四格由后端实时抽取，说得不完整的地方会被追问${n.engine ? ` · 本次 <b>${esc(n.engine)}</b>` : ''}</div>
+      <div class="lab">也可以直接打字。四格由后端实时抽取，说得不完整的地方会被追问${n.engine ? ` · 本次由 <b>${esc(n.engine === 'agent' ? '模型' : '规则')}</b> 抽取` : ''}</div>
       <div class="row-in">
         <input id="nurseIn" placeholder="例：四床今天不想吃饭，喂了半碗粥，晚上记得看一下"
           onkeydown="if(event.key==='Enter'){const v=this.value;this.value='';doAct({action:'nurse.say',text:v})}">
@@ -267,6 +276,43 @@ function vSheet() {
   const open = (V.open || []).filter(o => !o.closed);
   const c3 = h.items3.map((it, i) => sheetItem(it, i)).join('');
   const c5 = h.items5.map((it, i) => sheetItem(it, i, false)).join('');
+  const nameOf = b => (V.residents.find(r => r.bed === b) || {}).name || '';
+  const checked = n.checked || [];
+  const ck = b => checked.find(x => x.bed === b);
+  const extra = n.extra || [];
+  // 这一组就是交班时那句「其余都正常」覆盖的人；补录过的人不再给「核对」按钮，
+  // 但也不要从名单里删掉——否则「其余 4 位」的标题和清单里的行数会对不上。
+  const okBeds = h.okNames || [];
+  const noted = b => extra.some(e => e.bed === b);
+  const nChecked = okBeds.filter(ck).length;
+
+  /* 「其余 N 位」不是一个数字，是一张要逐位核对的清单：
+     一句话「都正常」和真的看过这一位，院长端是分开画的，这里就要能分开点。 */
+  const okCard = okBeds.length ? `<div class="card green ok">
+    <h3>✅ ${esc(h.okLabel || ('其余 ' + h.ok + ' 位'))}
+      <span class="ckprog">逐个核对 ${nChecked} / ${okBeds.length}</span></h3>
+    <ul class="cklist">${okBeds.map(b => ck(b)
+      ? `<li class="on"><b>${b} 床 · ${esc(nameOf(b))}</b><em>✓ 逐个核对 · ${esc(ck(b).by)} ${esc(ck(b).at)}</em></li>`
+      : noted(b)
+        ? `<li class="on"><b>${b} 床 · ${esc(nameOf(b))}</b><em>✓ 已补录（见下）</em></li>`
+        : `<li><b>${b} 床 · ${esc(nameOf(b))}</b><em>一句「都正常」带过</em>
+           <button class="btn sm ghost" onclick="doAct({action:'nurse.check',bed:${b}})">核对这一位</button></li>`).join('')}</ul>
+    <div class="by">${esc(h.at)} · 交班时的一句话只能证明「她说过都正常」；点过「核对」的那几位，才是真的看过。</div>
+  </div>` : '';
+
+  const noteBeds = V.residents.filter(r => r.bed !== h.bed && !extra.some(e => e.bed === r.bed));
+  const noteCard = `<div class="card amber">
+    <h3>🟡 补录其他住民 <span class="ckprog">${extra.length} 条</span></h3>
+    ${extra.length ? `<ul>${extra.map(e => `<li>${e.bed} 床 · ${esc(e.text)} <span class="pill gray">补录 ${esc(e.at)}</span></li>`).join('')}</ul>` : ''}
+    ${noteBeds.length ? `<div class="notebeds">${noteBeds.map(r => `<button class="chip-lite${NOTE_BED === r.bed ? ' on' : ''}"
+        onclick="NOTE_BED=${NOTE_BED === r.bed ? 'null' : r.bed};render()">${r.bed} 床 ${esc(r.name)}</button>`).join('')}</div>` : ''}
+    ${NOTE_BED ? `<div class="row-in" style="margin-top:8px">
+        <input id="noteIn" placeholder="${NOTE_BED} 床今天有什么？说一句就存"
+          onkeydown="if(event.key==='Enter'){const v=this.value;if(v.trim()){doAct({action:'nurse.note',bed:${NOTE_BED},text:v})}}">
+        <button class="btn" onclick="const i=document.getElementById('noteIn');const v=i.value;if(v.trim()){doAct({action:'nurse.note',bed:${NOTE_BED},text:v})}">存</button>
+      </div>` : ''}
+    <div class="by">这一版一次口述只处理一个人；其他住民在这里补，不假装交完了。</div>
+  </div>`;
 
   return `
     <div class="room">
@@ -278,11 +324,12 @@ function vSheet() {
           <ul>${c3}</ul><div class="by">已做：${esc(h.done3)} · ${esc(h.by)} ${esc(h.at)}</div></div>
         ${(() => {
       const cards = [];
-      if (h.ok) cards.push(`<div class="card green ok"><h3>✅ 其余 ${h.ok} 位</h3><div class="by" style="font-size:18px;color:var(--ink)">${h.okNames && h.okNames.length ? esc(h.okNames.map(b => b + ' 床').join(' / ')) + ' · ' : ''}无异常 · ${esc(h.at)} 已确认</div></div>`);
+      if (okCard) cards.push(okCard);
       if (h.items5.length) cards.push(`<div class="card amber"><h3>🟡 5 床 · 刘秀英</h3><ul>${c5}</ul></div>`);
       return cards.length === 2 ? `<div class="pair">${cards.join('')}</div>` : cards.join('');
     })()}
-        ${h.side && h.side.length ? `<details class="fold" open><summary>另外提到（另起一次交班才能并入）</summary>
+        ${noteCard}
+        ${h.side && h.side.length ? `<details class="fold"><summary>口述里另外提到（已记在侧栏，可用上方「补录」并入）</summary>
           <div style="padding:8px 0">${h.side.map(s => `<div class="tl-line">${esc(s)}</div>`).join('')}</div></details>` : ''}
         <details class="fold"><summary>其余 ${V.residents.length} 位今日记录</summary>
           <div style="padding:8px 0">

@@ -217,6 +217,8 @@ class DomainTest(unittest.TestCase):
 
     def test_permissions_matrix(self):
         self.assertTrue(roles.may("nurse", "nurse.edit"))
+        self.assertTrue(roles.may("nurse", "nurse.check"))
+        self.assertTrue(roles.may("nurse", "nurse.note"))
         self.assertFalse(roles.may("nurse", "nurse.confirm"))
         self.assertFalse(roles.may("elder", "nurse.say"))
         self.assertFalse(roles.may("family", "open.close"))
@@ -228,6 +230,138 @@ class DomainTest(unittest.TestCase):
                           ("family", "女儿"), ("admin", "院长")):
             v = state.view_for(role, who)
             self.assertEqual(v["role"], role)
+
+    # ── 6. 按验收脚本走查时补的五条（2026-12-03）──
+    def test_one_segment_can_carry_two_anomalies(self):
+        """「咳得厉害痰黄」是一个分句里的两件事，不能只留第一件。"""
+        self.say("三床咳得厉害痰黄")
+        sl = state.STATE["nurse"]["slots"]
+        self.assertIn("咳嗽", sl["anomaly"])
+        self.assertIn("痰偏黄", sl["anomaly"])
+
+    def test_elder_question_does_not_move_the_clock(self):
+        """老人问一句「我妈什么时候来接我」，不该把全院时钟推到 23:40。"""
+        state.apply("family", "女儿", "family.change", {"raw": "我这周改周五下午了"})
+        before = state.STATE["clock"]
+        state.apply("elder", "王秀兰", "elder.say", {"text": "我妈什么时候来接我？"})
+        self.assertEqual(state.STATE["clock"], before)
+        self.assertIn("周五下午", state.STATE["elder"]["say"])
+
+    def test_relief_answers_what_is_still_open(self):
+        """界面上摆着「今晚有什么没关掉的？」，就得真回答，而不是回一份 3 床画像。"""
+        self.say("三床痰黄咳得厉害")
+        state.apply("relief", "小周", "relief.ask", {"text": "今晚有什么没关掉的？"})
+        last = state.STATE["relief"]["chat"][-1]
+        self.assertNotIn("profile", last)
+        self.assertIn("没关掉", last["text"])
+        self.assertIn("九防", last["text"])
+
+    def test_no_bed_handover_says_ward_not_others(self):
+        """没说床号时，交接单不能说「其余 N 位」——没有「主」就没有「其余」。"""
+        self.say("今天一切都好，没什么事")
+        self.say("不用特别盯")
+        self.finish()
+        h = state.STATE["handover"]
+        self.assertIsNone(h["bed"])
+        self.assertTrue(h["okLabel"].startswith("本班"), h["okLabel"])
+
+    def test_elder_script_order_matches_the_demo(self):
+        """没配语音时老人端按 ELDER_SCRIPT 顺序说，第 4 句必须是最后一幕要用的那句。"""
+        self.assertEqual(state.ELDER_SCRIPT[0], "我妈怎么还不来接我？")
+        self.assertEqual(state.ELDER_SCRIPT[2], "我今天能吃两片吗？")
+        self.assertEqual(state.ELDER_SCRIPT[3], "我妈什么时候来接我？")
+
+    # ── 7. 院长端口径（2026-12-03）──
+    def test_admin_pending_counts_only_unverified(self):
+        """「待核实」只数还没核实的：家属核实完，这个数要掉下去。"""
+        state.apply("elder", "王秀兰", "elder.say", {"text": "我女儿今天来接我"})
+        self.assertEqual(state.view_for("admin", "院长")["ward"]["pending"], 1)
+        state.apply("family", "女儿", "family.resolve", {"index": 0, "accept": False})
+        self.assertEqual(state.view_for("admin", "院长")["ward"]["pending"], 0)
+
+    def test_admin_open_sorted_by_urgency(self):
+        """未闭合按「谁在等」排：呼叫 > 用药 > … > 交班遗留。"""
+        self.say("三床痰黄咳得厉害")
+        state.apply("elder", "王秀兰", "elder.call", {})
+        state.apply("elder", "王秀兰", "elder.say", {"text": "我今天能吃两片吗？"})
+        a = state.view_for("admin", "院长")
+        kinds = [o["kind"] for o in a["open"]]
+        self.assertEqual(kinds[:2], ["call", "med"])
+        self.assertLess(kinds.index("call"), kinds.index("task"))
+        self.assertEqual(a["urgent"], {"n": 2, "call": 1, "med": 1})
+
+    def test_admin_coverage_splits_named_blanket_side(self):
+        """6 位 = 1 位具名交接 + 4 位「其余都正常」+ 1 位只记了忌口，且 0 位没提到。"""
+        self.say("三床那个老太太今儿个有点闹，水也不咋喝，咳得比昨天多，痰有点黄，已经让她坐起来半小时了。五床别给她放香菜啊。")
+        self.say("更黄就叫护士")
+        self.finish()
+        c = state.view_for("admin", "院长")["coverage"]
+        self.assertEqual(c["total"], 6)
+        self.assertEqual((c["named"], c["namedBeds"]), (1, [3]))
+        self.assertEqual((c["blanket"], c["blanketBeds"]), (4, [4, 6, 7, 8]))
+        self.assertEqual((c["sideOnly"], c["sideOnlyBeds"]), (1, [5]))
+        self.assertEqual(c["unmentioned"], 0)
+
+    def test_admin_coverage_flags_unmentioned_when_confirmation_missing(self):
+        """老库没有「其余 N 位无异常」这条确认时，没被提到的人必须露出来，不能当成交过了。"""
+        self.say("三床痰黄咳得厉害")
+        self.say("两小时看一次")
+        self.finish()
+        state.STATE["handover"]["okNames"] = []
+        c = state.view_for("admin", "院长")["coverage"]
+        self.assertEqual(c["unmentioned"], 5)
+        self.assertEqual(c["unmentionedBeds"], [4, 5, 6, 7, 8])
+
+    def test_admin_keeps_closed_with_resolution(self):
+        """账本里「已关闭」要带处理结果——院长看的不是关了，是怎么关的。"""
+        self.say("三床痰黄咳得厉害")
+        rid = [o for o in state.STATE["open"] if o["kind"] == "risk"][0]["id"]
+        state.apply("relief", "小周", "open.close", {"id": rid, "note": "夜里查了两次，痰转淡"})
+        a = state.view_for("admin", "院长")
+        self.assertEqual(len(a["closed"]), 1)
+        self.assertEqual(a["closed"][0]["resolution"], "夜里查了两次，痰转淡")
+        self.assertEqual(a["closed"][0]["by"], "小周")
+
+    # ── 8. 多住民：逐个核对 + 补录（2026-12-03）──
+    def _demo_handover(self):
+        self.say("三床那个老太太今儿个有点闹，水也不咋喝，咳得比昨天多，痰有点黄，已经让她坐起来半小时了。五床别给她放香菜啊。")
+        self.say("更黄就叫护士")
+        self.finish()
+
+    def test_individual_check_upgrades_coverage(self):
+        """「一句都正常」和「逐个核对过」是两回事：点过核对，绿色那一段要落到核对里。"""
+        self._demo_handover()
+        c = state.view_for("admin", "院长")["coverage"]
+        self.assertEqual((c["blanket"], c["verified"]), (4, 0))
+        state.apply("nurse", "李秀莲", "nurse.check", {"bed": 4})
+        c = state.view_for("admin", "院长")["coverage"]
+        self.assertEqual((c["blanket"], c["verified"]), (3, 1))
+        self.assertEqual(c["verifiedBeds"], [4])
+        for b in (6, 7, 8):
+            state.apply("nurse", "李秀莲", "nurse.check", {"bed": b})
+        c = state.view_for("admin", "院长")["coverage"]
+        self.assertEqual((c["blanket"], c["verified"]), (0, 4))
+        self.assertEqual(c["unmentioned"], 0)
+
+    def test_extra_note_counts_as_named(self):
+        """交班后补录的住民，要算「具名交接」，并进院长端的交接项。"""
+        self.say("三床咳得厉害，痰黄")
+        self.say("两小时看一次")
+        self.finish()
+        state.apply("nurse", "李秀莲", "nurse.note", {"bed": 7, "text": "下午说腿疼，扶了一把"})
+        a = state.view_for("admin", "院长")
+        self.assertEqual(a["coverage"]["namedBeds"], [3, 7])
+        self.assertIn(7, [i["bed"] for i in a["handover"]["items"]])
+        self.assertTrue(any(i["k"] == "note" for i in a["handover"]["items"]))
+
+    def test_check_and_note_need_a_sheet_first(self):
+        """没有交接单就不能核对/补录；替班的人也不能替交班的人核对。"""
+        with self.assertRaises(ValueError):
+            state.apply("nurse", "李秀莲", "nurse.check", {"bed": 4})
+        with self.assertRaises(ValueError):
+            state.apply("nurse", "李秀莲", "nurse.note", {"bed": 4, "text": "x"})
+        self.assertFalse(roles.may("relief", "nurse.check"))
+        self.assertFalse(roles.may("relief", "nurse.note"))
 
 
 if __name__ == "__main__":

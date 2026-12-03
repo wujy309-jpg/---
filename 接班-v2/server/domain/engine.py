@@ -86,17 +86,19 @@ def rule_extract(text):
             todo = re.sub(r"^(然后|还有|另外|记得)", "", seg).strip()
             trace.append({"seg": seg, "as": "todo"})
             continue
-        hit = None
+        hits = []
         for label, pat in ANOM_PATTERNS:
             if re.search(pat, seg):
-                hit = label
-                break
-        if hit:
-            if hit == "咳较昨日增多" and not re.search(r"多", seg):
-                hit = "咳嗽"
-            if hit not in anomalies:
-                anomalies.append(hit)
-            trace.append({"seg": seg, "as": "anomaly", "label": hit})
+                lab = "咳嗽" if (label == "咳较昨日增多" and not re.search(r"多", seg)) else label
+                if lab not in hits:
+                    hits.append(lab)
+        if hits:
+            # 一个分句里可以有两件事：「咳得厉害痰黄」既咳又多痰。
+            # 以前只取第一条命中，后半句直接丢掉——丢的正是触发噎食的那半句。
+            for lab in hits:
+                if lab not in anomalies:
+                    anomalies.append(lab)
+            trace.append({"seg": seg, "as": "anomaly", "label": "、".join(hits)})
             continue
         if re.search(DONE_VERB, seg) and re.search(r"了|过", seg):
             done = re.sub(r"^(已经|已|刚才|刚)", "", seg)

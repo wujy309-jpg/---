@@ -10,6 +10,13 @@ let asrOn = false;
 async function probe() {
   try { CAPS = await (await fetch('/api/health')).json(); } catch (e) { }
   asrOn = !!(CAPS.asr && CAPS.asr.ready) && window.Rec && Rec.supported;
+  // 页脚只写真的成立的话：本地识别才敢说「录音不出这台机器」
+  const lock = $('lock');
+  if (lock) {
+    const p = CAPS.asr && CAPS.asr.provider;
+    lock.textContent = '字号 42px · 语速 0.8x'
+      + (p === 'local' ? ' · 录音不出这台机器' : p === 'openai' ? ' · 录音只上传这一段' : '');
+  }
 }
 
 function paintVoice() {

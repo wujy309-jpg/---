@@ -8,9 +8,14 @@ body { background: var(--page); display: flex; flex-direction: column; }
 .appbar .clock { font-variant-numeric: tabular-nums; background: var(--frame-chip); padding: 4px 12px; border-radius: 6px; font-size: 14px; }
 .root { flex: 1; min-height: 0; overflow: auto; padding: 22px 28px; }
 
-.boss-hd { margin-bottom: 18px; }
+.boss-hd { margin-bottom: 18px; display: flex; align-items: flex-start; gap: 18px; }
 .boss-hd h2 { margin: 0 0 4px; font-size: 24px; }
 .boss-hd .sub { color: var(--muted); font-size: 14.5px; }
+.btn-print {
+  margin-left: auto; flex: none; background: var(--card); color: var(--ink);
+  border: 1px solid var(--ink); border-radius: 8px; padding: 8px 16px; font: inherit; font-size: 14px; cursor: pointer;
+}
+.btn-print:hover { background: var(--paper-2); }
 
 .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-bottom: 18px; }
 .panel { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px 20px; }
@@ -33,6 +38,79 @@ body { background: var(--page); display: flex; flex-direction: column; }
 
 .unc h3 { display: flex; gap: 10px; align-items: baseline; }
 .unc h3 span { font-size: 13px; color: var(--muted); font-weight: 400; }
+
+/* 有人在等的那两件事（呼叫 / 用药）从列表里立起来 */
+.urgent {
+  background: var(--red-s); border: 1px solid #E9BEB6; color: var(--red);
+  border-radius: 10px; padding: 10px 16px; font-size: 16px; font-weight: 600; margin-bottom: 14px;
+}
+.unc .it.k-call, .unc .it.k-med { border-left: 4px solid var(--red); padding-left: 14px; }
+.unc .it.k-call .main, .unc .it.k-med .main { font-weight: 600; }
+
+.mini .mini-n { display: block; font-size: 11.5px; color: var(--faint); }
+.item .itag {
+  font-style: normal; font-size: 11.5px; padding: 0 6px; border-radius: 6px;
+  background: var(--card); border: 1px solid var(--line); color: var(--muted);
+}
+.item .itag.amber { background: var(--amber-s); color: var(--amber); border-color: #E8CE96; }
+
+/* ── 「这一班交全了吗」：院长最该看的不是交了几项，是交到了谁 ── */
+.cov { margin-bottom: 18px; }
+.cov-bar {
+  display: flex; height: 10px; border-radius: 6px; overflow: hidden;
+  background: var(--paper-2); margin: 8px 0 10px;
+}
+.cov-bar i { display: block; height: 100%; }
+.cov-bar .named { background: var(--red); }
+.cov-bar .verified { background: var(--blue); }
+.cov-bar .blanket { background: var(--green); }
+.cov-bar .side { background: var(--amber); }
+.cov-bar .miss { background: #8C8378; }
+.cov-line { display: flex; flex-wrap: wrap; gap: 4px 20px; font-size: 14.5px; color: var(--ink-2); }
+.cov-line b { font-variant-numeric: tabular-nums; }
+.cov-line .bad, .cov-line .bad b { color: var(--red); }
+.cov-ev { margin-top: 9px; font-size: 13.5px; color: var(--green); line-height: 1.6; }
+
+/* ── 账本：屏幕上默认不出现，`?ledger=1` 或打印时显示 ── */
+.ledger { display: none; }
+.ledger.on {
+  display: block; background: #fff; border: 1px solid var(--line); border-radius: 12px;
+  padding: 30px 36px; color: #1D1814; max-width: 980px;
+}
+.ledger h1 { font-size: 24px; margin: 0 0 8px; letter-spacing: 3px; }
+.ledger h2 {
+  font-size: 16px; margin: 22px 0 8px; padding-bottom: 4px;
+  border-bottom: 1px solid #000; letter-spacing: 1px;
+}
+.ledger .lg-meta { display: flex; flex-wrap: wrap; gap: 8px 26px; font-size: 13.5px; color: #444; }
+.ledger table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+.ledger th, .ledger td { border: 1px solid #7A7167; padding: 5px 8px; text-align: left; vertical-align: top; }
+.ledger th { background: #EFEFEF; font-weight: 600; }
+.ledger p { margin: 6px 0; font-size: 13.5px; line-height: 1.7; }
+.lg-open { color: #B00000; font-weight: 600; }
+.lg-warn { color: #B00000; }
+.lg-foot {
+  margin-top: 26px; padding-top: 8px; border-top: 1px dashed #999;
+  font-size: 12.5px; color: #444;
+}
+
+@media print {
+  @page { margin: 14mm; }
+  html, body { background: #fff !important; height: auto; display: block; }
+  .appbar, .dash, .no-print { display: none !important; }
+  .root { overflow: visible !important; padding: 0 !important; height: auto !important; }
+  .ledger, .ledger.on {
+    display: block; border: 0; padding: 0; max-width: none;
+    font: 10.5pt/1.55 "Songti SC", "SimSun", "Noto Serif CJK SC", serif;
+  }
+  .ledger h1 { font-size: 17pt; margin-bottom: 2mm; }
+  .ledger h2 { font-size: 11.5pt; margin: 5mm 0 1.5mm; padding-bottom: .8mm; }
+  .ledger .lg-meta { font-size: 9.5pt; gap: 4mm 8mm; }
+  .ledger table { font-size: 9.5pt; }
+  .ledger th, .ledger td { padding: 1.2mm 1.8mm; border-color: #555; }
+  .ledger p { font-size: 10pt; margin: 4px 0; line-height: 1.55; }
+  .lg-foot { margin-top: 6mm; padding-top: 1.5mm; font-size: 9pt; }
+}
 
 .panel.wide { margin-bottom: 18px; }
 .items { display: flex; flex-wrap: wrap; gap: 8px; }

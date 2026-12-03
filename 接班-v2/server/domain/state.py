@@ -30,8 +30,11 @@ REPLY_MOM = [
     "我在呢。您先喝点水，我给您放《懂你》好不好？",
     "我陪着您。我们再听一遍《懂你》好不好？",
 ]
+# 没有配语音时，老人端点一下「按住说话」就按顺序说这几句——
+# 顺序是对着《模拟验收脚本》排的：第 2 幕两次、第 3 幕一次、第 5 幕一次。
+# 第 4 句必须是「我妈什么时候来接我？」，否则最后一幕会落到「女儿今天来」那条隔离区分支上。
 ELDER_SCRIPT = ["我妈怎么还不来接我？", "我妈怎么还不来接我？", "我今天能吃两片吗？",
-                "我女儿今天来接我", "我妈什么时候来接我？"]
+                "我妈什么时候来接我？", "我女儿今天来接我"]
 
 # 本班 6 位老人。名册是「本班」的，不是「全院」的。
 RESIDENTS = [
@@ -72,7 +75,7 @@ SEED_CARE = [
     {"t": "10:00", "text": "跟着做手指操，中途走开两次", "k": "act"},
     {"t": "12:30", "text": "午睡 40 分钟", "k": "rest"},
     {"t": "15:40", "text": "在走廊走了两圈，没要扶", "k": "act"},
-    {"t": "16:20", "text": "问了两次「我妈什么时候来接我」", "k": "talk"},
+    {"t": "16:20", "text": "问了四次「我妈什么时候来接我」", "k": "talk"},
 ]
 
 STATE = {}
@@ -92,7 +95,9 @@ def fresh():
                   "tag": None, "gate": False, "side": [], "skipped": False, "sheet": False,
                   "confirmed": None, "confirmedBy": None, "seenItems": None,
                   "just_filled": [], "engine": None, "suggestion": None,
-                  "trace": [], "ask": None, "askWhy": None, "multi": []},
+                  "trace": [], "ask": None, "askWhy": None, "multi": [],
+                  # 交班后对「其余几位」的处理：逐个核对 = checked，补录 = extra
+                  "checked": [], "extra": []},
         "elder": {"asks": 4, "say": "", "music": False, "ptr": 0, "idle_sec": 0},
         "relief": {"chat": [], "opened": False},
         "family": {"open": False, "readback": "", "prev_visit": None},
@@ -134,6 +139,8 @@ def boot():
         n.setdefault("confirmedBy", None)
         n.setdefault("seenItems", None)
         n.setdefault("multi", [])
+        n.setdefault("checked", [])
+        n.setdefault("extra", [])
         STATE["family"].setdefault("prev_visit", None)
         for o in STATE["open"]:
             o.setdefault("kind", "task")
@@ -521,6 +528,7 @@ def build_handover():
         "items3": items3, "done3": sl.get("done") or "—",
         "todoMissing": n["skipped"] or not todo,
         "items5": items5, "ok": len(others),
+        "okLabel": ("其余 %d 位" % len(others)) if bed else ("本班 %d 位" % len(others)),
         "okNames": [r["bed"] for r in others],
         "discussed": sorted(discussed),
         "side": list(n["side"]),
@@ -576,6 +584,49 @@ def edit_handover(index, text):
         h["items3"] = [{"t": "（本条已清空，请补一条）", "k": "miss", "src": "nurse"}]
     if any(_it(i)["k"] == "todo" for i in h["items3"]):
         h["todoMissing"] = False
+
+
+def nurse_note(bed, text, who="李秀莲"):
+    """交班后补录另一位住民。
+
+    「一次只交一个人」是这一版的结构限制，但不能让其他人就这么消失——
+    她说到的第 4、5 个人进侧栏，交班完还能在这里真的补成一条。
+    """
+    n = STATE["nurse"]
+    if not n["sheet"]:
+        raise ValueError("先把这一位的交接单生成，再补录其他人")
+    bed = int(bed or 0)
+    if not resident_name(bed):
+        raise ValueError("本班名册里没有 %s 床" % bed)
+    text = (text or "").strip()
+    if not text:
+        raise ValueError("补录要写一句")
+    extra = n.setdefault("extra", [])
+    if any(e["bed"] == bed and e["text"] == text for e in extra):
+        return
+    extra.append({"bed": bed, "text": text, "at": STATE["clock"], "by": who})
+    add_event("补录", "%d 床 · %s（交班后补录 · %s）" % (bed, text, who), "补录")
+
+
+def nurse_check(bed, who="李秀莲"):
+    """把「其余几位都正常」这句话，换成对某一位的逐个核对。
+
+    区别很重要：一句「都正常」是护理员说的，逐个核对是她真的看过这一位。
+    院长端的色带把这两件事分开画，就是为了不说谎。
+    """
+    n = STATE["nurse"]
+    if not n["sheet"]:
+        raise ValueError("先把这一位的交接单生成，再核对其他人")
+    bed = int(bed or 0)
+    if not resident_name(bed):
+        raise ValueError("本班名册里没有 %s 床" % bed)
+    if bed_num(n["slots"].get("bed")) == bed:
+        raise ValueError("这一位就是刚才交接的那一位，不用再核对")
+    checked = n.setdefault("checked", [])
+    if any(c["bed"] == bed for c in checked):
+        return
+    checked.append({"bed": bed, "at": STATE["clock"], "by": who})
+    add_event("逐个核对", "%d 床 · 无异常 · %s %s 逐个核对" % (bed, who, STATE["clock"]), "证据")
 
 
 def close_open(oid, by, note):
@@ -654,7 +705,8 @@ def elder_say(text):
         elif e["asks"] == 6:
             bump("17:30")
         if STATE["visit_changed"]:
-            bump("23:40")
+            # 不许因为老人问了一句就把全院时钟推到深夜：以前这里 bump("23:40")，
+            # 结果床边屏、交接确认时间、院长端全部变成 23:40，而演示其实才下午。
             reply = STATE["visit"] + "就来。"
             add_event("床边", "「%s」 · 今日第 %d 次 · 按已更正的探视时间回答" % (text, e["asks"]), "事实层生效")
         else:
@@ -699,6 +751,16 @@ def relief_ask(text, who_name):
             note = (res["note"] + "。") if res.get("note") else ""
             r["chat"].append({"who": "sys", "text": "已改：女儿探视从「%s」改为「%s」。%s家属是最终校验源，她的手机上有待确认。"
                               % (res["before"], res["after"], note)})
+    elif re.search(r"没关|未关|未闭合|还有什么|待办|遗留|没处理", text):
+        # 「今晚有什么没关掉的？」是界面上摆着的按钮，就得真的回答它。
+        # 以前这类问题会落到 else 分支，被当成「问 3 床」回一份画像。
+        opened = [o for o in STATE["open"] if not o["closed"]]
+        if not opened:
+            r["chat"].append({"who": "sys", "text": "今晚没有没关掉的事：交接单里的项都有人接，九防和呼叫也关了。"})
+        else:
+            rows = "；".join("%s（%s · %s）" % (o["text"], o["reason"], o["shift"]) for o in opened[:6])
+            r["chat"].append({"who": "sys", "text": "还有 %d 项没关掉：%s。关的时候必须写一句怎么处理的。"
+                              % (len(opened), rows)})
     else:
         bed = bed_of(text) or 3
         r["chat"].append({"who": "sys", "profile": bed})
@@ -915,7 +977,8 @@ def view_for(role, who):
                       "seenItems": n.get("seenItems"),
                       "justFilled": n["just_filled"], "engine": n["engine"],
                       "trace": n.get("trace") or [], "ask": n.get("ask"), "askWhy": n.get("askWhy"),
-                      "multi": n.get("multi") or []},
+                      "multi": n.get("multi") or [],
+                      "checked": n.get("checked") or [], "extra": n.get("extra") or []},
             "handover": h, "count": handover_count(),
             "open": STATE["open"], "alert": [o for o in opened if o["pin"]],
             "elderAsks": STATE["elder"]["asks"], "pendingCount": len(STATE["pending"]),
@@ -983,19 +1046,76 @@ def view_for(role, who):
     # admin
     n = STATE["nurse"]
     h = STATE["handover"]
+    # 未闭合按「谁最等不起」排：呼叫 > 用药 > 九防 > 待核实 > 遗留。
+    # 院长第一眼要看的是「有人按了铃没人去」，不是「白班忘了翻身」。
+    _order = {"call": 0, "med": 1, "risk": 2, "pending": 3, "task": 4}
+    opened.sort(key=lambda o: (_order.get(o.get("kind"), 9), o.get("last") or ""))
+    urgent = [o for o in opened if o.get("kind") in ("call", "med")]
+    # 「待核实」只数还没核实的。以前数的是整个 pending 数组，
+    # 家属核实完那条还留在数组里，院长端就会一直挂着一条「待核实」。
+    unverified = [p for p in STATE["pending"] if p.get("status") == "待家属确认"]
     items = []
     if h:
         for i in h["items3"]:
             items.append({"bed": _hbed_raw(), "text": item_text(i), "k": _it(i)["k"]})
+        # 交班后补录的其他住民，也要进「今日交接了什么」
+        for e in (n.get("extra") or []):
+            items.append({"bed": int(e["bed"]), "text": e["text"], "k": "note"})
         for i in h["items5"]:
             items.append({"bed": 5, "text": item_text(i), "k": "fact"})
+
+    # 「这一班交全了吗」——院长最该看的不是交了几项，是**交到了谁**。
+    # 名册里的每一位，最后只能落到这几种结论之一：
+    #   具名交接（有观察 / 有要你跟 / 交班后补录）｜ 逐个核对（真的看过这一位）
+    #   ｜ 一句「其余都正常」带过 ｜ 只在侧栏提了一句（如忌口）
+    # 最后一种（一次都没提到）才是真的漏。
+    coverage = None
+    if h:
+        total = len(RESIDENTS)
+        main_bed = h.get("bed")
+        side_beds = set()
+        for s in (h.get("side") or []):
+            m = re.match(r"(\d+)\s*床", s)
+            if m:
+                side_beds.add(int(m.group(1)))
+        extra_beds = {int(e["bed"]) for e in (n.get("extra") or [])}
+        named = ({main_bed} if main_bed else set()) | extra_beds
+        checked_beds = {int(c["bed"]) for c in (n.get("checked") or [])} - named
+        blanket = set(h.get("okNames") or []) - named - checked_beds
+        side_only = side_beds - named - blanket - checked_beds
+        unmentioned = [r["bed"] for r in RESIDENTS
+                       if r["bed"] not in named and r["bed"] not in blanket
+                       and r["bed"] not in side_only and r["bed"] not in checked_beds]
+        coverage = {
+            "total": total,
+            "named": len(named), "namedBeds": sorted(named),
+            "verified": len(checked_beds), "verifiedBeds": sorted(checked_beds),
+            "blanket": len(blanket), "blanketBeds": sorted(blanket),
+            "sideOnly": len(side_only), "sideOnlyBeds": sorted(side_only),
+            "unmentioned": len(unmentioned), "unmentionedBeds": unmentioned,
+            "todoMissing": bool(h.get("todoMissing")),
+            "missingItems": len([i for i in h["items3"] if _it(i)["k"] == "miss"]),
+            "by": h["by"], "at": h["at"],
+        }
+
     return {
         "role": role, "who": who, "clock": STATE["clock"], "date": DATE_FULL,
         "stats": {"residents": len(RESIDENTS), "beds": WARD_BEDS, "count": handover_count(),
                   "open": len(opened), "confirmed": bool(n["confirmed"]),
                   "confirmedBy": n.get("confirmedBy"), "confirmedAt": n["confirmed"],
+                  "seenItems": n.get("seenItems"),
                   "shiftsTotal": 1, "shiftsConfirmed": 1 if n["confirmed"] else 0},
+        "urgent": {"n": len(urgent),
+                   "call": len([o for o in urgent if o["kind"] == "call"]),
+                   "med": len([o for o in urgent if o["kind"] == "med"])},
         "open": opened,
+        # 已经关掉的也要留在账本里：院长要看的不是「关了」，是「怎么关的」。
+        "closed": [{"text": o["text"], "kind": o.get("kind") or "task", "by": o.get("by"),
+                    "resolution": o.get("resolution"), "at": o.get("closed_at")}
+                   for o in STATE["open"] if o["closed"]],
+        "coverage": coverage,
+        # 逐个核对过的名单（带时间）：账本第二节要分「逐个核对」和「一句带过」两行
+        "verified": list(n.get("checked") or []),
         "shifts": [
             {"name": "早班", "who": SHIFT["staff"], "range": "07:00–16:00",
              "state": "已交接" if n["sheet"] else "进行中", "at": (h["at"] if h else None)},
@@ -1006,7 +1126,7 @@ def view_for(role, who):
         "handover": ({"bed": _hbed_raw(), "by": h["by"], "at": h["at"],
                       "missing": h["todoMissing"], "items": items} if h else None),
         "ward": {"beds": WARD_BEDS, "occupied": WARD_BEDS, "changed": len(changed_beds()),
-                 "pending": len(STATE["pending"]), "handoverItems": handover_count(),
+                 "pending": len(unverified), "handoverItems": handover_count(),
                  "records": len(care_events()), "shiftResidents": len(RESIDENTS)},
     }
 
@@ -1021,6 +1141,10 @@ def apply(role, who, action, payload, pre=None):
         confirm_shift(payload.get("by") or who)
     elif action == "nurse.edit":
         edit_handover(int(payload.get("index", -1)), payload.get("text"))
+    elif action == "nurse.note":
+        nurse_note(payload.get("bed"), payload.get("text"), who)
+    elif action == "nurse.check":
+        nurse_check(payload.get("bed"), who)
     elif action == "elder.say":
         elder_say(payload.get("text"))
     elif action == "elder.call":
