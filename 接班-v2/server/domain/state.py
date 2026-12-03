@@ -64,10 +64,57 @@ DATE_SHORT = "%d/%d" % (TODAY.month, TODAY.day)
 DATE_LONG = "%d 月 %d 日" % (TODAY.month, TODAY.day)
 DATE_FULL = "%s 星期%s" % (DATE_LONG, _WD[TODAY.weekday()])
 
+# 一个班不止一个人。这份是排班表：工号、姓名、岗位、有没有系统账号。
+# 「在岗几个人」从这里数，不再写死；院长点开班次看到的就是这几个人。
+#
+# 工号是身份，姓名只是显示。同名在两个班都有并不稀奇（一层楼两个「李秀莲」很正常），
+# 所以每条动作都记 by_id：姓名撞了，工号不会。
+# 只有带 account 的两位能登录（nurse-li / relief-zhou），其余几位系统记不到动作——
+# 界面如实写「本系统没有账号」，不替这个人编一条记录。
+STAFF = {
+    "白班": [
+        {"id": "HL-0731", "name": "李秀莲", "role": "主班护理员", "account": "nurse-li"},
+        {"id": "HL-0744", "name": "张凤兰", "role": "责任护理员"},
+        {"id": "HL-0758", "name": "王建国", "role": "护理员"},
+    ],
+    "夜班": [
+        {"id": "HL-0812", "name": "小周", "role": "夜班护理员", "account": "relief-zhou"},
+        {"id": "HL-0826", "name": "陈玉梅", "role": "护理员"},
+    ],
+}
+
+
+def staff_id(name):
+    """按姓名反查工号。全表唯一才返回，同名返回 None——宁可不知道，也不张冠李戴。"""
+    hits = [m["id"] for members in STAFF.values() for m in members if m["name"] == name]
+    return hits[0] if len(hits) == 1 else None
+
+
+def person(who):
+    """把「谁」统一成 (姓名, 工号)。
+
+    who 可能是姓名（测试、旧记录、内部调用），也可能是 token 解析出来的
+    {role, id, name, ...}。带工号时以工号为准；只有姓名时按排班表反查，
+    同名反查不到就留空——空着比认错人强。
+    """
+    if isinstance(who, dict):
+        name = (who.get("name") or "").strip()
+        return name, (who.get("id") or staff_id(name))
+    name = str(who or "").strip()
+    return name, staff_id(name)
+
+
+def same_person(m, rec_name, rec_id):
+    """这条记录是不是这个人做的：两边都有工号就比工号，否则才比姓名。"""
+    if m.get("id") and rec_id:
+        return m["id"] == rec_id
+    return m.get("name") == rec_name
+
 # 两班对半：白班 07:00–19:00，夜班 19:00–次日 07:00。
 # 交班点在 19:00，所以演示时钟从 18:50 起——她还没下班，交接单在 19:00 前生成。
 SHIFT = {"date": DATE_SHORT, "name": "白班", "from": "07:00", "to": "19:00",
-         "staff": "李秀莲", "on_duty": 3, "handover_to": "夜班", "handover_at": "19:00"}
+         "staff": "李秀莲", "on_duty": len(STAFF["白班"]),
+         "handover_to": "夜班", "handover_at": "19:00"}
 
 # 今日已经发生的事 —— 这是演示用的**种子记录**，进 events 表，走和其它记录一样的路。
 # 不再由视图层直接吐给家属端。
@@ -169,7 +216,9 @@ def add_event(etype, text, tag=None):
 
 
 def add_audit(who, target, before, after, raw):
-    STATE["audit"].append({"t": STATE["clock"], "who": who, "target": target,
+    # 审计里也带工号：账本上写「谁改的」时，姓名会重，工号不会
+    STATE["audit"].append({"t": STATE["clock"], "who": who, "by_id": staff_id(who),
+                           "target": target,
                            "before": before, "after": after, "raw": raw})
 
 
@@ -392,7 +441,7 @@ def _clean_todo(text):
     return t.rstrip("。，")
 
 
-def nurse_say(text, ag=None):
+def nurse_say(text, ag=None, who=None):
     n = STATE["nurse"]
     if n["sheet"]:
         return
@@ -492,7 +541,7 @@ def nurse_say(text, ag=None):
             (extra.get("anomalies") or []) + ([extra["todo"]] if extra.get("todo") else []))))
         n["dialog"].append({"who": "sys", "text": "这段我先记到侧栏了。系统一次只交一个人，剩下的人请另起一次交班。"})
         add_event("多主体", "第三轮又提到 %d 床，已放侧栏" % extra["bed"], "待补录")
-    build_handover()
+    build_handover(who)
 
 
 def nurse_skip():
@@ -506,7 +555,7 @@ def nurse_skip():
     add_event("交班口述", "④ 要你跟什么：未说明（追问已跳过）", "未确认")
 
 
-def build_handover():
+def build_handover(who=None):
     n = STATE["nurse"]
     bump("18:55")
     sl = n["slots"]
@@ -529,6 +578,8 @@ def build_handover():
     discussed = _discussed_beds()
     others = [r for r in RESIDENTS if r["bed"] not in discussed]
 
+    by_name, by_id = person(who)
+    by_name = by_name or "李秀莲"          # 交班人是李秀莲；调用方没给身份时的兜底
     STATE["handover"] = {
         "bed": bed, "bedLabel": (resident_label(bed) if bed else "未指定床位"),
         "items3": items3, "done3": sl.get("done") or "—",
@@ -538,7 +589,8 @@ def build_handover():
         "okNames": [r["bed"] for r in others],
         "discussed": sorted(discussed),
         "side": list(n["side"]),
-        "by": "李秀莲", "at": STATE["clock"],
+        # 姓名给人看，工号给系统认人：同名的人不会在账本上并成一条
+        "by": by_name, "by_id": by_id or staff_id(by_name), "at": STATE["clock"],
     }
     add_event("无异常确认", "其余 %d 位老人今日无异常 · 护理员 %s 确认" % (len(others), STATE["clock"]), "证据")
     add_event("交接单生成", "%s %s → 夜班 · %d 项 · 本班 %d 位" % (SHIFT["date"], SHIFT["name"], handover_count(), len(RESIDENTS)))
@@ -553,6 +605,54 @@ def handover_count():
     return len(h.get("items3") or []) + len(h.get("items5") or [])
 
 
+def brief_count():
+    """接班的人实际看到的条数：交接单 + 交班后补录。
+
+    以前 seenItems 只数 handover_count()，而 handover_count() 不含补录，
+    于是院长端出现「看到 7 项」对着一本 8 条的账——多出来的那条没有解释。
+    补录本来就该送到下一班手上（不然补给谁看），所以它算「看到的」，
+    确认之后再补的，由院长端按差额标成「确认后新增 N 条」。
+    """
+    return handover_count() + len(STATE["nurse"].get("extra") or [])
+
+
+def shift_members(shift_name):
+    """这一班在岗的人，以及每人这一班做过的事。
+
+    人数来自排班表（STAFF），动作全部从记录里数：谁交的班、谁签的字、
+    谁核对过、谁补录过、谁关掉了哪一件。没有账号的人就是空白——
+    顺手把「系统只认能登录的身份」摆出来，而不是替她编一条。
+    """
+    n = STATE["nurse"]
+    h = STATE["handover"]
+    out = []
+    for m in STAFF.get(shift_name, []):
+        name = m["name"]
+        acts = []
+        if h and same_person(m, h.get("by"), h.get("by_id")):
+            acts.append("交班 %s · 交接单 %d 项" % (h["at"], brief_count()))
+        if n["confirmed"] and same_person(m, n.get("confirmedBy"), n.get("confirmedById")):
+            acts.append("确认接班 %s · 看到 %d 项" % (n["confirmed"], n.get("seenItems") or 0))
+        checked = [c for c in (n.get("checked") or [])
+                   if same_person(m, c.get("by"), c.get("by_id"))]
+        if checked:
+            acts.append("逐个核对 %d 位（%s）" % (
+                len(checked), "、".join("%d 床" % c["bed"] for c in checked)))
+        notes = [e for e in (n.get("extra") or [])
+                 if same_person(m, e.get("by"), e.get("by_id"))]
+        if notes:
+            acts.append("补录 %d 条（%s）" % (
+                len(notes), "、".join("%d 床" % e["bed"] for e in notes)))
+        closed = [o for o in STATE["open"]
+                  if o.get("closed") and same_person(m, o.get("by"), o.get("by_id"))]
+        if closed:
+            acts.append("关掉 %d 件（%s）" % (
+                len(closed), "、".join(o["text"] for o in closed)))
+        out.append({"id": m.get("id"), "name": name, "role": m["role"],
+                    "account": bool(m.get("account")), "acts": acts})
+    return out
+
+
 def confirm_shift(who):
     """接管的人确认。记录谁、几点、看到了几条。"""
     n = STATE["nurse"]
@@ -560,10 +660,12 @@ def confirm_shift(who):
         return
     if not STATE["handover"]:
         raise ValueError("还没有交接单，不能确认")
+    who, pid = person(who)
     n["confirmed"] = STATE["clock"]
     n["confirmedBy"] = who
-    n["seenItems"] = handover_count()
-    add_event("确认接班", "%s 已确认接班 · 交接单 %d 项" % (who, handover_count()), "回执")
+    n["confirmedById"] = pid
+    n["seenItems"] = brief_count()
+    add_event("确认接班", "%s 已确认接班 · 看到 %d 项" % (who, brief_count()), "回执")
 
 
 def edit_handover(index, text):
@@ -601,6 +703,7 @@ def nurse_note(bed, text, who="李秀莲"):
     n = STATE["nurse"]
     if not n["sheet"]:
         raise ValueError("先把这一位的交接单生成，再补录其他人")
+    who, pid = person(who)
     bed = int(bed or 0)
     if not resident_name(bed):
         raise ValueError("本班名册里没有 %s 床" % bed)
@@ -610,7 +713,7 @@ def nurse_note(bed, text, who="李秀莲"):
     extra = n.setdefault("extra", [])
     if any(e["bed"] == bed and e["text"] == text for e in extra):
         return
-    extra.append({"bed": bed, "text": text, "at": STATE["clock"], "by": who})
+    extra.append({"bed": bed, "text": text, "at": STATE["clock"], "by": who, "by_id": pid})
     add_event("补录", "%d 床 · %s（交班后补录 · %s）" % (bed, text, who), "补录")
 
 
@@ -623,26 +726,35 @@ def nurse_check(bed, who="李秀莲"):
     n = STATE["nurse"]
     if not n["sheet"]:
         raise ValueError("先把这一位的交接单生成，再核对其他人")
+    who, pid = person(who)
     bed = int(bed or 0)
     if not resident_name(bed):
         raise ValueError("本班名册里没有 %s 床" % bed)
     if bed_num(n["slots"].get("bed")) == bed:
         raise ValueError("这一位就是刚才交接的那一位，不用再核对")
+    # 已经补录过的人算「具名交接」——补录是说到了她，核对是没说到她却又看过。
+    # 两件事都算在一位身上，色带的分子会重复，账本第二节也会多出一行。
+    if bed in {int(e["bed"]) for e in (n.get("extra") or [])}:
+        raise ValueError("这一位已经补录过（具名交接），不用再核对")
     checked = n.setdefault("checked", [])
     if any(c["bed"] == bed for c in checked):
         return
-    checked.append({"bed": bed, "at": STATE["clock"], "by": who})
+    checked.append({"bed": bed, "at": STATE["clock"], "by": who, "by_id": pid})
     add_event("逐个核对", "%d 床 · 无异常 · %s %s 逐个核对" % (bed, who, STATE["clock"]), "证据")
 
 
 def close_open(oid, by, note):
+    by, by_id = person(by)
     for o in STATE["open"]:
         if o["id"] == oid and not o["closed"]:
             note = (note or "").strip()
-            if o.get("kind") in ("risk", "med") and not note:
+            # 呼叫也必须留一句：老人按了铃、谁去的、怎么处理的——这条空着关掉，
+            # 账本上就只剩一个「已处理」，出事时等于没有记录。
+            if o.get("kind") in ("risk", "med", "call") and not note:
                 raise ValueError("这条要写处理结果才能关")
             o["closed"] = True
             o["by"] = by
+            o["by_id"] = by_id
             o["resolution"] = note or "已处理"
             o["closed_at"] = STATE["clock"]
             add_event("关掉事项", "%s · 由 %s 关闭（%s）" % (o["text"], by, o["resolution"]))
@@ -1011,9 +1123,13 @@ def view_for(role, who):
             "brief": {
                 "hasHandover": bool(h),
                 "bed": (_hbed_raw() if h else None),
+                # 交班后补录的那几条也要进「今晚要看什么」——补录本来就是给下一班看的，
+                # 只落在交班人的屏幕上，等于没补。
                 "items": [{"t": item_text(i), "k": _it(i)["k"], "src": _it(i)["src"]}
                           for i in (h["items3"] if h else [])]
-                         + [{"t": item_text(i), "k": "fact", "src": _it(i)["src"]} for i in (h["items5"] if h else [])],
+                         + [{"t": item_text(i), "k": "fact", "src": _it(i)["src"]} for i in (h["items5"] if h else [])]
+                         + [{"t": e["text"], "k": "note", "src": "补录", "bed": e["bed"], "at": e["at"]}
+                            for e in (n.get("extra") or [])],
                 "missing": bool(h and h["todoMissing"]),
                 "by": (h["by"] if h else None), "at": (h["at"] if h else None),
                 "openCount": len(opened),
@@ -1021,7 +1137,7 @@ def view_for(role, who):
                 "pending": len(STATE["pending"]),
             },
             "confirm": {"needed": bool(h) and not n["confirmed"], "by": n.get("confirmedBy"),
-                        "at": n["confirmed"], "seen": n.get("seenItems"), "count": handover_count()},
+                        "at": n["confirmed"], "seen": n.get("seenItems"), "count": brief_count()},
             "timeline": [{"t": e["t"], "text": e["text"], "k": care_kind(e)} for e in care_events()],
             "residents": resident_rows(),
         }
@@ -1137,7 +1253,8 @@ def view_for(role, who):
         # 于是卡片写 6、点开看到 7 条——数字和明细对不上，院长第一个就会问。
         "stats": {"residents": len(RESIDENTS), "beds": WARD_BEDS, "count": len(items),
                   "open": len(opened), "confirmed": bool(n["confirmed"]),
-                  "confirmedBy": n.get("confirmedBy"), "confirmedAt": n["confirmed"],
+                  "confirmedBy": n.get("confirmedBy"), "confirmedById": n.get("confirmedById"),
+                  "confirmedAt": n["confirmed"],
                   "seenItems": n.get("seenItems"),
                   "shiftsTotal": 1, "shiftsConfirmed": 1 if n["confirmed"] else 0},
         "urgent": {"n": len(urgent),
@@ -1145,29 +1262,58 @@ def view_for(role, who):
                    "med": len([o for o in urgent if o["kind"] == "med"])},
         "open": opened,
         # 已经关掉的也要留在账本里：院长要看的不是「关了」，是「怎么关的」。
+        # by_id 是工号：同名的人在账本上靠它分得开。
         "closed": [{"text": o["text"], "kind": o.get("kind") or "task", "by": o.get("by"),
+                    "by_id": o.get("by_id"),
                     "resolution": o.get("resolution"), "at": o.get("closed_at")}
                    for o in STATE["open"] if o["closed"]],
         "coverage": coverage,
-        # 逐个核对过的名单（带时间）：账本第二节要分「逐个核对」和「一句带过」两行
-        "verified": list(n.get("checked") or []),
+        # 交接单的修订痕迹：谁、几点、改前→改后。
+        # 以前这些只落 audit 表（只有控制台看得到），院长端看到的永远是改完的样子，
+        # 出事时说不清「这句原来是怎么写的」。账本里单独一节摊开。
+        "revisions": [{"t": a.get("t"), "who": a.get("who"), "by_id": a.get("by_id"),
+                       "target": a.get("target"), "before": a.get("before"),
+                       "after": a.get("after")}
+                      for a in STATE["audit"]
+                      if str(a.get("target") or "").startswith("交接单：")],
+        # 逐个核对过的名单（带时间）：账本第二节要分「逐个核对」和「一句带过」两行。
+        # 已经算「具名交接」的那几位（这一班交的那位 + 补录过的）不重复计入，
+        # 否则色带说 1 位、账本列 2 行，又是数字和明细对不上。
+        "verified": [c for c in (n.get("checked") or [])
+                     if int(c["bed"]) not in ({h.get("bed")} if h else set())
+                     and int(c["bed"]) not in {int(e["bed"]) for e in (n.get("extra") or [])}],
+        # 一个班不止一个人：who 是主班（兼容旧字段），members 才是这一班在岗的全部人。
         "shifts": [
-            {"name": SHIFT["name"], "who": SHIFT["staff"], "range": "%s–%s" % (SHIFT["from"], SHIFT["to"]),
+            {"name": SHIFT["name"], "who": SHIFT["staff"], "whoId": staff_id(SHIFT["staff"]),
+             "range": "%s–%s" % (SHIFT["from"], SHIFT["to"]),
+             "onDuty": len(STAFF[SHIFT["name"]]), "members": shift_members(SHIFT["name"]),
              "state": "已交接" if n["sheet"] else "进行中", "at": (h["at"] if h else None)},
-            {"name": "夜班", "who": n.get("confirmedBy") or "小周", "range": "19:00–次日 07:00",
+            {"name": "夜班", "who": n.get("confirmedBy") or "小周",
+             "whoId": n.get("confirmedById") or staff_id(n.get("confirmedBy") or "小周"),
+             "range": "19:00–次日 07:00",
+             "onDuty": len(STAFF["夜班"]), "members": shift_members("夜班"),
              "state": "已确认" if n["confirmed"] else ("待确认" if h else "未开始"),
              "at": n["confirmed"]},
         ],
-        "handover": ({"bed": _hbed_raw(), "by": h["by"], "at": h["at"],
+        "handover": ({"bed": _hbed_raw(), "by": h["by"], "by_id": h.get("by_id"), "at": h["at"],
                       "missing": h["todoMissing"], "items": items} if h else None),
         "ward": {"beds": WARD_BEDS, "occupied": WARD_BEDS, "changed": len(changed_beds()),
                  "pending": len(unverified), "handoverItems": len(items),
-                 "records": len(care_events()), "shiftResidents": len(RESIDENTS)},
+                 "records": len(care_events()), "shiftResidents": len(RESIDENTS),
+                 # 四个数字背后的明细：院长点开要能看到构成它的每一行。
+                 # 「待核实」只给床号、时间、冲突点，不给老人原话——那是隔离区的东西。
+                 "changedList": [{"bed": b, "name": resident_name(b)}
+                                 for b in sorted(changed_beds())],
+                 "pendingList": [{"bed": 3, "at": p.get("t"),
+                                  "conflict": p.get("conflict"), "who": p.get("who")}
+                                 for p in unverified],
+                 "recordList": [{"t": e.get("t"), "text": e.get("text")} for e in care_events()]},
         # 本班名册 + 这一班每位的结论。院长核对聚合数字时摊开的就是这张表。
         "roster": roster,
         # 按日期倒序的存档：出问题时从最近一天往回翻。snap 就是那天的原账，
         # 前端点开某一天直接渲染它，不再重算——查的是当时的记录，不是事后的结论。
-        "archive": [dict(s, date_key=k)
+        # frozen 是关键：今天这一份每次动作都会重写（它还在长），换天之后才真的不动。
+        "archive": [dict(s, date_key=k, frozen=(k != TODAY.isoformat()))
                     for k, s in sorted((STATE.get("archive") or {}).items(), reverse=True)],
         # 前端用它把「今天」那一条标出来
         "today_key": TODAY.isoformat(),
@@ -1186,19 +1332,24 @@ def archive_today():
     STATE.setdefault("archive", {})[TODAY.isoformat()] = {
         "date_key": TODAY.isoformat(), "date": DATE_FULL, "clock": STATE["clock"],
         "stats": v["stats"], "coverage": v["coverage"], "handover": v["handover"],
-        "shifts": v["shifts"], "verified": v["verified"],
+        "shifts": v["shifts"], "verified": v["verified"], "revisions": v["revisions"],
         "open": v["open"], "closed": v["closed"],
     }
 
 
 # ─────────────────────────── 动作分发 ───────────────────────────
 def apply(role, who, action, payload, pre=None):
+    """who 可能是姓名，也可能是 token 解析出来的 {role, id, name, ...}。
+
+    身份一律以传入的 who 为准，不采信 payload 里的 by——前端说「我是谁」
+    不算数，token 说才算数；工号也是从这条路上带进每一条记录的。
+    """
     if action == "nurse.say":
-        nurse_say(payload.get("text"), ag=pre)
+        nurse_say(payload.get("text"), ag=pre, who=who)
     elif action == "nurse.skip":
         nurse_skip()
     elif action == "nurse.confirm":
-        confirm_shift(payload.get("by") or who)
+        confirm_shift(who)
     elif action == "nurse.edit":
         edit_handover(int(payload.get("index", -1)), payload.get("text"))
     elif action == "nurse.note":
@@ -1214,7 +1365,7 @@ def apply(role, who, action, payload, pre=None):
         elder_say(ELDER_SCRIPT[e["ptr"] % len(ELDER_SCRIPT)])
         e["ptr"] += 1
     elif action == "relief.ask":
-        relief_ask(payload.get("text"), who)
+        relief_ask(payload.get("text"), person(who)[0])
     elif action == "family.change":
         family_change(payload.get("raw"))
     elif action == "family.open":
@@ -1224,7 +1375,7 @@ def apply(role, who, action, payload, pre=None):
     elif action == "family.resolve":
         family_resolve(int(payload.get("index", -1)), bool(payload.get("accept")), payload.get("text"))
     elif action == "open.close":
-        close_open(payload.get("id"), payload.get("by") or who, payload.get("note"))
+        close_open(payload.get("id"), who, payload.get("note"))
     elif action == "reset":
         reset()
         return

@@ -206,7 +206,8 @@ class Handler(BaseHTTPRequestHandler):
                 pre = None
         try:
             with _LOCK:
-                state.apply(who["role"], who["name"], action, data, pre=pre)
+                # 身份整份传下去（含工号）：同名的人靠工号分开，不靠姓名
+                state.apply(who["role"], who, action, data, pre=pre)
                 view = state.view_for(who["role"], who["name"])
             return self._json(200, {"ok": True, "view": view})
         except ValueError as exc:

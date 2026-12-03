@@ -59,6 +59,7 @@ CREATE TABLE IF NOT EXISTS open_items (
   pin       INTEGER DEFAULT 0,
   closed    INTEGER DEFAULT 0,
   by        TEXT,
+  by_id     TEXT,
   kind      TEXT,
   resolution TEXT,
   closed_at TEXT
@@ -80,7 +81,8 @@ def connect():
 def _migrate(conn):
     """老库补列。只加不删，跑多少次都安全。"""
     cols = {r["name"] for r in conn.execute("PRAGMA table_info(open_items)")}
-    for name, ddl in (("kind", "TEXT"), ("resolution", "TEXT"), ("closed_at", "TEXT")):
+    for name, ddl in (("kind", "TEXT"), ("resolution", "TEXT"), ("closed_at", "TEXT"),
+                      ("by_id", "TEXT")):
         if name not in cols:
             conn.execute("ALTER TABLE open_items ADD COLUMN %s %s" % (name, ddl))
 
@@ -133,11 +135,11 @@ def save(state):
              for a in state["audit"]],
         )
         conn.executemany(
-            "INSERT INTO open_items(id,text,reason,shift,last_t,pin,closed,by,kind,resolution,closed_at)"
-            " VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+            "INSERT INTO open_items(id,text,reason,shift,last_t,pin,closed,by,by_id,kind,resolution,closed_at)"
+            " VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
             [(o["id"], o.get("text"), o.get("reason"), o.get("shift"), o.get("last"),
               1 if o.get("pin") else 0, 1 if o.get("closed") else 0, o.get("by"),
-              o.get("kind"), o.get("resolution"), o.get("closed_at"))
+              o.get("by_id"), o.get("kind"), o.get("resolution"), o.get("closed_at"))
              for o in state["open"]],
         )
         blob = json.dumps({k: v for k, v in state.items()
@@ -174,6 +176,7 @@ def load():
         state["open"] = [
             {"id": r["id"], "text": r["text"], "reason": r["reason"], "shift": r["shift"],
              "last": r["last_t"], "pin": bool(r["pin"]), "closed": bool(r["closed"]), "by": r["by"],
+             "by_id": r["by_id"],
              "kind": r["kind"], "resolution": r["resolution"], "closed_at": r["closed_at"]}
             for r in conn.execute("SELECT * FROM open_items ORDER BY rowid")]
         conn.close()

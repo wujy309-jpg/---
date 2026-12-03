@@ -367,9 +367,10 @@ function profileHtml(bed) {
 
 function railItem(it) {
   const k = it.k || 'anomaly';
-  const badge = it.src === 'system' ? '<span class="pill gray">系统建议 · 行为级</span>'
-    : k === 'todo' ? '<span class="pill amber">下一班执行</span>'
-      : k === 'miss' ? '<span class="pill gray">缺项</span>' : '';
+  const badge = it.src === '补录' ? `<span class="pill gray">补录 ${esc(it.bed ? it.bed + ' 床' : '')}</span>`
+    : it.src === 'system' ? '<span class="pill gray">系统建议 · 行为级</span>'
+      : k === 'todo' ? '<span class="pill amber">下一班执行</span>'
+        : k === 'miss' ? '<span class="pill gray">缺项</span>' : '';
   return `<li class="${k === 'miss' ? 'miss' : ''}">${esc(it.t)} ${badge}</li>`;
 }
 
@@ -410,10 +411,11 @@ function vRelief() {
         <aside class="rail">
           ${V.tag ? `<section class="rail-sec"><h4>九防</h4><span class="pill red">🏷 ${esc(V.tag)}</span></section>` : ''}
           <section class="rail-sec">
-            <h4>今晚要看什么${b.hasHandover ? `<span>${esc(b.by)} ${esc(b.at)}</span>` : ''}</h4>
+            <h4>今晚要看什么${b.hasHandover ? `<span>${b.items.length} 条 · ${esc(b.by)} ${esc(b.at)}</span>` : ''}</h4>
             ${b.hasHandover
       ? (b.items.length
-        ? `<ul class="rail-list">${b.items.slice(0, 8).map(railItem).join('')}</ul>`
+        ? `<ul class="rail-list">${b.items.slice(0, 12).map(railItem).join('')}</ul>`
+          + (b.items.length > 12 ? `<div class="rail-none">本栏只列前 12 条，还有 ${b.items.length - 12} 条。</div>` : '')
         : `<div class="rail-none">交接单没有条目</div>`)
       : `<div class="rail-none">白班还没交班。<br>现在看到的只有长期档案。</div>`}
           </section>

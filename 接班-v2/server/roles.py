@@ -8,8 +8,10 @@ token 放 URL 里当然不是生产做法（生产应该是登录态 + JWT + 设
 import os
 
 TOKENS = {
-    "nurse-li":     {"role": "nurse",  "name": "李秀莲", "title": "白班护理员",  "app": "/nurse/"},
-    "relief-zhou":  {"role": "relief", "name": "小周",   "title": "夜班替班",    "app": "/nurse/"},
+    # id = 工号。姓名会重（一层楼两个「李秀莲」不稀奇），工号不会——
+    # 所以身份以工号认，姓名只用来在界面上显示。
+    "nurse-li":     {"role": "nurse",  "id": "HL-0731", "name": "李秀莲", "title": "白班护理员",  "app": "/nurse/"},
+    "relief-zhou":  {"role": "relief", "id": "HL-0812", "name": "小周",   "title": "夜班替班",    "app": "/nurse/"},
     "elder-wang":   {"role": "elder",  "name": "王秀兰", "title": "3 床",        "app": "/elder/"},
     "fam-daughter": {"role": "family", "name": "女儿",   "title": "家属",        "app": "/family/"},
     "boss":         {"role": "admin",  "name": "院长",   "title": "院长",        "app": "/admin/"},
