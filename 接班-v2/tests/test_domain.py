@@ -171,6 +171,27 @@ class DomainTest(unittest.TestCase):
         self.assertTrue(a["handover"]["items"])
         self.assertTrue(all(i["bed"] == 7 for i in a["handover"]["items"]))
 
+    # ── 按日期存档：每天的账本冻结一份，出问题按日期翻回来 ──
+    def test_archive_freezes_the_day(self):
+        a = state.view_for("admin", "院长")
+        self.assertEqual(len(a["archive"]), 0)        # 还没有任何动作，就没有存档
+        self.say("三床咳得厉害，痰黄，扶着坐起来了")
+        self.assertEqual(len(state.view_for("admin", "院长")["archive"]), 1)
+        self.say("两小时看一次，更黄叫护士")
+        self.finish()
+        state.apply("relief", "小周", "nurse.confirm", {})
+        a = state.view_for("admin", "院长")
+        snap = a["archive"][0]
+        self.assertEqual(snap["date_key"], a["today_key"])
+        self.assertEqual(snap["stats"]["confirmedBy"], "小周")
+        self.assertEqual(snap["stats"]["count"], a["stats"]["count"])
+        self.assertEqual(len(snap["open"]), len(a["open"]))
+        # 存档跟着状态走：关掉一件，当天的存档也跟着少一件
+        target = snap["open"][0]
+        state.apply("nurse", "李秀莲", "open.close", {"id": target["id"], "note": "做完了"})
+        snap2 = state.view_for("admin", "院长")["archive"][0]
+        self.assertEqual(snap2["stats"]["open"], snap["stats"]["open"] - 1)
+
     def test_relief_sees_nine_risk_tag(self):
         self.say("三床痰黄咳得厉害")
         self.assertEqual(state.view_for("relief", "小周")["tag"], "噎食 / 误食（误吸风险）")

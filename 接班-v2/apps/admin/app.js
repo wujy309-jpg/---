@@ -8,6 +8,9 @@ let V = null;
 const QS = new URLSearchParams(location.search);
 const TOKEN = QS.get('t') || 'boss';
 const LEDGER_MODE = QS.get('ledger') === '1';
+/* ?archive=1 往期列表；?ledger=1&day=YYYY-MM-DD 打开某一天的存档副本 */
+const ARCHIVE_MODE = QS.get('archive') === '1';
+const DAY = QS.get('day');
 /* ?card=roster|items|open|confirm 直接打开某一块明细：
    院长可以把「未闭合」这一页单独收藏或转给人，不用每次点一遍。 */
 const CARD = QS.get('card');
@@ -105,17 +108,17 @@ function coveragePanel() {
   </div>`;
 }
 
-function ledger(on) {
-  const c = V.coverage, h = V.handover, st = V.stats;
-  const a = V.shifts[0], b = V.shifts[1];
+function ledger(D, on) {
+  const c = D.coverage, h = D.handover, st = D.stats;
+  const a = D.shifts[0], b = D.shifts[1];
   const item = i => `<tr><td>${i.bed ? esc(i.bed) + ' 床' : '—'}</td><td>${esc(i.text)}</td><td>${esc(ITEM[i.k] || '')}</td></tr>`;
   const closeRow = o => `<tr><td>${esc(o.text)}</td><td>${esc(KIND[o.kind] || '事项')}</td>
     <td>${o.resolution ? esc(o.resolution) : '—'}</td><td>${esc(o.by || '')}${o.at ? ' · ' + esc(o.at) : ''}</td></tr>`;
   return `<div class="ledger${on ? ' on' : ''}">
     <h1>接班 · 交班记录</h1>
     <div class="lg-meta">
-      <span>日期：${esc(V.date)}</span><span>白班 ${esc(a.range)} · ${esc(a.who)} → ${esc(b.name)}</span>
-      <span>本页生成：${esc(V.clock)}</span>
+      <span>日期：${esc(D.date)}</span><span>白班 ${esc(a.range)} · ${esc(a.who)} → ${esc(b.name)}</span>
+      <span>本页生成：${esc(D.clock)}</span>
     </div>
 
     <h2>一、这一班交了什么</h2>
@@ -124,25 +127,25 @@ function ledger(on) {
     ${c && c.todoMissing ? '<p class="lg-warn">⚠ ④「要你跟什么」未说明（护理员跳过追问）。</p>' : ''}
 
     <h2>二、其余老人：无异常是怎么确认的</h2>
-    ${V.verified.length
-      ? `<p>逐个核对：${V.verified.map(v => `${v.bed} 床（${esc(v.by || '')} ${esc(v.at)}）`).join('、')}。</p>`
+    ${D.verified.length
+      ? `<p>逐个核对：${D.verified.map(v => `${v.bed} 床（${esc(v.by || '')} ${esc(v.at)}）`).join('、')}。</p>`
       : ''}
     ${c && c.blanket
       ? `<p>一句带过：${beds(c.blanketBeds)} · 今日无异常 · ${esc(c.at)} 由 ${esc(c.by)} 口头确认。</p>`
       : ''}
-    ${(!V.verified.length && !(c && c.blanket)) ? '<p>没有这条记录。</p>' : ''}
+    ${(!D.verified.length && !(c && c.blanket)) ? '<p>没有这条记录。</p>' : ''}
 
     <h2>三、没关掉的事</h2>
-    ${V.open.length
+    ${D.open.length
       ? `<table><thead><tr><th>事项</th><th>类别</th><th>处理结果</th><th>关闭人 · 时间</th></tr></thead>
-         <tbody>${V.open.map(o => `<tr><td>${esc(o.text)} · ${esc(o.reason)} · 由${esc(o.shift)}</td>
+         <tbody>${D.open.map(o => `<tr><td>${esc(o.text)} · ${esc(o.reason)} · 由${esc(o.shift)}</td>
            <td>${esc(KIND[o.kind] || '事项')}</td><td class="lg-open">未关闭</td><td>—</td></tr>`).join('')}</tbody></table>`
       : '<p>今天没有没关掉的事。</p>'}
 
     <h2>四、已关闭事项（怎么处理的）</h2>
-    ${V.closed.length
+    ${D.closed.length
       ? `<table><thead><tr><th>事项</th><th>类别</th><th>处理结果</th><th>关闭人 · 时间</th></tr></thead>
-         <tbody>${V.closed.map(closeRow).join('')}</tbody></table>`
+         <tbody>${D.closed.map(closeRow).join('')}</tbody></table>`
       : '<p>今天还没有关闭记录。</p>'}
 
     <h2>五、交接确认回执</h2>
@@ -159,14 +162,68 @@ function ledger(on) {
 /* ── 屏幕 ── */
 function render() {
   document.getElementById('clock').textContent = V.clock;
-  if (LEDGER_MODE) {
+  const TODAY_KEY = V.today_key || '';
+
+  /* 往期存档：列出库里有记录的每一天，点开就是那天的原账。 */
+  if (ARCHIVE_MODE) {
+    const list = V.archive || [];
     document.getElementById('root').innerHTML = `
       <div class="no-print" style="display:flex;gap:12px;margin-bottom:16px">
         <a class="btn-print" style="margin-left:0;text-decoration:none"
            href="?t=${encodeURIComponent(TOKEN)}">← 回看板</a>
+      </div>
+      <div class="panel wide">
+        <h3>往期存档 <span>${list.length} 天 · 每天交接确认后自动冻结一份</span></h3>
+        ${list.length ? `<table class="drill-tb">
+          <thead><tr><th style="width:170px">日期</th><th>交接项</th><th>没关掉</th><th>交接确认</th><th style="width:90px"></th></tr></thead>
+          <tbody>${list.map(a => {
+      const isToday = a.date_key === TODAY_KEY;
+      return `<tr>
+              <td>${esc(a.date)}${isToday ? ' <em class="covtag is-blanket">今天</em>' : ''}</td>
+              <td>${a.stats.count} 条</td>
+              <td>${a.stats.open} 项</td>
+              <td>${a.stats.confirmed
+          ? esc(a.stats.confirmedBy || '') + ' ' + esc(a.stats.confirmedAt || '')
+          : '<span class="drill-note">当时还没人确认</span>'}</td>
+              <td><a href="?t=${encodeURIComponent(TOKEN)}&ledger=1&day=${encodeURIComponent(a.date_key)}">打开账本</a></td>
+            </tr>`;
+    }).join('')}</tbody></table>`
+        : `<div class="rail-none">还没有存档。每天交接确认后，系统会自动把这一天的账本冻结一份，
+             以后出问题按日期翻回来就行。</div>`}
+        <div class="drill-lead" style="margin:14px 0 0">存档里存的是<b>那一天原样的账本</b>——谁交的、交了什么、
+          没关掉什么、谁几点确认看到了几条。不存汇总、不做趋势：翻回来看到的是当时的记录，不是事后算出来的结论。</div>
+      </div>`;
+    return;
+  }
+
+  if (LEDGER_MODE) {
+    /* ?day=YYYY-MM-DD 打开的是存档副本，不是现在这一天的实时账。 */
+    let D = V, note = '';
+    if (DAY) {
+      const hit = (V.archive || []).find(a => a.date_key === DAY);
+      if (!hit) {
+        document.getElementById('root').innerHTML = `
+          <div class="no-print" style="display:flex;gap:12px;margin-bottom:16px">
+            <a class="btn-print" style="margin-left:0;text-decoration:none"
+               href="?t=${encodeURIComponent(TOKEN)}&archive=1">← 往期存档</a>
+          </div>
+          <div class="panel wide"><h3>找不到这天的存档</h3>
+            <div class="rail-none">${esc(DAY)} 没有存档记录。换一天，或者回往期列表看看有哪些天。</div></div>`;
+        return;
+      }
+      D = hit;
+      note = `<div class="drill-lead" style="max-width:980px;margin-bottom:14px">
+        这是 <b>${esc(hit.date)}</b> 的<b>存档副本</b>（存于 ${esc(hit.clock)}），不是实时数据。
+        出问题时看的是这一份——它记的是当时那天发生过什么，不会因为后来改了而变。</div>`;
+    }
+    document.getElementById('root').innerHTML = `
+      <div class="no-print" style="display:flex;gap:12px;margin-bottom:16px">
+        <a class="btn-print" style="margin-left:0;text-decoration:none"
+           href="?t=${encodeURIComponent(TOKEN)}${DAY ? '&archive=1' : ''}">← ${DAY ? '往期存档' : '回看板'}</a>
         <button class="btn-print" style="margin-left:0" onclick="window.print()">打印 / 存 PDF</button>
       </div>
-      ${ledger(true)}`;
+      ${note}
+      ${ledger(D, true)}`;
     return;
   }
   const st = V.stats, w = V.ward, u = V.urgent || { n: 0, call: 0, med: 0 };
@@ -182,7 +239,8 @@ function render() {
           <h2>今日 · ${esc(V.date)}</h2>
           <div class="sub">数据来自交接单和没关掉的事，实时算出来。</div>
         </div>
-        <a class="btn-print" style="text-decoration:none" href="?t=${encodeURIComponent(TOKEN)}&ledger=1">看账本</a>
+        <a class="btn-print" style="margin-left:auto;text-decoration:none" href="?t=${encodeURIComponent(TOKEN)}&archive=1">往期${(V.archive || []).length ? ` ${(V.archive || []).length}` : ''}</a>
+        <a class="btn-print" style="margin-left:0;text-decoration:none" href="?t=${encodeURIComponent(TOKEN)}&ledger=1">看账本</a>
         <button class="btn-print" style="margin-left:0" onclick="window.print()">打印</button>
       </div>
 
@@ -252,7 +310,7 @@ function render() {
         : '<div class="rail-none">今天还没有生成交接单。</div>'}
       </div>
     </div>
-    ${ledger()}`;
+    ${ledger(V)}`;
 }
 
 /* ── 四个数字点开：数字背后到底是谁、哪一条 ──

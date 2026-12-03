@@ -112,6 +112,9 @@ def fresh():
              "when": "长期", "badge": "", "changed": False},
         ],
         "events": _seed_events(),
+        # 按日期存档的账本快照。键是 ISO 日期，值是「那一天原样长什么样」。
+        # 当天随时刷新；换天后自动冻结，谁也不能再改那一天。
+        "archive": {},
         "pending": [],
         "open": [{"id": "turn", "text": "3 床 · 翻身", "reason": "白班未完成", "shift": "夜班补",
                   "last": "上次 14:00", "created": None, "pin": False, "closed": False, "by": None,
@@ -1162,6 +1165,29 @@ def view_for(role, who):
                  "records": len(care_events()), "shiftResidents": len(RESIDENTS)},
         # 本班名册 + 这一班每位的结论。院长核对聚合数字时摊开的就是这张表。
         "roster": roster,
+        # 按日期倒序的存档：出问题时从最近一天往回翻。snap 就是那天的原账，
+        # 前端点开某一天直接渲染它，不再重算——查的是当时的记录，不是事后的结论。
+        "archive": [dict(s, date_key=k)
+                    for k, s in sorted((STATE.get("archive") or {}).items(), reverse=True)],
+        # 前端用它把「今天」那一条标出来
+        "today_key": TODAY.isoformat(),
+    }
+
+
+def archive_today():
+    """把「今天」的账本冻结一份存档，按日期为键。
+
+    存档跟着状态走：每次动作后刷新当天这一份；换天（JB_DAY 变了）之后
+    旧的那天就不再被碰，等于自动冻结。出问题时按日期翻回来，看到的是
+    **当时那天的原账**，不是事后重算的结论——所以这里只存渲染所需的数据，
+    不做任何汇总、不做趋势。
+    """
+    v = view_for("admin", "院长")
+    STATE.setdefault("archive", {})[TODAY.isoformat()] = {
+        "date_key": TODAY.isoformat(), "date": DATE_FULL, "clock": STATE["clock"],
+        "stats": v["stats"], "coverage": v["coverage"], "handover": v["handover"],
+        "shifts": v["shifts"], "verified": v["verified"],
+        "open": v["open"], "closed": v["closed"],
     }
 
 
@@ -1202,4 +1228,5 @@ def apply(role, who, action, payload, pre=None):
     elif action == "reset":
         reset()
         return
+    archive_today()
     memory.save(STATE)
