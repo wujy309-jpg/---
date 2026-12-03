@@ -314,8 +314,8 @@ class Handler(BaseHTTPRequestHandler):
 if __name__ == "__main__":
     state.boot()
     session_store.init()
-    srv = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
-    log.info("server.start", port=PORT, config=config.describe())
+    srv = ThreadingHTTPServer((config.HOST, PORT), Handler)
+    log.info("server.start", host=config.HOST, port=PORT, config=config.describe())
     sys.stderr.write("\n接班 v2  →  http://127.0.0.1:%d/   （入口页，四个端都在上面）\n" % PORT)
     sys.stderr.write("演示控制台 →  http://127.0.0.1:%d/console/  （凭证见 CONSOLE_TOKEN 环境变量）\n\n" % PORT)
     try:

@@ -1,0 +1,17 @@
+# 运行产物
+data/
+*.db
+
+# 体积大、不随镜像提交的资产
+vendor/
+models/
+评审截图/
+
+# 开发期文件
+.git/
+**/__pycache__/
+*.pyc
+tests/
+scripts/
+*.md
+.DS_Store

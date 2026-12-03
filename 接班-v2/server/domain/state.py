@@ -1294,6 +1294,7 @@ def view_for(role, who, bed=None):
                         "beds": conf.get("seenBeds")
                                 or sorted(h.get("bed") for h in STATE["handovers"].values() if h.get("bed"))},
             "timeline": [{"t": e["t"], "text": e["text"], "k": care_kind(e)} for e in care_events()],
+            "handovers": rows,
             "residents": resident_rows(),
         }
 

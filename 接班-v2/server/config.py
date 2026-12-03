@@ -38,6 +38,9 @@ def _first(*names):
 
 
 # ── 服务 ──
+# 默认只监听本机：这是给现场演示用的，不该顺手暴露到局域网。
+# 容器里由 Dockerfile 设成 0.0.0.0。
+HOST = env("HOST", "127.0.0.1")
 PORT = int_env("PORT", 8430)
 LOG_MODE = env("JB_LOG").strip().lower()      # json | text | off，留空 = 按是否 TTY 决定
 # 演示控制台的口令。它能看到全部真相源，所以必须和产品身份分开。
