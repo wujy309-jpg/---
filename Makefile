@@ -32,3 +32,6 @@ clean:
 
 package:
 	python3 scripts/package_submission.py $(if $(VOICE),--with-voice,)
+
+llm-check:
+	python3 scripts/check_llm.py
