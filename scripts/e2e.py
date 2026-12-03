@@ -312,6 +312,8 @@ def main():
         check("未知接口 404", status == 404, status)
         status, data, _ = admin.get("/console/")
         check("演示控制台不存在", status == 404, status)
+        status, data, _ = admin.get("/api/demo")
+        check("演示账号接口默认关闭", status == 404, status)
         status, data, _ = admin.get("/nurse", raw=True)
         check("护士页由同一个前端壳接管", status == 200 and 'id="app"' in data)
         status, data, _ = admin.get("/api/admin/roster")

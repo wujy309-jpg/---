@@ -39,6 +39,23 @@ make check
 
 ---
 
+## 演示账号（开发模式，默认关闭）
+
+登录页的「演示账号」不是产品功能，是给现场演示和联调用的开关：
+
+```bash
+python3 scripts/seed_demo.py    # 生成演示机构、6 位老人、3 个账号
+DEMO_MODE=1 ./start.sh          # 登录页出现「演示账号」，点一下直接进
+```
+
+- 账号：`zhang` / `lixiulian` / `xiaozhou`，演示密码统一由脚本生成；
+  登录页从 `/api/demo` 读，不写死在前端。
+- 演示密码写在 `data/demo.json`（在 `.gitignore` 的 `data/` 下，不进仓库）。
+- `DEMO_MODE=0` 时 `/api/demo` 直接 404，登录页连区块都不渲染。
+- **正式部署不要打开它**：打开等于把账号密码放在一个公开接口上。
+
+---
+
 ## 四个角色，一个应用
 
 不再是四个各自独立的前端目录，而是**同一个前端工程 + 角色路由**：
@@ -158,6 +175,7 @@ web/
 | `KIOSK_TTL` / `FAMILY_TTL` | 1 年 / 30 天 | 床边设备 / 家属会话 |
 | `SETUP_CODE` | 空 | 首次初始化口令；不设则只允许本机初始化 |
 | `SETUP_ALLOW_REMOTE` | `0` | 容器/内网部署时允许远程初始化 |
+| `DEMO_MODE` | `0` | 开发/演示模式：登录页显示「演示账号」；**正式部署必须为 0** |
 | `DEEPSEEK_API_KEY` / `OPENAI_API_KEY` | 空 | 模型 key；不设则纯规则 |
 | `LLM_BASE_URL` / `LLM_MODEL` | deepseek | 任意 OpenAI 兼容端点 |
 | `ASR_PROVIDER` | `auto` | `auto / local / openai / off` |
@@ -228,3 +246,5 @@ make check   # test + e2e + JS 语法检查
 10. **停用的员工 / 床位 / 设备没有「恢复」入口**。床位停用后床位号仍被占用，
     要复用只能新建；这是为了不让历史交接单对上一个改过含义的床位号。
 11. **转出老人的档案保留在库里，但界面不提供历史档案查询**。导出与归档是下一步。
+12. **`DEMO_MODE=1` 时 `/api/demo` 会返回明文演示密码**。这是给演示用的，
+    正式部署必须保持关闭；启动日志与 README 都写了这一条。

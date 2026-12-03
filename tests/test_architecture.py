@@ -155,6 +155,13 @@ class ArchitectureTest(unittest.TestCase):
             self.assertNotIn(bad, app_js, "前端不该出现 %s" % bad)
         self.assertIn("/api/me", store_js, "身份只能从 /api/me 来")
 
+    def test_demo_mode_is_off_by_default(self):
+        """演示账号是开发开关；默认必须关闭，且接口由它把门。"""
+        import config
+        self.assertFalse(config.DEMO_MODE, "测试环境不该默认打开演示模式")
+        app_src = read(os.path.join(SERVER, "app.py"))
+        self.assertIn("config.DEMO_MODE", app_src, "演示账号接口必须检查 DEMO_MODE")
+
     def test_role_matrix(self):
         self.assertTrue(roles.may("nurse", "nurse.say"))
         self.assertFalse(roles.may("nurse", "nurse.confirm"))

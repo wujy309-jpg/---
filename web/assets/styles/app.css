@@ -220,6 +220,23 @@ table.tbl .num { font-variant-numeric: tabular-nums; }
 /* 登录卡片底部的说明：第一次部署从这里去初始化 */
 .auth-foot { margin-top: 18px; font-size: 12px; color: var(--faint); text-align: center; }
 
+/* ── 演示账号（仅 DEMO_MODE）── */
+.demo-box { margin-top: 18px; padding-top: 14px; border-top: 1px dashed var(--line); }
+.demo-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; font-size: 13px; color: var(--muted); }
+.demo-head b { font-size: 13px; color: var(--ink-2); }
+.demo-list { display: grid; gap: 6px; }
+.demo-btn {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  width: 100%; text-align: left; background: var(--paper); border: 1px solid var(--line);
+  border-radius: 8px; padding: 8px 11px; font-size: 14px;
+}
+.demo-btn:hover { border-color: var(--clay); background: var(--card); }
+.demo-btn:disabled { opacity: .6; cursor: default; }
+.demo-btn b { display: block; font-size: 14px; font-weight: 600; }
+.demo-btn small { display: block; color: var(--faint); font-size: 12px; margin-top: 1px; }
+.demo-go { color: var(--clay-deep); font-size: 13px; white-space: nowrap; }
+.demo-note { margin: 8px 0 0; font-size: 11.5px; line-height: 1.6; color: var(--faint); }
+
 /* ── 通用小件 ── */
 .kv { display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; font-size: 14px; }
 .kv dt { color: var(--muted); }

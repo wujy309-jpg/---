@@ -64,6 +64,10 @@ SETUP_CODE = env("SETUP_CODE")
 # 容器/内网部署时，初始化请求来自另一台机器。显式允许，或者先设 SETUP_CODE。
 SETUP_ALLOW_REMOTE = bool_env("SETUP_ALLOW_REMOTE", False)
 
+# 开发/演示模式：登录页显示「演示账号」一键登录，数据由 scripts/seed_demo.py 生成。
+# 正式部署保持 0；打开它等于把账号密码放在公开接口上。
+DEMO_MODE = bool_env("DEMO_MODE", False)
+
 # ── 存储 ──
 JB_DB = env("JB_DB")                       # 留空 = <repo>/data/memory.db
 

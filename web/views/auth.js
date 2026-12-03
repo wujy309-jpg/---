@@ -36,6 +36,11 @@ export function mountLogin(root) {
       '<div id="err" class="errline" hidden></div>' +
       '<button class="btn block lg" type="submit" id="submitBtn">登录</button>' +
     "</form>" +
+    '<div class="demo-box" id="demoBox" hidden>' +
+      '<div class="demo-head"><b>演示账号</b><span class="pill amber">开发模式</span></div>' +
+      '<div class="demo-list" id="demoList"></div>' +
+      '<p class="demo-note">点一下直接进入对应的端。正式部署请关闭 DEMO_MODE。</p>' +
+    "</div>" +
     '<div class="auth-alt">' +
       '<a href="#" data-open="family">家属入口 · 用邀请码</a>' +
       '<a href="#" data-open="kiosk">床边平板 · 用配对码</a>' +
@@ -77,6 +82,50 @@ export function mountLogin(root) {
       if (a.dataset.open === "family") openFamilyJoin(root);
       else openKioskPair(root);
     });
+  });
+
+  loadDemo(root);
+}
+
+/* 演示账号：只有服务端开了 DEMO_MODE 且 seed_demo.py 跑过才会出现。
+   正式部署里 /api/demo 直接 404，这个区块永远不显示。 */
+async function loadDemo(root) {
+  let data;
+  try {
+    data = await get("/api/demo");
+  } catch (exc) {
+    return;
+  }
+  const list = (data && data.accounts) || [];
+  if (!list.length) return;
+  const box = root.querySelector("#demoBox");
+  const wrap = root.querySelector("#demoList");
+  if (!box || !wrap) return;
+
+  wrap.innerHTML = list.map((a, i) => (
+    '<button type="button" class="demo-btn" data-demo="' + i + '">' +
+      '<span><b>' + esc(a.label) + '</b><small>' + esc(a.username) + " · " + esc(a.title) + "</small></span>" +
+      '<span class="demo-go">进入 →</span>' +
+    "</button>"
+  )).join("");
+  box.hidden = false;
+
+  wrap.addEventListener("click", async (ev) => {
+    const btn = ev.target.closest("[data-demo]");
+    if (!btn || btn.disabled) return;
+    const account = list[Number(btn.dataset.demo)];
+    if (!account) return;
+    const original = btn.innerHTML;
+    btn.disabled = true;
+    btn.innerHTML = '<span class="spin"></span> 登录中';
+    try {
+      const got = await store.login(account.username, account.password);
+      location.replace(got.home || account.home || "/");
+    } catch (exc) {
+      toast(exc.message || "登录失败", "err");
+      btn.disabled = false;
+      btn.innerHTML = original;
+    }
   });
 }
 

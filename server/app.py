@@ -293,6 +293,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, {"ok": True, "llm": _llm.available(), "model": _llm.MODEL,
                                     "asr": asr.describe(), "outbox": outbox.describe(),
                                     "sessions": auth.describe()})
+        if path == "/api/demo":
+            return self._demo()
         if path == "/api/bootstrap":
             inst = org.current()
             return self._json(200, {"ok": True, "needsSetup": inst is None,
@@ -447,6 +449,33 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
         self._log_request(code)
+
+    # ── 演示账号（仅 DEMO_MODE）──
+    def _demo(self):
+        if not config.DEMO_MODE:
+            raise ApiError(404, "没有这个接口")
+        path = os.path.join(ROOT, "data", "demo.json")
+        if not os.path.isfile(path):
+            return self._json(200, {"ok": True, "accounts": []})
+        try:
+            with open(path, encoding="utf-8") as fh:
+                data = json.load(fh)
+        except (OSError, ValueError):
+            return self._json(200, {"ok": True, "accounts": []})
+        accounts = []
+        for item in data.get("accounts") or []:
+            person = org.staff_by_username(item.get("username") or "")
+            if not person or not person.get("active"):
+                continue
+            accounts.append({
+                "label": item.get("label") or person["display_name"],
+                "role": person["role"],
+                "title": person.get("title") or "",
+                "username": person["username"],
+                "password": item.get("password") or "",
+                "home": roles.home(person["role"]),
+            })
+        return self._json(200, {"ok": True, "org": (org.current() or {}).get("name"), "accounts": accounts})
 
     # ── 初始化 ──
     def _setup(self):
