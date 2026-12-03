@@ -256,3 +256,23 @@
   white-space: nowrap;
 }
 
+
+/* archive lookup: one input + one button, no date picker */
+.a-lookup {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  padding: 10px 12px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+.a-lookup label { font-weight: 600; font-size: 13.5px; }
+.a-lookup input {
+  flex: 1; min-width: 220px;
+  padding: 7px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font: inherit;
+}
+.a-lookup input:focus { outline: 2px solid var(--clay); outline-offset: 1px; }
+.a-lookup-hint { font-size: 13px; color: var(--muted); }
+.a-lookup-hint.bad { color: var(--red); }

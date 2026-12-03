@@ -389,6 +389,16 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, {"ok": True, "items": items,
                                     "cursor": (items[-1]["id"] if items else after),
                                     "bed": who["bed"]})
+        if path == "/api/admin/day":
+            # 「查哪一天」：把一句话翻成日期。规则在领域层，这里只做转发。
+            # 认不出来就回 dateKey=null——界面直说没听明白，绝不猜成最近一天。
+            self._require_admin()
+            text = (q.get("q") or [""])[0]
+            with state.LOCK:
+                key = state.parse_day(text)
+                days = [d["dateKey"] for d in state.archive_list()]
+            return self._json(200, {"ok": True, "dateKey": key,
+                                    "found": bool(key) and key in days, "days": days})
         if path == "/api/admin/roster":
             who = self._require_admin()
             inst = org.current()

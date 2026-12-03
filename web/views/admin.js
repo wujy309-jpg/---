@@ -8,6 +8,7 @@ import { store } from "../lib/store.js";
 
 const TABS = [
   { id: "board", label: "今日看板" },
+  { id: "archive", label: "往期" },
   { id: "org", label: "名册" },
   { id: "residents", label: "老人档案" },
   { id: "staff", label: "员工" },
@@ -59,6 +60,9 @@ let roster = null;
 let rosterErr = "";
 let viewErr = "";
 let tab = "board";
+let archiveDay = null;      // 正在翻的那一天（null = 往期列表）
+let archiveQuery = "";      // 查账输入框里最后一次敲进去的话
+let archiveHint = "";
 let dirty = false;
 let suppressStore = 0;
 let loadedAt = null;
@@ -122,22 +126,31 @@ function bind() {
   const onDirty = (ev) => {
     if (ev.target && /^(INPUT|SELECT|TEXTAREA)$/.test(ev.target.tagName)) dirty = true;
   };
+  // 查账：一句话敲完按回车就查，和点「查」是同一件事。
+  const onKey = (ev) => {
+    if (ev.key !== "Enter") return;
+    if (!ev.target || ev.target.id !== "dayIn") return;
+    ev.preventDefault();
+    lookupDay();
+  };
 
   root.addEventListener("click", onClick);
   root.addEventListener("submit", onSubmit);
   root.addEventListener("input", onDirty);
   root.addEventListener("change", onDirty);
+  root.addEventListener("keydown", onKey);
   listeners.push(
     () => root.removeEventListener("click", onClick),
     () => root.removeEventListener("submit", onSubmit),
     () => root.removeEventListener("input", onDirty),
-    () => root.removeEventListener("change", onDirty)
+    () => root.removeEventListener("change", onDirty),
+    () => root.removeEventListener("keydown", onKey)
   );
 }
 
 function onStoreChange() {
   if (!alive || suppressStore > 0) return;
-  if (tab !== "board") return;
+  if (tab !== "board" && tab !== "archive") return;
   if (store.isTyping() || dirty) return;
   if (document.querySelector(".modal-scrim")) return;
   paint({ keepScroll: true });
@@ -201,6 +214,10 @@ async function switchTab(id) {
   }
   tab = id;
   dirty = false;
+  if (id !== "archive") {
+    archiveDay = null;
+    archiveHint = "";
+  }
   try { history.replaceState(null, "", "/admin#" + id); } catch (exc) { /* noop */ }
   paint({ keepScroll: false });
 }
@@ -255,6 +272,14 @@ function headInfo() {
       sub: [v && v.date, orgName, "数字实时算，口径写在页脚"].filter(Boolean).join(" · "),
     };
   }
+  if (tab === "archive") {
+    return {
+      title: archiveDay ? "某一天的账" : "往期",
+      sub: archiveDay
+        ? "翻出来的这一份是当时那天的记录，不是按现在的数据重算的结论。"
+        : "每天交接确认后自动存一份；今天这份还在长，换天才定稿。查过去的账，按日期翻。",
+    };
+  }
   if (tab === "org") {
     return { title: "名册", sub: "机构、楼层、班组、床位是全院唯一的事实来源；交接单上的「3 床」指的就是这里的床位号。" };
   }
@@ -300,6 +325,8 @@ function banners() {
 
 function panelHtml() {
   switch (tab) {
+    case "archive": return archivePanel();
+    case "archive": return archivePanel();
     case "org": return rosterPanel();
     case "residents": return residentsPanel();
     case "staff": return staffPanel();
@@ -460,6 +487,196 @@ function itemChip(item) {
       esc(item.t || "") +
     "</span>"
   );
+}
+
+/* ─────────────────────────── 往期：按日期翻账 ───────────────────────────
+
+   每天交接确认后自动存一份，今天这份还在长，换天才定稿。
+   翻出来的那一份是当时那天的记录，不是按现在的数据重算的结论。 */
+
+function archivePanel() {
+  if (!store.view) {
+    if (viewErr) return errorCard("往期没读出来：" + viewErr, "存档跟着服务端视图走。点刷新重试。");
+    return loadingCard("正在读往期…");
+  }
+  if (archiveDay) return archiveDayPanel(archiveDay);
+
+  const v = store.view;
+  const days = v.archive || [];
+  const todayKey = v.todayKey || "";
+
+  return (
+    '<section class="section">' +
+      '<div class="a-lookup">' +
+        '<label for="dayIn">查哪一天</label>' +
+        '<input id="dayIn" placeholder="12 月 12 日 / 12/12 / 上周三 / 昨天" autocomplete="off"' +
+          ' value="' + esc(archiveQuery) + '">' +
+        '<button type="button" class="btn sm" data-act="archive-lookup">查</button>' +
+        (archiveHint ? '<span class="a-lookup-hint bad">' + esc(archiveHint) + "</span>" : "") +
+      "</div>" +
+      '<p class="a-caliber">它只做一件事：听懂你要哪一天，然后把那天的账打开。它不回答问题、不总结、' +
+        "不比较——所以它说不出记录里没有的东西。认不出来就说没听明白，不会猜成「最近一天」。</p>" +
+    "</section>" +
+
+    '<section class="section">' +
+      '<div class="a-toolbar"><h2>往期存档</h2>' +
+        '<span class="a-hint">' + days.length + " 天 · 存的是那天原样的账，不存汇总</span></div>" +
+      (days.length
+        ? archiveTable(days, todayKey)
+        : emptyBox("还没有存档", "每天交接确认后会自动存一份。出问题时按日期翻回来，看到的是当时的记录。", "")) +
+    "</section>"
+  );
+}
+
+function archiveTable(days, todayKey) {
+  return (
+    '<div class="table-wrap">' +
+      '<table class="tbl a-dense">' +
+        "<thead><tr><th>日期</th><th>交班人</th><th>交接项</th><th>未闭合</th><th>交接确认</th><th></th></tr></thead>" +
+        "<tbody>" +
+          days.map((d) => {
+            const st = d.stats || {};
+            const sheets = d.handovers || [];
+            const last = sheets.length ? sheets[sheets.length - 1] : null;
+            const isToday = d.dateKey === todayKey;
+            return (
+              "<tr>" +
+                "<td>" + esc(d.date || d.dateKey) +
+                  (isToday
+                    ? ' <span class="a-pid">还在长</span>'
+                    : ' <span class="muted">已定稿</span>') +
+                "</td>" +
+                "<td>" + (last && last.by
+                  ? byText(last.by, last.byId) + " " + esc(d.clock || "")
+                  : '<span class="muted">没有交接单</span>') + "</td>" +
+                "<td>" + num(st.count) + " 项</td>" +
+                "<td>" + num(st.open) + " 项</td>" +
+                "<td>" + (st.confirmed
+                  ? byText(st.confirmedBy, st.confirmedById) + " " + esc(st.confirmedAt || "")
+                  : '<span class="muted">当时还没人确认</span>') + "</td>" +
+                '<td><button type="button" class="btn sm" data-act="archive-open" data-day="' +
+                  esc(d.dateKey) + '">打开这天的账</button></td>' +
+              "</tr>"
+            );
+          }).join("") +
+        "</tbody>" +
+      "</table>" +
+    "</div>"
+  );
+}
+
+function archiveDayPanel(dayKey) {
+  const v = store.view || {};
+  const d = (v.archive || []).find((x) => x.dateKey === dayKey);
+  if (!d) {
+    return (
+      '<section class="section">' +
+        '<div class="a-toolbar"><button type="button" class="btn sm ghost" data-act="archive-back">← 回往期</button></div>' +
+        emptyBox("找不到这天的存档", "换一天，或者在往期列表里看有哪些天。", "") +
+      "</section>"
+    );
+  }
+  const st = d.stats || {};
+  const shifts = d.shifts || [];
+  const sheets = d.handovers || [];
+  const open = d.open || [];
+  const closed = d.closed || [];
+  const frozenNote = d.frozen
+    ? "这天已经过去，这一份不会再被改动——翻回来看到的是当时那天的记录。"
+    : "这一天还没结束，所以它跟着记录走：补一条、关一件事，这一份就会变。换天之后才真正定稿。";
+
+  return (
+    '<div class="a-toolbar">' +
+      '<button type="button" class="btn sm ghost" data-act="archive-back">← 回往期</button>' +
+      '<span class="a-hint">' + esc(d.date || dayKey) + " · 最后一次刷新 " + esc(d.clock || "—") + "</span>" +
+    "</div>" +
+
+    '<section class="card pad a-block">' +
+      '<p class="a-caliber">' + esc(frozenNote) + "</p>" +
+      '<div class="a-nums">' +
+        numCard(num(st.count), "交接项", sheets.length + " 张交接单", "") +
+        numCard(num(st.open), "当时没关掉", open.length ? "翻回来才看得到当时的样子" : "当时已全部关闭", open.length ? "bad" : "ok") +
+        numCard(num(st.residents), "在院", "那天的名册人数", "") +
+        numCard(st.confirmed ? "已确认" : "未确认", "交接确认",
+          st.confirmed ? [st.confirmedBy, st.confirmedById, st.confirmedAt].filter(Boolean).join(" ") : "当时还没人签",
+          st.confirmed ? "ok" : "warn", !st.confirmed) +
+      "</div>" +
+    "</section>" +
+
+    '<section class="card pad a-block">' +
+      '<h3>那天的班次链<span class="sub">' + shifts.length + " 条</span></h3>" +
+      '<div class="a-shifts">' +
+        (shifts.length ? shifts.map(shiftRow).join("") : '<div class="a-zero">这天没有班次信息。</div>') +
+      "</div>" +
+    "</section>" +
+
+    '<section class="card pad a-block">' +
+      '<h3>那天的交接单<span class="sub">' + sheets.length + " 张</span></h3>" +
+      (sheets.length
+        ? '<div class="a-sheets">' + sheets.map(sheetRow).join("") + "</div>"
+        : '<div class="a-zero">这天还没有生成交接单。</div>') +
+    "</section>" +
+
+    '<section class="card pad a-block">' +
+      '<h3>那天没关掉的事<span class="sub">' + open.length + " 项</span></h3>" +
+      (open.length
+        ? '<div class="a-open-list">' + open.map(openRow).join("") + "</div>"
+        : '<div class="a-zero">那天没有没关掉的事。</div>') +
+    "</section>" +
+
+    '<section class="card pad a-block">' +
+      '<h3>那天关掉的事<span class="sub">' + closed.length + " 项 · 谁、怎么处理的都留着</span></h3>" +
+      (closed.length
+        ? '<div class="table-wrap"><table class="tbl a-dense">' +
+            "<thead><tr><th>事项</th><th>类别</th><th>怎么处理的</th><th>谁 · 什么时候</th></tr></thead><tbody>" +
+            closed.map((o) => (
+              "<tr>" +
+                "<td>" + esc(o.text || "") + "</td>" +
+                '<td class="muted">' + esc(KIND_LABEL[o.kind] || "遗留") + "</td>" +
+                "<td>" + esc(o.resolution || "—") + "</td>" +
+                "<td>" + byText(o.by, o.byId) + " " + esc(o.atLabel || when(o.at)) + "</td>" +
+              "</tr>"
+            )).join("") +
+            "</tbody></table></div>"
+          : '<div class="a-zero">那天没有关掉的事。</div>') +
+    "</section>"
+  );
+}
+
+/* 查账：说一句哪一天，把那天的账打开。
+   规则在服务端（state.parse_day），这里只负责把话递过去、把结果说出来：
+   认不出来就说没听明白，认出来但那天没存档就列出确实有哪几天——都不猜。 */
+async function lookupDay() {
+  const input = document.getElementById("dayIn");
+  const text = input ? input.value : "";
+  archiveQuery = text;
+  if (!text.trim()) {
+    archiveHint = "我没听明白是哪一天。可以试：12/12、12 月 12 日、上周三、昨天。";
+    paint({ keepScroll: true });
+    return;
+  }
+  let got;
+  try {
+    got = await get("/api/admin/day?q=" + encodeURIComponent(text));
+  } catch (exc) {
+    archiveHint = "查不了：" + (exc && exc.message ? exc.message : "请求失败");
+    paint({ keepScroll: true });
+    return;
+  }
+  const days = got.days || [];
+  if (!got.dateKey) {
+    archiveHint = "我没听明白是哪一天。可以试：12/12、12 月 12 日、上周三、昨天。";
+  } else if (!got.found) {
+    archiveHint = days.length
+      ? "那天没有存档（" + got.dateKey + "）。现在有 " + days.length + " 天：" + days.join("、")
+      : "还没有任何存档。每天交接确认后会自动存一份。";
+  } else {
+    archiveDay = got.dateKey;
+    archiveHint = "";
+    paint({ keepScroll: false });
+    return;
+  }
+  paint({ keepScroll: true });
 }
 
 /* ─────────────────────────── 名册 ─────────────────────────── */
@@ -978,6 +1195,18 @@ function outboxTable(rows) {
 function handleAct(act, el) {
   if (el.dataset.busy === "1") return undefined;
   if (act === "refresh") return onRefresh(el);
+  if (act === "archive-lookup") return lookupDay(el);
+  if (act === "archive-open") {
+    archiveDay = el.dataset.day || null;
+    archiveHint = "";
+    paint({ keepScroll: false });
+    return undefined;
+  }
+  if (act === "archive-back") {
+    archiveDay = null;
+    paint({ keepScroll: false });
+    return undefined;
+  }
   if (act === "bed-new") return openBedSheet(null);
   if (act === "bed-edit") {
     const bed = findBed(el.dataset.id);

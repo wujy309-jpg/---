@@ -341,6 +341,24 @@ def main():
         status, data, _ = admin.view()
         check("院长看到已确认", data["view"]["stats"]["confirmed"] is True)
 
+        print("往期与查账")
+        view = data["view"]
+        days = view.get("archive") or []
+        today = view.get("todayKey")
+        check("院长往期里有今天这一份",
+              bool(days) and days[0].get("dateKey") == today, days[:1])
+        check("今天这一份还在长，不标定稿", days and days[0].get("frozen") is False)
+        check("往期快照带着那天的确认回执与工号",
+              bool(days) and days[0]["stats"].get("confirmedById"), days[0]["stats"])
+        status, data, _ = admin.get("/api/admin/day?q=" + urllib.request.quote("今天"))
+        check("查账：说「今天」就查得到", status == 200 and data.get("found") is True, data)
+        status, data, _ = admin.get("/api/admin/day?q=" + urllib.request.quote("上次那事"))
+        check("查账：听不懂就说听不懂，不猜最近一天",
+              status == 200 and data.get("dateKey") is None, data)
+        status, data, _ = admin.get("/api/admin/day?q=" + urllib.request.quote("12/31"))
+        check("查账：那天没存档就直说没有",
+              status == 200 and data.get("dateKey") and data.get("found") is False, data)
+
         print("连接复用")
         first, second = keepalive_logout_then_login(port)
         check("退出之后用同一条连接打开登录页", first == 200 and second == 200,
