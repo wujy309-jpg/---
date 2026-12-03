@@ -273,6 +273,12 @@ function sheetItem(it, i, editable) {
     <button class="editbtn" title="改这一条" onclick="EDIT=${i};render()">✎</button></li>`;
 }
 
+/* 这张单属于哪个班次，以单据上记的为准；老单没有 shift 才退回当前班次。 */
+function sheetShift() {
+  const h = V.handover || {};
+  return h.shift || V.shift;
+}
+
 function vSheet() {
   const h = V.handover, n = V.nurse;
   const open = (V.open || []).filter(o => !o.closed);
@@ -282,9 +288,9 @@ function vSheet() {
   return `
     <div class="room">
       ${shiftBar()}
-      <div class="room-head"><b>${esc(h.at)}</b><span>${esc(WHO)} → ${esc(V.shift.handoverTo)}</span><span class="r">交接单</span></div>
+      <div class="room-head"><b>${esc(h.at)}</b><span>${esc(WHO)} → ${esc(sheetShift().handoverTo)}</span><span class="r">交接单</span></div>
       <div class="sheet">
-        <div class="sh-head"><h2>交接单 ${esc(V.shift.date)} ${esc(V.shift.name)} → ${esc(V.shift.handoverTo)}</h2><span>${V.count} 项 · 本班 ${V.residents.length} 位</span></div>
+        <div class="sh-head"><h2>交接单 ${esc(sheetShift().date)} ${esc(sheetShift().name)} → ${esc(sheetShift().handoverTo)}</h2><span>${V.count} 项 · 本班 ${V.residents.length} 位</span></div>
         <div class="card red"><h3>🔴 ${esc(h.bedLabel)} ${n.tag ? `<span class="pill red">🏷 ${esc(n.tag)}</span>` : ''}</h3>
           <ul>${c3}</ul><div class="by">已做：${esc(h.done3)} · ${esc(h.by)} ${esc(h.at)}</div></div>
         ${(() => {

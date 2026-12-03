@@ -31,10 +31,10 @@ def clock_dt():
 
 
 def tick():
-    """推进业务时钟并返回当前时刻。
+    """返回当前业务时刻。
 
-    真实模式：每次事件都取系统时间，跨零点、跨班次、重启都不需要额外处理。
-    演示模式：返回钉住的时刻，由 bump() 按剧本走。
+    真实模式：取系统时间并落库，跨零点、跨班次、重启都不需要额外处理。
+    演示模式：返回钉住的时刻。推进不在这里做——渲染视图不该改变时间。
     """
     if clock.demo():
         return clock_dt()
@@ -43,8 +43,22 @@ def tick():
     return dt
 
 
+def advance():
+    """一次用户动作让演示时钟往前走几秒。
+
+    以前这里是一串写死的时间点（16:40 / 18:20 / 23:40），剧本一变时间就对不上，
+    而且会莫名其妙跨过班次边界。现在只按动作数推进，量级是「一次对话几秒」。
+    """
+    if not clock.demo():
+        return
+    STATE["clock"] = clock.iso(clock_dt() + datetime.timedelta(seconds=20))
+
+
 def bump(hhmm):
-    """只有演示模式能推时钟。真实模式下是空操作：时间不可能被代码加速。"""
+    """把演示时钟拨到某个时刻。真实模式下是空操作。
+
+    日常推进不用它——一次用户动作由 advance() 往前挪几秒。它留给「重放某一段」用。
+    """
     if not clock.demo():
         return
     cur = clock_dt()
@@ -610,7 +624,6 @@ def nurse_say(text, ag=None, who=None):
         return _amend(n, text, ag)
 
     if n["step"] == 0:
-        bump("16:40")
         n["dialog"].append({"who": "nurse", "text": text})
         res = _understand(text, ag)
         n["engine"] = res.get("engine")
@@ -763,7 +776,6 @@ def nurse_next():
 
 def build_handover():
     n = cur()
-    bump("16:42")
     sl = n["slots"]
     bed = bed_num(sl.get("bed"))
     key = n["bedKey"]
@@ -786,8 +798,11 @@ def build_handover():
     untouched = [r for r in residents()
                  if str(r["bed"]) not in STATE["handovers"] and str(r["bed"]) not in STATE["sessions"]]
 
+    _shift = shift_info()
     h = {
         "bed": bed, "bedKey": key,
+        # 这张单属于哪个班次，生成时记下来。晚上再看，它也不会改口说自己是夜班的单。
+        "shift": {"name": _shift["name"], "handoverTo": _shift["handoverTo"], "date": _shift["date"]},
         "bedLabel": (resident_label(bed) if bed else "未指定床位"),
         "items3": items3, "done3": sl.get("done") or "—",
         "todoMissing": n["skipped"] or not todo,
@@ -798,7 +813,7 @@ def build_handover():
     STATE["handovers"][key] = h
     STATE["handover"] = h
     add_event("交接单生成", "%s %s → %s · %s · 本班已交 %d/%d 位"
-              % (shift_info()["date"], shift_info()["name"], shift_info()["handoverTo"],
+              % (_shift["date"], _shift["name"], _shift["handoverTo"],
                  h["bedLabel"], len(STATE["handovers"]), len(residents())), bed=bed)
     if untouched:
         add_event("无异常确认", "其余 %d 位本轮未报异常 · 护理员 %s 确认（各人仍要单独交班）"
@@ -905,12 +920,10 @@ def elder_say(text, bed=3):
     g = engine.guard(text)
 
     if g["rule"] == "用药":
-        bump("18:20")
         reply = "这个我不能替您定。我帮您记下来，现在叫护士来跟您确认。"
         add_event("安全闸门", "用药类问题，规则层硬拦（未进入模型）：「%s」" % text, "红线")
         open_risk("%s 问：「%s」" % (who, text), "用药问题 · 需护士确认", "当班护士", kind="med")
     elif g["blocked"]:
-        bump("18:20")
         reply = "我马上叫护士来，您先别动。"
         add_event("关键词兜底", "老人说「%s」→ 强制触发九防：%s" % (text, g["rule"]), "GB 38600")
         open_risk("%s · 床边出现「%s」" % (who, text), "关键词兜底触发 · 请护士到床边", "当班护士", kind="risk")
@@ -927,12 +940,7 @@ def elder_say(text, bed=3):
             open_risk("%s 自述：「%s」" % (who, text), "与档案冲突 · 请家属核一句", "家属确认", kind="pending")
     elif re.search(r"接我|什么时候.*来|妈.*(来|接)", text):
         e["asks"] += 1
-        if e["asks"] == 5:
-            bump("17:10")
-        elif e["asks"] == 6:
-            bump("17:30")
         if STATE["visit_changed"]:
-            bump("23:40")
             reply = STATE["visit"] + "就来。"
             add_event("床边", "「%s」 · 今日第 %d 次 · 按已更正的探视时间回答" % (text, e["asks"]), "事实层生效")
         else:
@@ -963,7 +971,6 @@ def relief_ask(text, who_name):
     text = (text or "").strip()
     if not text:
         return
-    bump("21:00")
     r = STATE["relief"]
     r["opened"] = True
     r["chat"].append({"who": "user", "text": text})
@@ -995,7 +1002,6 @@ def family_change(raw):
             if "女儿" in p["text"]:
                 p["status"] = "已核实：以档案为准"
     elif nv:
-        bump("19:00")
         prev = STATE["visit"]
         res = change_visit(raw, "家属（女儿）", "已确认", "家属更正")
         STATE["family"]["prev_visit"] = prev if res["kind"] == "changed" else None
@@ -1056,7 +1062,7 @@ def _handovers_rows():
     rows = []
     for h in STATE["handovers"].values():
         rows.append({
-            "bed": h.get("bed"), "bedLabel": h.get("bedLabel"),
+            "bed": h.get("bed"), "bedLabel": h.get("bedLabel"), "shift": h.get("shift"),
             "by": h.get("by"), "at": h.get("at"), "atISO": h.get("atISO"),
             "missing": bool(h.get("todoMissing")),
             "items": [{"bed": h.get("bed"), "t": item_text(i), "k": _it(i)["k"], "src": _it(i)["src"]}
@@ -1214,10 +1220,17 @@ def _shift_rows():
     conf = STATE.get("confirmed") or {}
     sheets = list(STATE["handovers"].values())
     last = sheets[-1] if sheets else None
+    done, total = len(sheets), len(residents())
+    if done and done >= total:
+        cur_state = "已交接"
+    elif done:
+        cur_state = "交接中 %d/%d" % (done, total)
+    else:
+        cur_state = "进行中"
     return [
         {"name": cur_s["name"], "who": (last or {}).get("by") or "",
          "range": "%s–%s" % (cur_s["from"], cur_s["to"]),
-         "state": "已交接" if sheets else "进行中", "at": (last or {}).get("at")},
+         "state": cur_state, "at": (last or {}).get("at")},
         {"name": nxt["name"], "who": conf.get("by") or "",
          "range": "%s–%s" % (nxt["from"], nxt["to"]),
          "state": "已确认" if conf else ("待确认" if sheets else "未开始"), "at": conf.get("at")},
@@ -1352,6 +1365,8 @@ def view_for(role, who, bed=None):
 
 # ─────────────────────────── 动作分发 ───────────────────────────
 def apply(role, who, action, payload, pre=None, bed=None):
+    if action != "reset":
+        advance()
     if action == "nurse.say":
         nurse_say(payload.get("text"), ag=pre, who=who)
     elif action == "nurse.skip":

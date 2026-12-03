@@ -58,7 +58,7 @@ docker run -p 8430:8430 -e JB_CLOCK=16:20 jieban:v2
 | `NURSE_SAY` / `ELDER_SCRIPT` 台词住在 `domain/state.py`；空输入会用台词兜住，kiosk 按钮播放脚本 | 台词只有一个地方：演示控制台。空输入返回 400。老人端的"按住说话"没配语音就明说没配，不产生任何记录 |
 | token 在每一个 API 的 URL 里（`?t=nurse-li`），进日志、进 Referer、进截图 | 设备凭证只在打开页面时用一次 → 换成服务端会话 id → 存 `sessionStorage`（按标签页隔离）→ 之后走 `Authorization: Bearer`。接口拒绝 URL 凭证 |
 | 密钥散在 llm / asr 两个模块读；规则层里还藏着一个没人用的模型客户端（变量写错就 500） | 环境变量只在 `server/config.py` 读；模型只剩 `domain/agent.py → domain/llm.py` 一条路；规则层不持有任何网络能力（有测试盯着） |
-| 无 CI、无依赖清单、无部署方式；验收物是截图 | `make check` = 52 条测试 + 33 项 e2e；GitHub Actions 跑测试、e2e、镜像构建与容器健康检查 |
+| 无 CI、无依赖清单、无部署方式；验收物是截图 | `make check` = 52 条测试 + 35 项 e2e；GitHub Actions 跑测试、e2e、镜像构建与容器健康检查 |
 | 名册、当天护理记录混着全院的流水发给家属端 | 护理记录带床号，家属端只拿到自己那一位；名册来自 `server/seed/`，换一家机构不用改 domain |
 
 ---

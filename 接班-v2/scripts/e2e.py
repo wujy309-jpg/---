@@ -155,6 +155,9 @@ def main():
         check("生成了一张交接单", len(nurse["handovers"]) == 1, nurse["handovers"])
         sheet = nurse["handovers"][0]
         check("交接单记的是 3 床", sheet["bed"] == 3)
+        check("交接单记住生成时的班次", sheet["shift"]["name"] == "早班", sheet["shift"])
+        check("整轮交班没有跨过班次边界", data["view"]["shift"]["name"] == "早班",
+              data["view"]["shift"]["name"])
         check("作者是真实操作者", sheet["by"] == "李秀莲", sheet["by"])
         check("四个异常都没丢", len(sheet["items"]) >= 4, sheet["items"])
         check("四床被排进队列", 4 in [q["bed"] for q in nurse["queue"]])
