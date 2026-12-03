@@ -306,7 +306,7 @@ function render() {
 
       ${coveragePanel()}
 
-      <div class="unc"><h3>⚠ 没关掉的事 <span>${V.open.length} 项 · 按「谁在等」排序</span></h3>
+      <div class="unc"><h3>⚠ 哪几件还没关掉 <span>${V.open.length} 项 · 按「谁在等」排序</span></h3>
         ${V.open.length ? V.open.map(o => `<div class="it k-${esc(o.kind || 'task')}">
           <div class="main"><span><em class="kind k-${esc(o.kind || 'task')}">${esc(KIND[o.kind] || '事项')}</em>${esc(o.text)} · ${esc(o.reason)} · 由${esc(o.shift)}</span>
           <button class="btn sm ghost" onclick="this.closest('.it').querySelector('.det').classList.toggle('hidden')">查看</button></div>
