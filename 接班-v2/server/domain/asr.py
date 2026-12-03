@@ -27,6 +27,9 @@ import sys
 import urllib.request
 import uuid
 
+import config
+from obs import log
+
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 # faster-whisper 装在本目录的 vendor/ 里（不需要 sudo、不污染系统 Python）
@@ -34,14 +37,15 @@ VENDOR = os.path.join(ROOT, "vendor")
 if os.path.isdir(VENDOR) and VENDOR not in sys.path:
     sys.path.insert(0, VENDOR)
 
-PROVIDER = (os.environ.get("ASR_PROVIDER") or "auto").lower()
-WHISPER_BIN = os.environ.get("WHISPER_BIN") or "whisper-cli"
-WHISPER_MODEL = os.environ.get("WHISPER_MODEL") or os.path.join(ROOT, "models", "ggml-small.bin")
-ASR_BASE = (os.environ.get("ASR_BASE_URL") or "").rstrip("/")
-ASR_KEY = os.environ.get("ASR_API_KEY") or os.environ.get("OPENAI_API_KEY") or ""
-ASR_MODEL = os.environ.get("ASR_MODEL", "whisper-1")
+PROVIDER = config.ASR_PROVIDER
+WHISPER_BIN = config.WHISPER_BIN
+WHISPER_MODEL = config.WHISPER_MODEL
+ASR_BASE = config.ASR_BASE
+ASR_KEY = config.ASR_KEY
+ASR_MODEL = config.ASR_MODEL
 FFMPEG = shutil.which("ffmpeg") or "ffmpeg"
-FW_DIR = os.environ.get("WHISPER_FW_DIR") or os.path.join(ROOT, "models", "fw")
+FW_DIR = config.WHISPER_FW_DIR
+_FW_FORCED = config.WHISPER_FW_DIR_RAW
 _fw_cache = {"model": None}
 
 MAX_SECONDS = 60
@@ -61,7 +65,7 @@ def _fw_dir():
     正在下载的目录里有 .part，直接跳过——半个模型比没有模型更糟。
     """
     # 显式指定就强制用它（方便做 A/B 对比，也方便临时换模型）
-    forced = os.environ.get("WHISPER_FW_DIR")
+    forced = _FW_FORCED
     if forced and os.path.isdir(forced) and not any(f.endswith(".part") for f in os.listdir(forced)):
         return forced
 

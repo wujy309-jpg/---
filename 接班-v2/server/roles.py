@@ -5,7 +5,7 @@ token 放 URL 里当然不是生产做法（生产应该是登录态 + JWT + 设
 但骨架要先站住：**服务端认人，而不是前端藏按钮**。
 """
 
-import os
+import config
 
 TOKENS = {
     "nurse-li":     {"role": "nurse",  "name": "李秀莲", "title": "早班护理员",  "app": "/nurse/"},
@@ -14,7 +14,7 @@ TOKENS = {
     "fam-daughter": {"role": "family", "name": "女儿",   "title": "家属",        "app": "/family/"},
     "boss":         {"role": "admin",  "name": "院长",   "title": "院长",        "app": "/admin/"},
     # 演示控制台 token 可用环境变量覆盖；它不该和产品共用一套身份
-    os.environ.get("CONSOLE_TOKEN") or "console":
+    config.CONSOLE_TOKEN:
         {"role": "console", "name": "演示控制台", "title": "开发者", "app": "/console/"},
 }
 

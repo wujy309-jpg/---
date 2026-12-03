@@ -11,7 +11,9 @@ import os
 import sqlite3
 import threading
 
-DB_PATH = os.environ.get("JB_DB") or os.path.join(
+import config
+
+DB_PATH = config.JB_DB or os.path.join(
     os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "data", "memory.db")
 _LOCK = threading.RLock()
 

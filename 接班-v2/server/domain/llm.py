@@ -1,19 +1,23 @@
 """
 OpenAI 兼容的最小客户端。只用标准库，支持 function calling。
 
-配置全部走环境变量，**不落任何源码文件**：
+配置全部来自 server/config.py（环境变量），**不落任何源码文件**：
     DEEPSEEK_API_KEY   必填（或 OPENAI_API_KEY）
     LLM_BASE_URL       默认 https://api.deepseek.com/v1
     LLM_MODEL          默认 deepseek-chat
+
+这是全项目**唯一**的模型客户端。规则层（engine.py）不持有网络能力。
 """
 import json
-import os
 import urllib.error
 import urllib.request
 
-BASE = (os.environ.get("LLM_BASE_URL") or "https://api.deepseek.com/v1").rstrip("/")
-KEY = os.environ.get("DEEPSEEK_API_KEY") or os.environ.get("OPENAI_API_KEY") or ""
-MODEL = os.environ.get("LLM_MODEL", "deepseek-chat")
+import config
+
+BASE = config.LLM_BASE
+KEY = config.LLM_KEY
+MODEL = config.LLM_MODEL
+TIMEOUT = config.LLM_TIMEOUT
 
 
 class LLMError(RuntimeError):
@@ -24,7 +28,7 @@ def available():
     return bool(BASE and KEY)
 
 
-def chat(messages, tools=None, tool_choice=None, temperature=0.1, timeout=30):
+def chat(messages, tools=None, tool_choice=None, temperature=0.1, timeout=None):
     """返回 {"content": str|None, "tool_calls": [{"id","name","args"}]}"""
     if not available():
         raise LLMError("no key")
@@ -38,7 +42,7 @@ def chat(messages, tools=None, tool_choice=None, temperature=0.1, timeout=30):
         headers={"Content-Type": "application/json", "Authorization": "Bearer " + KEY},
     )
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with urllib.request.urlopen(req, timeout=timeout or TIMEOUT) as resp:
             payload = json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
         raise LLMError("HTTP %s: %s" % (exc.code, exc.read()[:200].decode("utf-8", "ignore")))

@@ -19,12 +19,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import config                                   # noqa: E402
 import roles                                    # noqa: E402
 from domain import state                        # noqa: E402
 from domain import asr                          # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-PORT = int(os.environ.get("PORT", "8430"))
+PORT = config.PORT
 
 # 路径前缀 → 磁盘目录。每个应用是独立的一份静态资源，互不引用。
 APPS = {

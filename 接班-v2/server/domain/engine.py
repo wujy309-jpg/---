@@ -1,17 +1,14 @@
 """
-智能层：把一句口语变成结构化条目，以及床边那句话的安全判定。
+规则层：把一句口语切成结构化条目，以及床边那句话的安全判定。
 
-两个引擎，同一套输出契约：
-  rule —— 分句 + 关键词 + 归一化。永远可用，不联网。
-  llm  —— 交给模型抽。有 key 才用，返回结构校验不过就退回 rule。
+这一层**永远不联网**，也不需要 key。它是模型的兜底，不是模型的替补：
+  - 抽取失败、超时、配额用尽 —— 这一层照常产出
+  - 九防（GB 38600）的风险判定 —— 永远以这一层为准，模型只能补充
 
-演示时右侧后台会显示 engine 字段：评委会看到「这次是谁答的」，
-这也是《人工智能使用说明》里那张失败案例表的原始素材。
+模型的唯一入口是 domain/agent.py + domain/llm.py。这一层不持有任何
+HTTP 客户端；`tests/test_domain.py::test_engine_has_no_llm_client` 盯着这件事。
 """
-import json
-import os
 import re
-import urllib.request
 
 NUM = {"一": 1, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9, "十": 10}
 
@@ -134,71 +131,6 @@ def rule_extract(text):
         "engine": "rule",
         "trace": trace,
     }
-
-
-# ── 可选：模型抽取 ────────────────────────────────────────────
-LLM_BASE = os.environ.get("OPENAI_BASE_URL", "").rstrip("/")
-LLM_KEY = os.environ.get("DEEPSEEK_API_KEY") or os.environ.get("OPENAI_API_KEY") or ""
-LLM_MODEL = os.environ.get("LLM_MODEL", "deepseek-chat")
-
-EXTRACT_SYS = """你在做养老院交接班的结构化抽取。把护理员的一句口语拆成四个格子。
-只输出 JSON，不要解释。格式：
-{"bed": 3, "anomalies": ["饮水偏少"], "done": "让她坐起半小时", "todo": "今夜每2小时看痰", "side": ["5 床 · 忌口：香菜"]}
-要求：anomalies 每条不超过 6 个字；没提到的字段填 null 或 []；不要编造。"""
-
-
-def llm_available():
-    return bool(LLM_BASE and LLM_KEY)
-
-
-def llm_extract(text):
-    """返回 None 表示不可用或校验不过，调用方退回 rule_extract。"""
-    if not llm_available():
-        return None
-    body = json.dumps({
-        "model": LLM_MODEL,
-        "temperature": 0,
-        "messages": [
-            {"role": "system", "content": EXTRACT_SYS},
-            {"role": "user", "content": text},
-        ],
-    }).encode("utf-8")
-    req = urllib.request.Request(
-        LLM_BASE + "/chat/completions", data=body,
-        headers={"Content-Type": "application/json", "Authorization": "Bearer " + LLM_KEY},
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=12) as resp:
-            payload = json.loads(resp.read().decode("utf-8"))
-        raw = payload["choices"][0]["message"]["content"]
-        raw = re.sub(r"^```(?:json)?|```$", "", raw.strip(), flags=re.M).strip()
-        data = json.loads(raw)
-    except Exception as exc:  # 网络、配额、格式，全都不该让演示崩
-        return {"error": str(exc)[:120]}
-
-    fallback = rule_extract(text)
-    out = {
-        "bed": data.get("bed") or fallback["bed"],
-        "anomalies": data.get("anomalies") or fallback["anomalies"],
-        "done": data.get("done") or fallback["done"],
-        "todo": data.get("todo") or fallback["todo"],
-        "side": data.get("side") or fallback["side"],
-        "tag": tag,
-        "engine": "llm",
-        "trace": fallback["trace"],
-    }
-    out["missing"] = [k for k in ("bed", "anomaly", "done", "todo") if not out.get(k)]
-    return out
-
-
-def extract(text):
-    got = llm_extract(text)
-    if got is None or "error" in got:
-        res = rule_extract(text)
-        if got and "error" in got:
-            res["llm_error"] = got["error"]
-        return res
-    return got
 
 
 # ── 床边：安全规则层先于模型 ──────────────────────────────────

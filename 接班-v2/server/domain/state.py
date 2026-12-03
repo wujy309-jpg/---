@@ -10,8 +10,9 @@
 4. 一次口述只处理一个主体，但**不丢**其他主体：进侧栏，并显式告诉护理员。
 """
 import datetime
-import os
 import re
+
+import config
 
 from . import engine
 from . import memory
@@ -46,7 +47,7 @@ WARD_BEDS = 32          # 全院床位。名册只有本班 6 位——两个数
 
 # 演示日：默认取真实日期，需要固定某天时用 JB_DAY=2026-12-13
 def _demo_date():
-    raw = os.environ.get("JB_DAY")
+    raw = config.JB_DAY
     if raw:
         try:
             return datetime.date.fromisoformat(raw)
