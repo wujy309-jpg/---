@@ -1,0 +1,62 @@
+/* 设计变量。四个端共用一套：纸、墨、陶土赭。
+   颜色只承担两件事——「人」和「动作」用陶土，状态用语义色。 */
+:root {
+  /* —— 纸与墨 —— */
+  --paper: #FBF6EC;
+  --paper-2: #F4EEE0;
+  --card: #FFFDF8;
+  --page: #E8E1D1;
+  --frame: #2E251D;
+  --line: #E1D9C8;
+  --line-2: #EFE8DA;
+  --ink: #2A231D;
+  --ink-2: #4A4038;
+  --muted: #6F6558;
+  --faint: #998E7D;
+
+  /* —— 深色面（顶栏 / 侧栏）—— */
+  --frame-text: #D9CFBF;
+  --frame-line: #5C5044;
+  --frame-chip: #3A3128;
+
+  /* —— 主色：陶土赭 —— */
+  --clay: #9E5B37;
+  --clay-deep: #7F4528;
+  --clay-soft: #F7E8DC;
+
+  /* —— 语义 —— */
+  --red: #B22E20;
+  --red-s: #F9E5E1;
+  --amber: #8A5E08;
+  --amber-s: #FAF0D6;
+  --green: #2F6A4E;
+  --green-s: #E4F0E9;
+  --blue: #3A5C7B;
+  --blue-s: #E7EEF5;
+
+  --radius: 12px;
+  --radius-sm: 8px;
+  --shadow: 0 8px 28px rgba(42, 35, 29, .10);
+  --shadow-lg: 0 18px 48px rgba(42, 35, 29, .20);
+}
+
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body { margin: 0; height: 100%; }
+body {
+  font: 16px/1.6 -apple-system, "PingFang SC", "Microsoft YaHei", "Helvetica Neue", sans-serif;
+  background: var(--page);
+  color: var(--ink);
+  min-height: 100vh;
+  -webkit-font-smoothing: antialiased;
+}
+button, input, select, textarea { font-family: inherit; font-size: inherit; color: inherit; }
+button { cursor: pointer; }
+b { font-weight: 600; }
+a { color: var(--blue); }
+h1, h2, h3, h4 { line-height: 1.25; }
+::selection { background: var(--clay-soft); }
+
+/* 滚动条：细一点，别抢视觉 */
+* { scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
+*::-webkit-scrollbar { width: 10px; height: 10px; }
+*::-webkit-scrollbar-thumb { background: var(--line); border-radius: 6px; border: 3px solid transparent; background-clip: content-box; }

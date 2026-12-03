@@ -28,3 +28,12 @@ node_modules/
 .claude/settings.local.json
 .idea/
 .vscode/
+
+# 构建与本地工具产物
+dist/
+.android/
+.docker-tmp/
+.avd/
+.emulator/
+.home/
+.tmp/

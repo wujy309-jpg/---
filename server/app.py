@@ -1,0 +1,693 @@
+"""
+「接班」HTTP 层。唯一知道 HTTP 的地方。
+
+页面：
+    /                按身份进对应页面（未登录 → 登录页）
+    /login           账号登录（护理员 / 替班 / 院长）
+    /setup           首次初始化：建机构 + 院长账号
+    /join?code=...   家属邀请链接
+    /nurse           护理端
+    /elder           床边 kiosk（配对后长期使用）
+    /family          家属端
+    /admin           院长端（看板 + 名册维护）
+
+接口：全部在 /api 下，身份走 HttpOnly Cookie 或 Bearer；写请求要 CSRF 头。
+没有演示控制台，没有 URL 凭证，没有「代演」——这三样是上一版的入口，
+不是这个产品的入口。
+"""
+import json
+import os
+import secrets
+import sys
+import threading
+import time
+import traceback
+from http.cookies import SimpleCookie
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlparse, parse_qs
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import auth                                      # noqa: E402
+import config                                    # noqa: E402
+import org                                       # noqa: E402
+import outbox                                    # noqa: E402
+import roles                                     # noqa: E402
+from obs import log                              # noqa: E402
+from domain import memory                        # noqa: E402
+from domain import state                         # noqa: E402
+from domain import asr                            # noqa: E402
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+WEB = os.path.join(ROOT, "web")
+PORT = config.PORT
+
+CTYPE = {
+    ".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8",
+    ".js": "application/javascript; charset=utf-8", ".json": "application/json; charset=utf-8",
+    ".svg": "image/svg+xml", ".png": "image/png", ".webmanifest": "application/manifest+json",
+    ".ico": "image/x-icon", ".woff2": "font/woff2",
+}
+
+PAGES = {"/", "/login", "/setup", "/join", "/nurse", "/elder", "/family", "/admin"}
+
+# 公开接口：还没有会话时也能调。其余写接口一律要 CSRF。
+PUBLIC_POST = {"/api/setup", "/api/auth/login", "/api/auth/join", "/api/auth/pair",
+               "/api/auth/logout"}
+
+_LOGIN_FAILS = {}
+_LOGIN_LOCK = threading.Lock()
+LOGIN_WINDOW, LOGIN_MAX = 300, 10
+
+
+class ApiError(Exception):
+    def __init__(self, status, message):
+        Exception.__init__(self, message)
+        self.status = status
+        self.message = message
+
+
+def _now():
+    return time.time()
+
+
+def _throttle(ip):
+    """登录失败限速。只在本进程内存里，够挡住脚本猜密码。"""
+    with _LOGIN_LOCK:
+        hits = [t for t in _LOGIN_FAILS.get(ip, []) if _now() - t < LOGIN_WINDOW]
+        _LOGIN_FAILS[ip] = hits
+        return len(hits) >= LOGIN_MAX
+
+
+def _note_fail(ip):
+    with _LOGIN_LOCK:
+        _LOGIN_FAILS.setdefault(ip, []).append(_now())
+        if len(_LOGIN_FAILS) > 2000:
+            _LOGIN_FAILS.clear()
+
+
+def _clear_fail(ip):
+    with _LOGIN_LOCK:
+        _LOGIN_FAILS.pop(ip, None)
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "JieBan/3.0"
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, fmt, *args):
+        # 默认实现会把整条 URL 写进日志。我们自己记，只记路径。
+        return
+
+    # ── 基础工具 ──
+    def _begin(self):
+        self._t0 = time.monotonic()
+        self._rid = log.request_id()
+        self._actor = None
+        self._logged = False
+
+    def _send(self, code, body, ctype="application/json; charset=utf-8", extra=None):
+        if isinstance(body, str):
+            body = body.encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Request-Id", getattr(self, "_rid", "-"))
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("X-Frame-Options", "SAMEORIGIN")
+        for k, v in (extra or {}).items():
+            self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(body)
+        self._log_request(code)
+
+    def _json(self, code, obj):
+        self._send(code, json.dumps(obj, ensure_ascii=False))
+
+    def _log_request(self, code):
+        if getattr(self, "_logged", True):
+            return
+        self._logged = True
+        path = urlparse(self.path).path
+        if not path.startswith("/api/") and code < 400:
+            return
+        if path in ("/api/wait", "/api/notify") and code < 400:
+            return
+        elapsed = int((time.monotonic() - getattr(self, "_t0", time.monotonic())) * 1000)
+        log.info("http", rid=getattr(self, "_rid", "-"), method=self.command, path=path,
+                 status=code, ms=elapsed, actor=getattr(self, "_actor", None))
+
+    def _body(self):
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except (TypeError, ValueError):
+            length = 0
+        if length <= 0:
+            return {}
+        if length > 2 * 1024 * 1024:
+            raise ApiError(413, "请求体太大")
+        raw = self.rfile.read(length)
+        try:
+            data = json.loads(raw or b"{}")
+        except ValueError:
+            raise ApiError(400, "请求不是合法 JSON")
+        if not isinstance(data, dict):
+            raise ApiError(400, "请求体必须是对象")
+        return data
+
+    # ── 身份 ──
+    def _sid(self):
+        raw = self.headers.get("Cookie") or ""
+        cookie = SimpleCookie()
+        try:
+            cookie.load(raw)
+        except Exception:
+            return ""
+        morsel = cookie.get(config.COOKIE_NAME)
+        if morsel and morsel.value:
+            return morsel.value
+        auth_header = (self.headers.get("Authorization") or "").strip()
+        return auth_header[7:].strip() if auth_header.lower().startswith("bearer ") else ""
+
+    def _principal(self):
+        row = auth.resolve(self._sid())
+        who = auth.principal(row) if row else None
+        if who:
+            self._actor = "%s/%s" % (who["role"], who["name"])
+        return who
+
+    def _require(self, roles_=None):
+        who = self._principal()
+        if not who:
+            raise ApiError(401, "未登录或会话已过期，请重新登录")
+        if roles_ and who["role"] not in roles_:
+            raise ApiError(403, "当前身份无权访问")
+        return who
+
+    def _require_admin(self):
+        who = self._require()
+        if not roles.can_manage(who["role"]):
+            raise ApiError(403, "只有院长能做名册维护")
+        return who
+
+    def _check_origin(self):
+        """浏览器跨站 POST 的第一道闸。curl / 测试没有 Origin，跳过。"""
+        origin = self.headers.get("Origin")
+        if not origin:
+            return
+        host = self.headers.get("Host") or ""
+        if urlparse(origin).netloc != host:
+            raise ApiError(403, "跨站请求被拒绝")
+
+    def _check_csrf(self, who, path):
+        if self.command != "POST" or path in PUBLIC_POST:
+            return
+        token = (self.headers.get("X-CSRF-Token") or "").strip()
+        if not token or not who or token != who.get("csrf"):
+            raise ApiError(403, "CSRF 校验失败：请刷新页面")
+
+    def _cookie(self, sid, ttl):
+        parts = ["%s=%s" % (config.COOKIE_NAME, sid), "Path=/", "HttpOnly",
+                 "SameSite=Lax", "Max-Age=%d" % int(ttl)]
+        if config.COOKIE_SECURE:
+            parts.append("Secure")
+        return "; ".join(parts)
+
+    def _set_session(self, result, ttl):
+        self._extra_headers = {"Set-Cookie": self._cookie(result["sid"], ttl)}
+
+    # ── 静态 ──
+    def _static(self, path):
+        if path == "/favicon.svg":
+            full = os.path.join(WEB, "assets", "favicon.svg")
+        elif path == "/app.js" or path.startswith(("/lib/", "/views/")):
+            full = os.path.normpath(os.path.join(WEB, path.lstrip("/")))
+            if not (full.startswith(os.path.join(WEB, "lib") + os.sep)
+                    or full.startswith(os.path.join(WEB, "views") + os.sep)
+                    or full == os.path.join(WEB, "app.js")):
+                return self._send(404, "404")
+        elif path.startswith("/assets/"):
+            rel = path[len("/assets/"):]
+            full = os.path.normpath(os.path.join(WEB, "assets", rel))
+            if not full.startswith(os.path.join(WEB, "assets")):
+                return self._send(404, "404")
+        else:
+            return self._send(404, "404")
+        if not os.path.isfile(full):
+            return self._send(404, "404")
+        with open(full, "rb") as fh:
+            body = fh.read()
+        extra = {"Cache-Control": "public, max-age=300"}
+        self.send_response(200)
+        self.send_header("Content-Type", CTYPE.get(os.path.splitext(full)[1], "application/octet-stream"))
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        for k, v in extra.items():
+            self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(body)
+        self._log_request(200)
+
+    def _page(self):
+        index = os.path.join(WEB, "index.html")
+        if not os.path.isfile(index):
+            return self._send(500, "前端资源缺失：web/index.html")
+        with open(index, "rb") as fh:
+            body = fh.read()
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("X-Frame-Options", "SAMEORIGIN")
+        self.end_headers()
+        self.wfile.write(body)
+        self._log_request(200)
+
+    # ── GET ──
+    def do_GET(self):
+        self._begin()
+        path = urlparse(self.path).path
+        try:
+            if path.startswith("/api/"):
+                return self._api_get(path)
+            if path in PAGES or path in ("/index.html",):
+                return self._page()
+            if (path.startswith(("/assets/", "/lib/", "/views/")) or path == "/favicon.svg"
+                    or path == "/app.js"):
+                return self._static(path)
+            return self._send(404, "404")
+        except ApiError as exc:
+            return self._json(exc.status, {"ok": False, "error": exc.message})
+        except Exception:
+            traceback.print_exc()
+            return self._json(500, {"ok": False, "error": "服务器内部错误"})
+
+    def _api_get(self, path):
+        q = parse_qs(urlparse(self.path).query)
+        if path == "/api/health":
+            from domain import llm as _llm
+            return self._json(200, {"ok": True, "llm": _llm.available(), "model": _llm.MODEL,
+                                    "asr": asr.describe(), "outbox": outbox.describe(),
+                                    "sessions": auth.describe()})
+        if path == "/api/bootstrap":
+            inst = org.current()
+            return self._json(200, {"ok": True, "needsSetup": inst is None,
+                                    "signedIn": self._principal() is not None,
+                                    "org": ({"name": inst["name"], "shortName": inst.get("short_name")}
+                                            if inst else None)})
+        if path == "/api/me":
+            who = self._principal()
+            if not who:
+                return self._json(401, {"ok": False, "error": "未登录", "code": "unauthorized"})
+            inst = org.current()
+            return self._json(200, {"ok": True, "csrf": who["csrf"], "home": who["home"],
+                                    "session": {"kind": who["kind"], "role": who["role"],
+                                                "name": who["name"], "title": who["title"],
+                                                "bed": who["bed"], "residentName": who.get("residentName")},
+                                    "org": {"name": inst["name"] if inst else "",
+                                            "shortName": (inst or {}).get("short_name") or ""}})
+        if path == "/api/view":
+            who = self._require()
+            with state.LOCK:
+                view = state.view_for(who["role"], who["name"], bed=who["bed"], key=who["id"])
+            return self._json(200, {"ok": True, "view": view})
+        if path == "/api/wait":
+            who = self._require()
+            try:
+                since = int((q.get("rev") or ["0"])[0])
+            except (TypeError, ValueError):
+                since = 0
+            rev = state.wait_for_change(since, timeout=20)
+            return self._json(200, {"ok": True, "rev": rev})
+        if path == "/api/notify":
+            who = self._require(("family",))
+            try:
+                after = int((q.get("after") or ["0"])[0])
+            except (TypeError, ValueError):
+                after = 0
+            blocking = (q.get("wait") or ["1"])[0] != "0"
+            deadline = time.monotonic() + 25
+            while blocking:
+                items = state.notify_for(who["bed"], after)
+                if items or time.monotonic() >= deadline:
+                    break
+                state.wait_for_change(state.current_rev(),
+                                      timeout=max(0.2, min(5.0, deadline - time.monotonic())))
+            items = state.notify_for(who["bed"], after)
+            return self._json(200, {"ok": True, "items": items,
+                                    "cursor": (items[-1]["id"] if items else after),
+                                    "bed": who["bed"]})
+        if path == "/api/admin/roster":
+            who = self._require_admin()
+            inst = org.current()
+            data = {
+                "org": inst,
+                "counts": org.counts(inst["id"]),
+                "floors": org.floors(inst["id"]),
+                "teams": org.teams(inst["id"]),
+                "beds": org.beds(inst["id"]),
+                "staff": org.staff(inst["id"]),
+                "residents": org.residents(inst["id"]),
+                "families": org.family_links(inst["id"]),
+                "kiosks": org.kiosks(inst["id"]),
+                "audit": org.audit(inst["id"], 80),
+                "outbox": list(reversed((state.STATE.get("outbox") or [])[-60:])),
+            }
+            return self._json(200, {"ok": True, "roster": data})
+        raise ApiError(404, "没有这个接口")
+
+    # ── POST ──
+    def do_POST(self):
+        self._begin()
+        path = urlparse(self.path).path
+        try:
+            self._check_origin()
+            who = self._principal()
+            self._check_csrf(who, path)
+            return self._api_post(path, who)
+        except ApiError as exc:
+            return self._json(exc.status, {"ok": False, "error": exc.message})
+        except ValueError as exc:
+            return self._json(400, {"ok": False, "error": str(exc)})
+        except Exception:
+            traceback.print_exc()
+            return self._json(500, {"ok": False, "error": "服务器内部错误"})
+
+    def _api_post(self, path, who):
+        ip = self.client_address[0] if self.client_address else ""
+
+        if path == "/api/setup":
+            return self._setup()
+        if path == "/api/auth/login":
+            if _throttle(ip):
+                raise ApiError(429, "尝试次数太多，请 5 分钟后再试")
+            data = self._body()
+            got = auth.login((data.get("username") or "").strip(), data.get("password") or "",
+                             self.headers.get("User-Agent") or "", ip)
+            if not got:
+                _note_fail(ip)
+                log.warn("auth.rejected", reason="bad_credentials", ip=ip)
+                raise ApiError(401, "账号或密码不对")
+            _clear_fail(ip)
+            sid = got["sid"]
+            ttl = config.SESSION_TTL
+            self._json_with_cookie(200, {"ok": True, "user": got["user"],
+                                         "csrf": got["csrf"], "home": roles.home(got["user"]["role"])},
+                                   sid, ttl)
+            return
+        if path == "/api/auth/logout":
+            auth.revoke(self._sid())
+            self._send(200, json.dumps({"ok": True}),
+                       extra={"Set-Cookie": "%s=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax"
+                                            % config.COOKIE_NAME})
+            return
+        if path == "/api/auth/join":
+            data = self._body()
+            got = auth.join_family((data.get("code") or "").strip(), self.headers.get("User-Agent") or "", ip)
+            if not got:
+                raise ApiError(401, "邀请码无效或已过期，请联系家属重新获取")
+            self._json_with_cookie(200, {"ok": True, "home": "/family", "csrf": got["csrf"]},
+                                   got["sid"], config.FAMILY_TTL)
+            return
+        if path == "/api/auth/pair":
+            data = self._body()
+            got = auth.start_kiosk((data.get("code") or "").strip(), self.headers.get("User-Agent") or "", ip)
+            if not got:
+                raise ApiError(401, "配对码无效或已过期，请让院长重新生成")
+            self._json_with_cookie(200, {"ok": True, "home": "/elder", "csrf": got["csrf"]},
+                                   got["sid"], config.KIOSK_TTL)
+            return
+
+        who = who or self._principal()
+        if not who:
+            raise ApiError(401, "未登录或会话已过期")
+
+        if path == "/api/act":
+            return self._act(who)
+        if path.startswith("/api/admin/"):
+            return self._admin(path[len("/api/admin/"):], who)
+        if path == "/api/asr":
+            return self._asr(who)
+        raise ApiError(404, "没有这个接口")
+
+    def _json_with_cookie(self, code, obj, sid, ttl):
+        body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Request-Id", getattr(self, "_rid", "-"))
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Set-Cookie", self._cookie(sid, ttl))
+        self.end_headers()
+        self.wfile.write(body)
+        self._log_request(code)
+
+    # ── 初始化 ──
+    def _setup(self):
+        if org.current():
+            raise ApiError(409, "这个部署已经初始化过了")
+        if config.SETUP_CODE:
+            data = self._body()
+            if (data.get("setupCode") or "") != config.SETUP_CODE:
+                raise ApiError(403, "初始化口令不对")
+        else:
+            data = self._body()
+            ip = self.client_address[0] if self.client_address else ""
+            if not config.SETUP_ALLOW_REMOTE and ip not in ("127.0.0.1", "::1", "localhost"):
+                raise ApiError(403, "首次初始化只允许从服务器本机进行；请设置 SETUP_CODE 后再远程初始化")
+        name = (data.get("orgName") or "").strip()
+        admin_name = (data.get("adminName") or "").strip()
+        username = (data.get("username") or "").strip()
+        password = data.get("password") or ""
+        if not admin_name:
+            raise ApiError(400, "请填写院长姓名")
+        password_hash = auth.hash_password(password)   # 先校验密码，别建出机构来才发现不合格
+        if not username:
+            raise ApiError(400, "请填写院长登录账号")
+        org_id = org.create_org(name, data.get("shortName") or "", "", "",
+                                actor=admin_name)
+        staff_id = org.create_staff(org_id, {"display_name": admin_name, "role": "admin",
+                                             "username": username, "title": "院长"},
+                                    password_hash, actor=admin_name)
+        got = auth.login(username, password, self.headers.get("User-Agent") or "")
+        if not got:
+            raise ApiError(500, "账号建好了但登录失败，请重启服务后重试")
+        _refresh_roster()
+        self._json_with_cookie(200, {"ok": True, "home": "/admin", "csrf": got["csrf"],
+                                     "org": {"name": name}}, got["sid"], config.SESSION_TTL)
+
+    # ── 临床动作 ──
+    def _act(self, who):
+        data = self._body()
+        action = (data.get("action") or "").strip()
+        if not action:
+            raise ApiError(400, "没有指定动作")
+        if not roles.may(who["role"], action):
+            raise ApiError(403, "角色 %s 无权执行 %s" % (roles.label(who["role"]), action))
+        if action == "outbox.retry":
+            outbox.retry(int(data.get("id", -1)))
+            return self._json(200, {"ok": True, "outbox": outbox.describe()})
+        pre = None
+        if action == "nurse.say":
+            pre = state.prepare((data.get("text") or "").strip())
+        with state.LOCK:
+            state.apply(who["role"], who["name"], action, data, pre=pre,
+                        bed=who["bed"], key=who["id"])
+            view = state.view_for(who["role"], who["name"], bed=who["bed"], key=who["id"])
+        return self._json(200, {"ok": True, "view": view})
+
+    # ── 名册维护 ──
+    def _admin(self, entity, who):
+        if not roles.can_manage(who["role"]):
+            raise ApiError(403, "只有院长能做名册维护")
+        data = self._body()
+        op = (data.get("op") or "").strip()
+        inst = org.current()
+        if not inst:
+            raise ApiError(400, "还没有机构")
+        org_id = inst["id"]
+        actor = who["name"]
+        touch = False
+
+        if entity == "org":
+            org.update_org(org_id, data, actor)
+        elif entity == "floors":
+            if op == "create":
+                org.create_floor(org_id, data.get("name"), actor)
+            elif op == "delete":
+                org.delete_floor(org_id, int(data.get("id", 0)), actor)
+                touch = True
+            else:
+                raise ApiError(400, "未知操作")
+        elif entity == "teams":
+            if op == "create":
+                org.create_team(org_id, data.get("name"), data.get("floor_id"), actor)
+            elif op == "delete":
+                org.delete_team(org_id, int(data.get("id", 0)), actor)
+                touch = True
+            else:
+                raise ApiError(400, "未知操作")
+        elif entity == "beds":
+            if op == "create":
+                org.create_bed(org_id, data.get("code"), data.get("room"),
+                               data.get("floor_id"), data.get("team_id"), actor)
+            elif op == "update":
+                org.update_bed(org_id, int(data.get("id", 0)), data, actor)
+            elif op == "delete":
+                org.delete_bed(org_id, int(data.get("id", 0)), actor)
+            else:
+                raise ApiError(400, "未知操作")
+            touch = True
+        elif entity == "staff":
+            if op == "create":
+                org.create_staff(org_id, data, auth.hash_password(data.get("password") or ""), actor)
+            elif op == "update":
+                password_hash = auth.hash_password(data["password"]) if data.get("password") else None
+                org.update_staff(org_id, int(data.get("id", 0)), data, actor, password_hash)
+                if data.get("active") is False:
+                    auth.revoke_subject("staff", int(data.get("id", 0)))
+            elif op == "delete":
+                org.delete_staff(org_id, int(data.get("id", 0)), actor)
+                auth.revoke_subject("staff", int(data.get("id", 0)))
+            else:
+                raise ApiError(400, "未知操作")
+        elif entity == "residents":
+            if op == "create":
+                org.create_resident(org_id, data, actor)
+            elif op == "update":
+                org.update_resident(org_id, int(data.get("id", 0)), data, actor)
+            elif op == "discharge":
+                rid = int(data.get("id", 0))
+                for link in org.family_links(org_id, rid):
+                    auth.revoke_subject("family", link["id"])
+                kiosk_rows = [k for k in org.kiosks(org_id)
+                              if k["bed_id"] == (org.resident(org_id, rid) or {}).get("bed_id")]
+                for k in kiosk_rows:
+                    auth.revoke_subject("kiosk", k["id"])
+                    org.remove_kiosk(org_id, k["id"], actor)
+                org.discharge_resident(org_id, rid, actor)
+            else:
+                raise ApiError(400, "未知操作")
+            touch = True
+        elif entity == "families":
+            if op == "invite":
+                code = secrets.token_urlsafe(8)[:10]
+                org.invite_family(org_id, int(data.get("resident_id", 0)), data, code,
+                                  org.now_plus(int(data.get("days") or 7) * 86400), actor)
+                self._after_roster(touch=True)
+                inst2 = org.current()
+                return self._json(200, {"ok": True, "code": code,
+                                        "counts": org.counts(inst2["id"])})
+            if op in ("reissue", "revoke"):
+                link_id = int(data.get("id", 0))
+                auth.revoke_subject("family", link_id)
+                if op == "revoke":
+                    org.revoke_family(org_id, link_id, actor)
+                else:
+                    code = secrets.token_urlsafe(8)[:10]
+                    org.reissue_invite(org_id, link_id, code,
+                                       org.now_plus(int(data.get("days") or 7) * 86400), actor)
+                    self._after_roster(touch=True)
+                    inst2 = org.current()
+                    return self._json(200, {"ok": True, "code": code,
+                                            "counts": org.counts(inst2["id"])})
+            else:
+                raise ApiError(400, "未知操作")
+            touch = True
+        elif entity == "kiosks":
+            if op == "pair_code":
+                code = "%06d" % (secrets.randbelow(900000) + 100000)
+                org.issue_pair_code(org_id, int(data.get("bed_id", 0)), code,
+                                    org.now_plus(int(data.get("minutes") or 15) * 60), actor)
+                self._after_roster(touch=True)
+                inst2 = org.current()
+                return self._json(200, {"ok": True, "code": code,
+                                        "counts": org.counts(inst2["id"])})
+            if op == "remove":
+                kid = int(data.get("id", 0))
+                auth.revoke_subject("kiosk", kid)
+                org.remove_kiosk(org_id, kid, actor)
+                touch = True
+            else:
+                raise ApiError(400, "未知操作")
+        else:
+            raise ApiError(404, "没有这个管理接口")
+
+        self._after_roster(touch=touch)
+        inst2 = org.current()
+        return self._json(200, {"ok": True, "org": inst2,
+                                "counts": org.counts(inst2["id"]) if inst2 else {}})
+
+    def _after_roster(self, touch=False):
+        """名册变了就重新投影一次；回包由调用方发，避免一个请求写两个响应。"""
+        if touch:
+            _refresh_roster()
+
+    # ── 语音 ──
+    def _asr(self, who):
+        if who["role"] not in ("nurse", "relief", "elder"):
+            raise ApiError(403, "这个端不能用语音接口")
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except (TypeError, ValueError):
+            length = 0
+        if length <= 0:
+            raise ApiError(400, "空的音频")
+        if length > 8 * 1024 * 1024:
+            left = length
+            while left > 0:
+                chunk = self.rfile.read(min(65536, left))
+                if not chunk:
+                    break
+                left -= len(chunk)
+            raise ApiError(413, "音频超过 8MB，说短一点")
+        audio = self.rfile.read(length)
+        if not asr.backend():
+            return self._json(200, {"ok": False, "error": "语音未配置，请改用键盘输入"})
+        try:
+            got = asr.transcribe(audio, self.headers.get("Content-Type") or "", "a.webm")
+            return self._json(200, {"ok": True, "text": got["text"], "provider": got["provider"]})
+        except Exception as exc:
+            log.error("asr.failed", error=str(exc)[:300])
+            return self._json(200, {"ok": False, "error": "语音识别没成功，请再用键盘说一遍"})
+
+
+def _refresh_roster():
+    """机构数据变化后，把名册重新投影进领域状态，并唤醒所有端。"""
+    inst = org.current()
+    with state.LOCK:
+        if inst:
+            state.sync_roster(org.roster(inst["id"]), org.ward_beds(inst["id"]),
+                              org.contacts(inst["id"]))
+        memory.save(state.STATE)
+    state.bump_rev()
+
+
+def main():
+    org.init()
+    auth.init()
+    inst = org.current()
+    state.boot(org.roster(inst["id"]) if inst else [],
+               org.ward_beds(inst["id"]) if inst else 0,
+               org.contacts(inst["id"]) if inst else {})
+    outbox.start()
+    srv = ThreadingHTTPServer((config.HOST, PORT), Handler)
+    log.info("server.start", host=config.HOST, port=PORT, config=config.describe())
+    sys.stderr.write("\n接班  →  http://%s:%d/\n" % (config.HOST, PORT))
+    if not inst:
+        sys.stderr.write("首次启动：打开首页完成机构初始化。\n\n")
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        outbox.stop()
+        log.info("server.stop")
+
+
+if __name__ == "__main__":
+    main()

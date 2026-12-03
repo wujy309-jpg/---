@@ -1,0 +1,326 @@
+/* 老人端（床边 kiosk）：一屏，两个动作。
+   字号按「坐在床边不戴眼镜也能看清」定：正文 28–34px，大按钮 150px 高。
+   只用纸墨两色和陶土色块，不用 emoji 当主视觉，也不用低对比的灰。 */
+
+.e-kiosk {
+  flex: 1 1 auto;
+  height: 100vh;
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  gap: clamp(8px, 1.4vh, 16px);
+  padding: clamp(14px, 2.6vh, 34px) clamp(20px, 5vw, 64px);
+  background: var(--paper);
+  color: var(--ink);
+  overflow: hidden;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+/* ── 顶部：日期与时间 ── */
+.e-top {
+  flex: none;
+  display: flex;
+  align-items: baseline;
+  gap: 14px;
+}
+.e-date {
+  font-size: clamp(24px, 2.6vh, 27px);
+  letter-spacing: .5px;
+  color: var(--ink-2);
+}
+.e-clock {
+  margin-left: auto;
+  font-size: clamp(30px, 4.4vh, 42px);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+
+/* ── 这一位 ── */
+.e-who {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.e-name {
+  font-size: clamp(30px, 4.2vh, 40px);
+  font-weight: 700;
+  letter-spacing: 1px;
+}
+.e-bed {
+  font-size: clamp(24px, 2.6vh, 27px);
+  font-weight: 600;
+  color: var(--clay-deep);
+  background: var(--clay-soft);
+  border: 1px solid #E7CDB8;
+  border-radius: 999px;
+  padding: 2px 16px;
+  white-space: nowrap;
+}
+
+/* ── 系统回复 ── */
+.e-main {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(10px, 2vh, 20px);
+  text-align: center;
+}
+.e-say {
+  margin: 0;
+  max-width: 22em;
+  font-size: clamp(28px, 3.6vh, 34px);
+  line-height: 1.6;
+  color: var(--ink);
+  word-break: break-word;
+}
+.e-say.is-idle {
+  color: var(--ink-2);
+}
+.e-music {
+  font-size: clamp(22px, 2.6vh, 26px);
+  font-weight: 600;
+  color: var(--clay-deep);
+  background: var(--clay-soft);
+  border-radius: 999px;
+  padding: 4px 20px;
+}
+
+/* ── 按住说话 ── */
+.e-talk-box {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+.e-talk {
+  width: min(620px, 100%);
+  height: 150px;
+  border: 0;
+  border-radius: 26px;
+  background: var(--clay);
+  color: #FFF7F0;
+  font-size: clamp(32px, 4.4vh, 40px);
+  font-weight: 700;
+  letter-spacing: 3px;
+  box-shadow: 0 7px 0 var(--clay-deep);
+  touch-action: none;
+  transition: transform .06s ease, background .12s ease, box-shadow .06s ease;
+}
+.e-talk:active,
+.e-talk.is-starting,
+.e-talk.is-live {
+  transform: translateY(5px);
+  background: var(--clay-deep);
+  box-shadow: 0 2px 0 var(--clay-deep), 0 0 0 10px rgba(158, 91, 55, .16);
+}
+.e-talk.is-busy,
+.e-talk.is-sending {
+  background: #A97A5F;
+  box-shadow: 0 2px 0 var(--clay-deep);
+  transform: translateY(5px);
+}
+/* 语音没配时这颗按钮还是主色：它仍然是「跟护理站说话」的主按钮，只是换键盘。 */
+.e-talk.is-off {
+  letter-spacing: 2px;
+}
+.e-talk:focus-visible,
+.e-call:focus-visible,
+.e-kb-send:focus-visible,
+.e-kb-link:focus-visible,
+.e-blank-btn:focus-visible {
+  outline: 4px solid var(--clay-deep);
+  outline-offset: 4px;
+}
+
+.e-note {
+  min-height: 46px;
+  max-height: 5em;
+  overflow-y: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 12px;
+  font-size: clamp(26px, 2.9vh, 30px);
+  line-height: 1.45;
+  text-align: center;
+  color: var(--ink-2);
+}
+.e-note.is-warn {
+  color: var(--clay-deep);
+  background: var(--clay-soft);
+  border: 1px solid #E7CDB8;
+  border-radius: 12px;
+  padding: 6px 18px;
+}
+
+/* ── 叫护士 ── */
+.e-actions {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+.e-call {
+  width: min(620px, 100%);
+  height: 92px;
+  border: 2px solid #8C7B63;
+  border-radius: 22px;
+  background: var(--card);
+  color: var(--ink);
+  font-size: clamp(28px, 3.4vh, 32px);
+  font-weight: 700;
+  letter-spacing: 3px;
+}
+.e-call:active {
+  background: var(--red-s);
+  border-color: #E9BEB6;
+  color: var(--red);
+}
+.e-call.is-open {
+  border-color: #B6D2C0;
+  background: var(--green-s);
+  color: var(--green);
+  font-size: clamp(24px, 3vh, 30px);
+  letter-spacing: 1px;
+  cursor: default;
+}
+.e-callnote {
+  min-height: 34px;
+  font-size: clamp(24px, 2.6vh, 26px);
+  line-height: 1.4;
+  text-align: center;
+  color: var(--ink-2);
+}
+
+/* ── 角落的键盘兜底 ── */
+.e-foot {
+  flex: none;
+  min-height: 36px;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+}
+.e-kb {
+  width: 100%;
+}
+.e-kb-form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.e-kb-label {
+  font-size: clamp(24px, 2.6vh, 26px);
+  color: var(--ink-2);
+}
+.e-kb-row {
+  display: flex;
+  gap: 10px;
+}
+.e-kb-input {
+  flex: 1;
+  min-width: 0;
+  height: 64px;
+  padding: 0 16px;
+  border: 2px solid var(--line);
+  border-radius: 14px;
+  background: var(--card);
+  color: var(--ink);
+  font-size: clamp(24px, 2.8vh, 28px);
+  outline: none;
+}
+.e-kb-input:focus {
+  border-color: var(--clay);
+  box-shadow: 0 0 0 4px rgba(158, 91, 55, .12);
+}
+.e-kb-send {
+  height: 64px;
+  padding: 0 28px;
+  border: 0;
+  border-radius: 14px;
+  background: var(--clay);
+  color: #FFF7F0;
+  font-size: clamp(24px, 2.8vh, 28px);
+  font-weight: 700;
+}
+.e-kb-send:active {
+  background: var(--clay-deep);
+}
+.e-kb-link {
+  align-self: flex-end;
+  padding: 6px 2px;
+  background: none;
+  border: 0;
+  color: var(--ink-2);
+  font-size: clamp(22px, 2.4vh, 24px);
+  text-decoration: underline;
+}
+.e-kiosk.is-keyboard .e-music {
+  display: none;
+}
+.e-kiosk.is-keyboard .e-say {
+  font-size: clamp(28px, 3.2vh, 30px);
+}
+
+/* ── 空状态：没绑定 / 没档案 / 打不开 ── */
+.e-blank {
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+}
+.e-blank-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  max-width: min(760px, 90vw);
+}
+.e-blank-title {
+  font-size: clamp(28px, 3.8vh, 36px);
+  font-weight: 700;
+  line-height: 1.5;
+}
+.e-blank-sub {
+  font-size: clamp(24px, 2.7vh, 28px);
+  line-height: 1.6;
+  color: var(--ink-2);
+}
+.e-blank-btn {
+  margin-top: 6px;
+  width: min(420px, 100%);
+  height: 84px;
+  border: 0;
+  border-radius: 18px;
+  background: var(--clay);
+  color: #FFF7F0;
+  font-size: clamp(26px, 3vh, 30px);
+  font-weight: 700;
+}
+.e-blank-btn:active {
+  background: var(--clay-deep);
+}
+
+/* ── 矮一些的屏幕（768 高以下的平板）别把动作挤出去 ── */
+@media (max-height: 700px) {
+  .e-talk { height: 124px; font-size: 30px; }
+  .e-call { height: 78px; font-size: 26px; }
+  .e-note { min-height: 40px; font-size: 24px; }
+  .e-callnote { font-size: 22px; min-height: 28px; }
+  .e-say { font-size: 28px; }
+  .e-name { font-size: 30px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .e-talk { transition: none; }
+}

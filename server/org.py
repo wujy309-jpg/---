@@ -1,0 +1,810 @@
+"""
+机构与名册。所有「谁在这个机构里」的事实都在这里，领域层只读它算出来的视图。
+
+一张部署 = 一个机构（单机构在院系统，符合养老院「一套系统管一个院子」的采购方式）。
+表里仍然带 org_id：将来要做集团多院区，加的是数据，不是重写。
+
+    organizations   机构
+    floors          楼层
+    teams           班组（护理组）
+    beds            床位（业务上说的「3 床」就是 beds.code）
+    staff           员工账号（admin 院长 / nurse 护理员 / relief 替班）
+    residents       在院老人
+    family_links    家属绑定（一个老人可以绑多位家属）
+    kiosks          床边设备（一台设备绑一张床）
+    admin_audit     管理操作审计（谁改了名册、什么时候、改了什么）
+
+所有写操作都在事务里，并且写一条 admin_audit——名册是别人要签字的东西，
+不能改了没痕迹。
+"""
+import re
+import sqlite3
+import threading
+from datetime import datetime, timedelta
+
+from domain import memory
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS organizations (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  name        TEXT NOT NULL,
+  short_name  TEXT,
+  address     TEXT,
+  phone       TEXT,
+  created_at  TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS floors (
+  id      INTEGER PRIMARY KEY AUTOINCREMENT,
+  org_id  INTEGER NOT NULL,
+  name    TEXT NOT NULL,
+  sort    INTEGER DEFAULT 0,
+  UNIQUE(org_id, name)
+);
+CREATE TABLE IF NOT EXISTS teams (
+  id       INTEGER PRIMARY KEY AUTOINCREMENT,
+  org_id   INTEGER NOT NULL,
+  floor_id INTEGER,
+  name     TEXT NOT NULL,
+  kind     TEXT DEFAULT 'nursing',
+  sort     INTEGER DEFAULT 0,
+  UNIQUE(org_id, name)
+);
+CREATE TABLE IF NOT EXISTS beds (
+  id       INTEGER PRIMARY KEY AUTOINCREMENT,
+  org_id   INTEGER NOT NULL,
+  floor_id INTEGER,
+  team_id  INTEGER,
+  code     INTEGER NOT NULL,
+  room     TEXT,
+  label    TEXT,
+  active   INTEGER DEFAULT 1,
+  UNIQUE(org_id, code)
+);
+CREATE TABLE IF NOT EXISTS staff (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  org_id        INTEGER NOT NULL,
+  team_id       INTEGER,
+  role          TEXT NOT NULL,
+  display_name  TEXT NOT NULL,
+  title         TEXT,
+  username      TEXT NOT NULL UNIQUE,
+  phone         TEXT,
+  password_hash TEXT NOT NULL,
+  active        INTEGER DEFAULT 1,
+  created_at    TEXT NOT NULL,
+  last_login_at TEXT
+);
+CREATE TABLE IF NOT EXISTS residents (
+  id             INTEGER PRIMARY KEY AUTOINCREMENT,
+  org_id         INTEGER NOT NULL,
+  bed_id         INTEGER,
+  name           TEXT NOT NULL,
+  gender         TEXT,
+  age            INTEGER,
+  tag            TEXT,
+  note           TEXT,
+  visit_slot     TEXT DEFAULT '周三上午',
+  admission_date TEXT,
+  status         TEXT DEFAULT 'in',
+  created_at     TEXT NOT NULL,
+  updated_at     TEXT
+);
+CREATE TABLE IF NOT EXISTS family_links (
+  id                INTEGER PRIMARY KEY AUTOINCREMENT,
+  org_id            INTEGER NOT NULL,
+  resident_id       INTEGER NOT NULL,
+  name              TEXT NOT NULL,
+  phone             TEXT,
+  relation          TEXT,
+  invite_code       TEXT UNIQUE,
+  invite_expires_at TEXT,
+  joined_at         TEXT,
+  active            INTEGER DEFAULT 1,
+  created_at        TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS kiosks (
+  id              INTEGER PRIMARY KEY AUTOINCREMENT,
+  org_id          INTEGER NOT NULL,
+  bed_id          INTEGER NOT NULL,
+  name            TEXT,
+  pair_code       TEXT,
+  pair_expires_at TEXT,
+  paired_at       TEXT,
+  active          INTEGER DEFAULT 1,
+  created_at      TEXT NOT NULL,
+  UNIQUE(org_id, bed_id)
+);
+CREATE TABLE IF NOT EXISTS admin_audit (
+  seq    INTEGER PRIMARY KEY AUTOINCREMENT,
+  at     TEXT NOT NULL,
+  actor  TEXT,
+  action TEXT NOT NULL,
+  target TEXT,
+  detail TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_staff_org      ON staff(org_id, active);
+CREATE INDEX IF NOT EXISTS idx_resident_org   ON residents(org_id, status);
+CREATE INDEX IF NOT EXISTS idx_family_res     ON family_links(resident_id, active);
+CREATE INDEX IF NOT EXISTS idx_kiosk_org      ON kiosks(org_id, active);
+"""
+
+_LOCK = threading.RLock()
+
+ROLE_LABEL = {"admin": "院长", "nurse": "护理员", "relief": "替班"}
+ROLE_TITLE = {"admin": "院长", "nurse": "护理员", "relief": "替班护理员"}
+
+
+def _now():
+    return datetime.now().astimezone().isoformat(timespec="seconds")
+
+
+def _norm(text, limit=80):
+    return re.sub(r"\s+", " ", (text or "").strip())[:limit]
+
+
+def _int(value, low, high, label):
+    try:
+        n = int(value)
+    except (TypeError, ValueError):
+        raise ValueError("%s必须是数字" % label)
+    if not (low <= n <= high):
+        raise ValueError("%s要在 %d–%d 之间" % (label, low, high))
+    return n
+
+
+def _row(row):
+    return dict(row) if row else None
+
+
+def _rows(rows):
+    return [dict(r) for r in rows]
+
+
+class _Tx:
+    """一个事务。写操作都在里面，失败回滚。"""
+
+    def __enter__(self):
+        self.conn = memory.connect()
+        self.conn.execute("BEGIN")
+        return self.conn
+
+    def __exit__(self, exc_type, exc, tb):
+        if exc_type:
+            self.conn.rollback()
+        else:
+            self.conn.commit()
+        self.conn.close()
+        return False
+
+
+def init():
+    with _LOCK:
+        conn = memory.connect()
+        conn.executescript(SCHEMA)
+        conn.commit()
+        conn.close()
+
+
+# ─────────────────────────── 机构 ───────────────────────────
+def current():
+    """当前部署的机构。没有就返回 None（前端据此进初始化向导）。"""
+    with _LOCK:
+        conn = memory.connect()
+        row = conn.execute("SELECT * FROM organizations ORDER BY id LIMIT 1").fetchone()
+        conn.close()
+    return _row(row)
+
+
+def create_org(name, short_name="", address="", phone="", actor="系统"):
+    name = _norm(name, 40)
+    if not name:
+        raise ValueError("机构名称不能为空")
+    with _LOCK:
+        if current():
+            raise ValueError("这个部署已经有机构了，不能重复初始化")
+        with _Tx() as conn:
+            cur = conn.execute(
+                "INSERT INTO organizations(name, short_name, address, phone, created_at) VALUES(?,?,?,?,?)",
+                (name, _norm(short_name, 20), _norm(address, 120), _norm(phone, 30), _now()))
+            org_id = cur.lastrowid
+            conn.execute(
+                "INSERT INTO admin_audit(at, actor, action, target, detail) VALUES(?,?,?,?,?)",
+                (_now(), actor, "org.create", name, "初始化机构"))
+        return org_id
+
+
+def update_org(org_id, patch, actor):
+    fields, values = [], []
+    for key, label, limit in (("name", "机构名称", 40), ("short_name", "简称", 20),
+                              ("address", "地址", 120), ("phone", "电话", 30)):
+        if key in patch:
+            value = _norm(patch.get(key), limit)
+            if key == "name" and not value:
+                raise ValueError("机构名称不能为空")
+            fields.append("%s=?" % key)
+            values.append(value)
+    if not fields:
+        return current()
+    with _LOCK:
+        with _Tx() as conn:
+            conn.execute("UPDATE organizations SET %s WHERE id=?" % ", ".join(fields), values + [org_id])
+            conn.execute("INSERT INTO admin_audit(at, actor, action, target, detail) VALUES(?,?,?,?,?)",
+                         (_now(), actor, "org.update", "机构资料", "修改机构信息"))
+    return current()
+
+
+# ─────────────────────────── 楼层与班组 ───────────────────────────
+def floors(org_id):
+    conn = memory.connect()
+    rows = _rows(conn.execute("SELECT * FROM floors WHERE org_id=? ORDER BY sort, id", (org_id,)))
+    conn.close()
+    return rows
+
+
+def teams(org_id):
+    conn = memory.connect()
+    rows = _rows(conn.execute("SELECT * FROM teams WHERE org_id=? ORDER BY sort, id", (org_id,)))
+    conn.close()
+    return rows
+
+
+def create_floor(org_id, name, actor):
+    name = _norm(name, 20)
+    if not name:
+        raise ValueError("楼层名称不能为空")
+    with _LOCK:
+        with _Tx() as conn:
+            try:
+                cur = conn.execute("INSERT INTO floors(org_id, name, sort) VALUES(?,?,?)",
+                                   (org_id, name, _count(conn, "floors", org_id)))
+            except sqlite3.IntegrityError:
+                raise ValueError("这个楼层已经有了")
+            conn.execute("INSERT INTO admin_audit(at, actor, action, target, detail) VALUES(?,?,?,?,?)",
+                         (_now(), actor, "floor.create", name, "新增楼层"))
+            return cur.lastrowid
+
+
+def delete_floor(org_id, floor_id, actor):
+    with _LOCK:
+        with _Tx() as conn:
+            used = conn.execute("SELECT COUNT(*) AS n FROM beds WHERE org_id=? AND floor_id=? AND active=1",
+                                (org_id, floor_id)).fetchone()["n"]
+            if used:
+                raise ValueError("这个楼层还有 %d 张在用床位，先把床位挪走" % used)
+            row = conn.execute("SELECT name FROM floors WHERE org_id=? AND id=?", (org_id, floor_id)).fetchone()
+            if not row:
+                raise ValueError("没有这个楼层")
+            conn.execute("UPDATE beds SET floor_id=NULL WHERE org_id=? AND floor_id=?", (org_id, floor_id))
+            conn.execute("UPDATE teams SET floor_id=NULL WHERE org_id=? AND floor_id=?", (org_id, floor_id))
+            conn.execute("DELETE FROM floors WHERE org_id=? AND id=?", (org_id, floor_id))
+            conn.execute("INSERT INTO admin_audit(at, actor, action, target, detail) VALUES(?,?,?,?,?)",
+                         (_now(), actor, "floor.delete", row["name"], "删除楼层"))
+
+
+def create_team(org_id, name, floor_id, actor):
+    name = _norm(name, 20)
+    if not name:
+        raise ValueError("班组名称不能为空")
+    with _LOCK:
+        with _Tx() as conn:
+            try:
+                cur = conn.execute("INSERT INTO teams(org_id, floor_id, name, sort) VALUES(?,?,?,?)",
+                                   (org_id, floor_id or None, name, _count(conn, "teams", org_id)))
+            except sqlite3.IntegrityError:
+                raise ValueError("这个班组已经有了")
+            conn.execute("INSERT INTO admin_audit(at, actor, action, target, detail) VALUES(?,?,?,?,?)",
+                         (_now(), actor, "team.create", name, "新增班组"))
+            return cur.lastrowid
+
+
+def delete_team(org_id, team_id, actor):
+    with _LOCK:
+        with _Tx() as conn:
+            row = conn.execute("SELECT name FROM teams WHERE org_id=? AND id=?", (org_id, team_id)).fetchone()
+            if not row:
+                raise ValueError("没有这个班组")
+            conn.execute("UPDATE beds SET team_id=NULL WHERE org_id=? AND team_id=?", (org_id, team_id))
+            conn.execute("UPDATE staff SET team_id=NULL WHERE org_id=? AND team_id=?", (org_id, team_id))
+            conn.execute("DELETE FROM teams WHERE org_id=? AND id=?", (org_id, team_id))
+            conn.execute("INSERT INTO admin_audit(at, actor, action, target, detail) VALUES(?,?,?,?,?)",
+                         (_now(), actor, "team.delete", row["name"], "删除班组"))
+
+
+# ─────────────────────────── 床位 ───────────────────────────
+def beds(org_id, active_only=True):
+    sql = ("SELECT b.*, f.name AS floor_name, t.name AS team_name, "
+           "r.id AS resident_id, r.name AS resident_name, r.status AS resident_status "
+           "FROM beds b LEFT JOIN floors f ON f.id=b.floor_id "
+           "LEFT JOIN teams t ON t.id=b.team_id "
+           "LEFT JOIN residents r ON r.bed_id=b.id AND r.status='in' "
+           "WHERE b.org_id=?" + (" AND b.active=1" if active_only else "") +
+           " ORDER BY b.code")
+    conn = memory.connect()
+    rows = _rows(conn.execute(sql, (org_id,)))
+    conn.close()
+    return rows
+
+
+def create_bed(org_id, code, room, floor_id, team_id, actor):
+    code = _int(code, 1, 999, "床位号")
+    with _LOCK:
+        with _Tx() as conn:
+            try:
+                cur = conn.execute(
+                    "INSERT INTO beds(org_id, floor_id, team_id, code, room) VALUES(?,?,?,?,?)",
+                    (org_id, floor_id or None, team_id or None, code, _norm(room, 20)))
+            except sqlite3.IntegrityError:
+                raise ValueError("%d 床已经存在" % code)
+            conn.execute("INSERT INTO admin_audit(at, actor, action, target, detail) VALUES(?,?,?,?,?)",
+                         (_now(), actor, "bed.create", "%d 床" % code, "新增床位"))
+            return cur.lastrowid
+
+
+def update_bed(org_id, bed_id, patch, actor):
+    row = _bed(org_id, bed_id)
+    code = _int(patch.get("code", row["code"]), 1, 999, "床位号")
+    with _LOCK:
+        with _Tx() as conn:
+            try:
+                conn.execute("UPDATE beds SET code=?, room=?, floor_id=?, team_id=? WHERE org_id=? AND id=?",
+                             (code, _norm(patch.get("room", row["room"]), 20),
+                              patch.get("floor_id", row["floor_id"]) or None,
+                              patch.get("team_id", row["team_id"]) or None, org_id, bed_id))
+            except sqlite3.IntegrityError:
+                raise ValueError("%d 床已经存在" % code)
+            conn.execute("INSERT INTO admin_audit(at, actor, action, target, detail) VALUES(?,?,?,?,?)",
+                         (_now(), actor, "bed.update", "%d 床" % row["code"], "改为 %d 床" % code))
+    return _bed(org_id, bed_id)
+
+
+def delete_bed(org_id, bed_id, actor):
+    row = _bed(org_id, bed_id)
+    with _LOCK:
+        with _Tx() as conn:
+            living = conn.execute("SELECT COUNT(*) AS n FROM residents WHERE bed_id=? AND status='in'",
+                                  (bed_id,)).fetchone()["n"]
+            if living:
+                raise ValueError("%d 床还有在院老人，先把老人转出" % row["code"])
+            conn.execute("UPDATE kiosks SET active=0 WHERE org_id=? AND bed_id=?", (org_id, bed_id))
+            conn.execute("UPDATE beds SET active=0 WHERE org_id=? AND id=?", (org_id, bed_id))
+            conn.execute("INSERT INTO admin_audit(at, actor, action, target, detail) VALUES(?,?,?,?,?)",
+                         (_now(), actor, "bed.delete", "%d 床" % row["code"], "停用床位"))
+
+
+def _bed(org_id, bed_id):
+    conn = memory.connect()
+    row = conn.execute("SELECT * FROM beds WHERE org_id=? AND id=?", (org_id, bed_id)).fetchone()
+    conn.close()
+    if not row:
+        raise ValueError("没有这张床位")
+    return dict(row)
+
+
+# ─────────────────────────── 员工 ───────────────────────────
+def staff(org_id, include_inactive=False):
+    sql = ("SELECT s.*, t.name AS team_name FROM staff s LEFT JOIN teams t ON t.id=s.team_id "
+           "WHERE s.org_id=?" + ("" if include_inactive else " AND s.active=1") + " ORDER BY s.id")
+    conn = memory.connect()
+    rows = _rows(conn.execute(sql, (org_id,)))
+    conn.close()
+    for r in rows:
+        r.pop("password_hash", None)
+    return rows
+
+
+def staff_by_username(username):
+    conn = memory.connect()
+    row = conn.execute("SELECT * FROM staff WHERE lower(username)=lower(?) AND active=1",
+                       (_norm(username, 40),)).fetchone()
+    conn.close()
+    return _row(row)
+
+
+def staff_by_id(org_id, staff_id):
+    conn = memory.connect()
+    row = conn.execute("SELECT * FROM staff WHERE org_id=? AND id=?", (org_id, staff_id)).fetchone()
+    conn.close()
+    return _row(row)
+
+
+def staff_any(staff_id):
+    conn = memory.connect()
+    row = conn.execute("SELECT * FROM staff WHERE id=?", (staff_id,)).fetchone()
+    conn.close()
+    return _row(row)
+
+
+def create_staff(org_id, data, password_hash, actor):
+    username = _norm(data.get("username"), 40).lower()
+    name = _norm(data.get("display_name"), 30)
+    role = data.get("role")
+    if not username or not re.match(r"^[a-z0-9][a-z0-9._-]{2,39}$", username):
+        raise ValueError("账号要 3–40 位，只能用小写字母、数字、点、下划线")
+    if not name:
+        raise ValueError("姓名不能为空")
+    if role not in ROLE_LABEL:
+        raise ValueError("角色只能是院长 / 护理员 / 替班")
+    with _LOCK:
+        with _Tx() as conn:
+            try:
+                cur = conn.execute(
+                    "INSERT INTO staff(org_id, team_id, role, display_name, title, username, phone,"
+                    " password_hash, created_at) VALUES(?,?,?,?,?,?,?,?,?)",
+                    (org_id, data.get("team_id") or None, role, name,
+                     _norm(data.get("title"), 30) or ROLE_TITLE[role], username,
+                     _norm(data.get("phone"), 30), password_hash, _now()))
+            except sqlite3.IntegrityError:
+                raise ValueError("账号 %s 已经被用了" % username)
+            conn.execute("INSERT INTO admin_audit(at, actor, action, target, detail) VALUES(?,?,?,?,?)",
+                         (_now(), actor, "staff.create", name, "新增%s账号 %s" % (ROLE_LABEL[role], username)))
+            return cur.lastrowid
+
+
+def update_staff(org_id, staff_id, patch, actor, password_hash=None):
+    row = staff_by_id(org_id, staff_id)
+    if not row:
+        raise ValueError("没有这个员工")
+    role = patch.get("role", row["role"])
+    if role not in ROLE_LABEL:
+        raise ValueError("角色只能是院长 / 护理员 / 替班")
+    with _LOCK:
+        # 不能把最后一个院长降级或停用，否则这家机构没人能改配置了
+        if row["role"] == "admin" and (role != "admin" or patch.get("active") is False):
+            with _Tx() as conn:
+                others = conn.execute(
+                    "SELECT COUNT(*) AS n FROM staff WHERE org_id=? AND role='admin' AND active=1 AND id<>?",
+                    (org_id, staff_id)).fetchone()["n"]
+            if not others:
+                raise ValueError("这是最后一个院长账号，不能降级或停用")
+        with _Tx() as conn:
+            conn.execute(
+                "UPDATE staff SET display_name=?, title=?, role=?, team_id=?, phone=?, active=? "
+                "WHERE org_id=? AND id=?",
+                (_norm(patch.get("display_name", row["display_name"]), 30),
+                 _norm(patch.get("title", row["title"]), 30) or ROLE_TITLE[role], role,
+                 patch.get("team_id", row["team_id"]) or None, _norm(patch.get("phone", row["phone"]), 30),
+                 0 if patch.get("active") is False else 1, org_id, staff_id))
+            if password_hash:
+                conn.execute("UPDATE staff SET password_hash=? WHERE org_id=? AND id=?",
+                             (password_hash, org_id, staff_id))
+            conn.execute("INSERT INTO admin_audit(at, actor, action, target, detail) VALUES(?,?,?,?,?)",
+                         (_now(), actor, "staff.update", row["display_name"],
+                          "重置密码" if password_hash else "修改资料"))
+    return staff_by_id(org_id, staff_id)
+
+
+def delete_staff(org_id, staff_id, actor):
+    row = staff_by_id(org_id, staff_id)
+    if not row:
+        raise ValueError("没有这个员工")
+    update_staff(org_id, staff_id, {"active": False}, actor)
+
+
+def touch_login(org_id, staff_id):
+    with _LOCK:
+        with _Tx() as conn:
+            conn.execute("UPDATE staff SET last_login_at=? WHERE org_id=? AND id=?",
+                         (_now(), org_id, staff_id))
+
+
+# ─────────────────────────── 老人 ───────────────────────────
+def residents(org_id, include_out=False):
+    sql = ("SELECT r.*, b.code AS bed_code, b.room, f.name AS floor_name "
+           "FROM residents r LEFT JOIN beds b ON b.id=r.bed_id "
+           "LEFT JOIN floors f ON f.id=b.floor_id "
+           "WHERE r.org_id=?" + ("" if include_out else " AND r.status='in'") + " ORDER BY b.code, r.id")
+    conn = memory.connect()
+    rows = _rows(conn.execute(sql, (org_id,)))
+    conn.close()
+    return rows
+
+
+def resident(org_id, resident_id):
+    conn = memory.connect()
+    row = conn.execute(
+        "SELECT r.*, b.code AS bed_code FROM residents r LEFT JOIN beds b ON b.id=r.bed_id "
+        "WHERE r.org_id=? AND r.id=?", (org_id, resident_id)).fetchone()
+    conn.close()
+    return _row(row)
+
+
+def create_resident(org_id, data, actor):
+    name = _norm(data.get("name"), 30)
+    if not name:
+        raise ValueError("老人姓名不能为空")
+    bed_id = data.get("bed_id") or None
+    age = data.get("age")
+    if age not in (None, ""):
+        age = _int(age, 40, 120, "年龄")
+    else:
+        age = None
+    with _LOCK:
+        with _Tx() as conn:
+            if bed_id:
+                taken = conn.execute("SELECT COUNT(*) AS n FROM residents WHERE bed_id=? AND status='in'",
+                                     (bed_id,)).fetchone()["n"]
+                if taken:
+                    raise ValueError("这张床已经有人住了")
+            cur = conn.execute(
+                "INSERT INTO residents(org_id, bed_id, name, gender, age, tag, note, visit_slot,"
+                " admission_date, status, created_at, updated_at) VALUES(?,?,?,?,?,?,?,?,?, 'in',?,?)",
+                (org_id, bed_id, name, _norm(data.get("gender"), 10), age, _norm(data.get("tag"), 30),
+                 _norm(data.get("note"), 300), _norm(data.get("visit_slot"), 20) or "周三上午",
+                 _norm(data.get("admission_date"), 20), _now(), _now()))
+            conn.execute("INSERT INTO admin_audit(at, actor, action, target, detail) VALUES(?,?,?,?,?)",
+                         (_now(), actor, "resident.create", name, "新增老人档案"))
+            return cur.lastrowid
+
+
+def update_resident(org_id, resident_id, patch, actor):
+    row = resident(org_id, resident_id)
+    if not row:
+        raise ValueError("没有这位老人的档案")
+    bed_id = patch.get("bed_id", row["bed_id"]) or None
+    age = patch.get("age", row["age"])
+    if age not in (None, ""):
+        age = _int(age, 40, 120, "年龄")
+    else:
+        age = None
+    with _LOCK:
+        with _Tx() as conn:
+            if bed_id and bed_id != row["bed_id"]:
+                taken = conn.execute("SELECT COUNT(*) AS n FROM residents WHERE bed_id=? AND status='in'",
+                                     (bed_id,)).fetchone()["n"]
+                if taken:
+                    raise ValueError("目标床位已经有人住了")
+            conn.execute(
+                "UPDATE residents SET bed_id=?, name=?, gender=?, age=?, tag=?, note=?,"
+                " visit_slot=?, admission_date=?, updated_at=? WHERE org_id=? AND id=?",
+                (bed_id, _norm(patch.get("name", row["name"]), 30), _norm(patch.get("gender", row["gender"]), 10),
+                 age, _norm(patch.get("tag", row["tag"]), 30), _norm(patch.get("note", row["note"]), 300),
+                 _norm(patch.get("visit_slot", row["visit_slot"]), 20) or "周三上午",
+                 _norm(patch.get("admission_date", row["admission_date"]), 20), _now(), org_id, resident_id))
+            conn.execute("INSERT INTO admin_audit(at, actor, action, target, detail) VALUES(?,?,?,?,?)",
+                         (_now(), actor, "resident.update", row["name"], "修改老人档案"))
+    return resident(org_id, resident_id)
+
+
+def discharge_resident(org_id, resident_id, actor):
+    """转出。不删档案：历史交接单、审计还要能对上人。"""
+    row = resident(org_id, resident_id)
+    if not row:
+        raise ValueError("没有这位老人的档案")
+    with _LOCK:
+        with _Tx() as conn:
+            conn.execute("UPDATE residents SET status='out', bed_id=NULL, updated_at=? "
+                         "WHERE org_id=? AND id=?", (_now(), org_id, resident_id))
+            conn.execute("UPDATE family_links SET active=0 WHERE resident_id=?", (resident_id,))
+            conn.execute("UPDATE kiosks SET active=0 WHERE bed_id=? AND bed_id IS NOT NULL",
+                         (row["bed_id"],))
+            conn.execute("INSERT INTO admin_audit(at, actor, action, target, detail) VALUES(?,?,?,?,?)",
+                         (_now(), actor, "resident.discharge", row["name"], "办理转出"))
+    return resident(org_id, resident_id)
+
+
+# ─────────────────────────── 家属绑定 ───────────────────────────
+def family_links(org_id, resident_id=None):
+    sql = ("SELECT fl.*, r.name AS resident_name, b.code AS bed_code FROM family_links fl "
+           "JOIN residents r ON r.id=fl.resident_id LEFT JOIN beds b ON b.id=r.bed_id "
+           "WHERE fl.org_id=?" + (" AND fl.resident_id=?" if resident_id else "") +
+           " ORDER BY fl.id")
+    params = (org_id, resident_id) if resident_id else (org_id,)
+    conn = memory.connect()
+    rows = _rows(conn.execute(sql, params))
+    conn.close()
+    return rows
+
+
+def invite_family(org_id, resident_id, data, code, expires_at, actor):
+    name = _norm(data.get("name"), 30)
+    if not name:
+        raise ValueError("家属姓名不能为空")
+    relation = _norm(data.get("relation"), 20) or "家属"
+    with _LOCK:
+        with _Tx() as conn:
+            if not conn.execute("SELECT 1 FROM residents WHERE org_id=? AND id=? AND status='in'",
+                                (org_id, resident_id)).fetchone():
+                raise ValueError("没有这位在院老人")
+            cur = conn.execute(
+                "INSERT INTO family_links(org_id, resident_id, name, phone, relation, invite_code,"
+                " invite_expires_at, active, created_at) VALUES(?,?,?,?,?,?,?,1,?)",
+                (org_id, resident_id, name, _norm(data.get("phone"), 30), relation, code, expires_at, _now()))
+            conn.execute("INSERT INTO admin_audit(at, actor, action, target, detail) VALUES(?,?,?,?,?)",
+                         (_now(), actor, "family.invite", name, "为 %s 生成家属邀请" % relation))
+            return cur.lastrowid
+
+
+def family_link(link_id):
+    conn = memory.connect()
+    row = conn.execute("SELECT * FROM family_links WHERE id=?", (link_id,)).fetchone()
+    conn.close()
+    return _row(row)
+
+
+def family_by_invite(code):
+    conn = memory.connect()
+    row = conn.execute(
+        "SELECT fl.*, r.name AS resident_name, r.bed_id, b.code AS bed_code, r.status AS resident_status "
+        "FROM family_links fl JOIN residents r ON r.id=fl.resident_id "
+        "LEFT JOIN beds b ON b.id=r.bed_id "
+        "WHERE fl.invite_code=? AND fl.active=1", (_norm(code, 40),)).fetchone()
+    conn.close()
+    return _row(row)
+
+
+def mark_family_joined(link_id):
+    with _LOCK:
+        with _Tx() as conn:
+            conn.execute("UPDATE family_links SET joined_at=?, invite_code=NULL WHERE id=?",
+                         (_now(), link_id))
+
+
+def revoke_family(org_id, link_id, actor):
+    row = family_link(link_id)
+    if not row or row["org_id"] != org_id:
+        raise ValueError("没有这条家属绑定")
+    with _LOCK:
+        with _Tx() as conn:
+            conn.execute("UPDATE family_links SET active=0 WHERE id=?", (link_id,))
+            conn.execute("INSERT INTO admin_audit(at, actor, action, target, detail) VALUES(?,?,?,?,?)",
+                         (_now(), actor, "family.revoke", row["name"], "解除家属绑定"))
+
+
+def reissue_invite(org_id, link_id, code, expires_at, actor):
+    row = family_link(link_id)
+    if not row or row["org_id"] != org_id:
+        raise ValueError("没有这条家属绑定")
+    with _LOCK:
+        with _Tx() as conn:
+            conn.execute("UPDATE family_links SET invite_code=?, invite_expires_at=?, joined_at=NULL "
+                         "WHERE id=?", (code, expires_at, link_id))
+            conn.execute("INSERT INTO admin_audit(at, actor, action, target, detail) VALUES(?,?,?,?,?)",
+                         (_now(), actor, "family.reissue", row["name"], "重新生成邀请码"))
+
+
+# ─────────────────────────── 床边设备 ───────────────────────────
+def kiosks(org_id):
+    sql = ("SELECT k.*, b.code AS bed_code, r.name AS resident_name FROM kiosks k "
+           "LEFT JOIN beds b ON b.id=k.bed_id LEFT JOIN residents r ON r.bed_id=k.bed_id AND r.status='in' "
+           "WHERE k.org_id=? AND k.active=1 ORDER BY b.code")
+    conn = memory.connect()
+    rows = _rows(conn.execute(sql, (org_id,)))
+    conn.close()
+    return rows
+
+
+def issue_pair_code(org_id, bed_id, code, expires_at, actor):
+    _bed(org_id, bed_id)
+    with _LOCK:
+        with _Tx() as conn:
+            existing = conn.execute("SELECT id FROM kiosks WHERE org_id=? AND bed_id=?",
+                                    (org_id, bed_id)).fetchone()
+            if existing:
+                conn.execute("UPDATE kiosks SET pair_code=?, pair_expires_at=?, active=1 WHERE id=?",
+                             (code, expires_at, existing["id"]))
+                kid = existing["id"]
+            else:
+                cur = conn.execute(
+                    "INSERT INTO kiosks(org_id, bed_id, name, pair_code, pair_expires_at, created_at)"
+                    " VALUES(?,?,?,?,?,?)", (org_id, bed_id, "床边设备", code, expires_at, _now()))
+                kid = cur.lastrowid
+            conn.execute("INSERT INTO admin_audit(at, actor, action, target, detail) VALUES(?,?,?,?,?)",
+                         (_now(), actor, "kiosk.paircode", "%d 床" % _bed(org_id, bed_id)["code"], "生成配对码"))
+            return kid
+
+
+def kiosk_by_pair_code(code):
+    conn = memory.connect()
+    row = conn.execute(
+        "SELECT k.*, b.code AS bed_code, r.name AS resident_name, r.status AS resident_status "
+        "FROM kiosks k JOIN beds b ON b.id=k.bed_id LEFT JOIN residents r ON r.bed_id=k.bed_id AND r.status='in' "
+        "WHERE k.pair_code=? AND k.active=1", (_norm(code, 12),)).fetchone()
+    conn.close()
+    return _row(row)
+
+
+def mark_kiosk_paired(kiosk_id):
+    with _LOCK:
+        with _Tx() as conn:
+            conn.execute("UPDATE kiosks SET paired_at=?, pair_code=NULL, pair_expires_at=NULL WHERE id=?",
+                         (_now(), kiosk_id))
+
+
+def kiosk(kiosk_id):
+    conn = memory.connect()
+    row = conn.execute("SELECT * FROM kiosks WHERE id=?", (kiosk_id,)).fetchone()
+    conn.close()
+    return _row(row)
+
+
+def remove_kiosk(org_id, kiosk_id, actor):
+    with _LOCK:
+        with _Tx() as conn:
+            conn.execute("UPDATE kiosks SET active=0 WHERE org_id=? AND id=?", (org_id, kiosk_id))
+            conn.execute("INSERT INTO admin_audit(at, actor, action, target, detail) VALUES(?,?,?,?,?)",
+                         (_now(), actor, "kiosk.remove", "床边设备", "解除设备绑定"))
+
+
+# ─────────────────────────── 给领域层的投影 ───────────────────────────
+def roster(org_id):
+    """领域层要的那份名册：以床位号为业务主键，附上这位老人的档案。"""
+    out = []
+    for r in residents(org_id):
+        if not r.get("bed_code"):
+            continue
+        out.append({
+            "bed": int(r["bed_code"]),
+            "residentId": r["id"],
+            "name": r["name"],
+            "age": r["age"] or "",
+            "gender": r.get("gender") or "",
+            "tag": r.get("tag") or "",
+            "note": r.get("note") or "",
+            "visit": r.get("visit_slot") or "周三上午",
+            "room": r.get("room") or "",
+        })
+    return out
+
+
+def ward_beds(org_id):
+    conn = memory.connect()
+    n = conn.execute("SELECT COUNT(*) AS n FROM beds WHERE org_id=? AND active=1", (org_id,)).fetchone()["n"]
+    conn.close()
+    return n
+
+
+def contacts(org_id):
+    """按床位号给出「该通知谁」。一个老人绑多位家属时，通知第一位已加入的。"""
+    out = {}
+    conn = memory.connect()
+    rows = conn.execute(
+        "SELECT fl.name, fl.phone, fl.relation, b.code AS bed_code FROM family_links fl "
+        "JOIN residents r ON r.id=fl.resident_id JOIN beds b ON b.id=r.bed_id "
+        "WHERE fl.org_id=? AND fl.active=1 AND r.status='in' ORDER BY fl.joined_at IS NULL, fl.id",
+        (org_id,)).fetchall()
+    conn.close()
+    for row in rows:
+        code = int(row["bed_code"])
+        if code not in out:
+            out[code] = {"name": row["name"], "phone": row["phone"] or "", "relation": row["relation"] or ""}
+    return out
+
+
+def counts(org_id):
+    conn = memory.connect()
+    data = {
+        "floors": conn.execute("SELECT COUNT(*) AS n FROM floors WHERE org_id=?", (org_id,)).fetchone()["n"],
+        "teams": conn.execute("SELECT COUNT(*) AS n FROM teams WHERE org_id=?", (org_id,)).fetchone()["n"],
+        "beds": conn.execute("SELECT COUNT(*) AS n FROM beds WHERE org_id=? AND active=1", (org_id,)).fetchone()["n"],
+        "staff": conn.execute("SELECT COUNT(*) AS n FROM staff WHERE org_id=? AND active=1", (org_id,)).fetchone()["n"],
+        "residents": conn.execute("SELECT COUNT(*) AS n FROM residents WHERE org_id=? AND status='in'",
+                                  (org_id,)).fetchone()["n"],
+        "families": conn.execute("SELECT COUNT(*) AS n FROM family_links WHERE org_id=? AND active=1",
+                                 (org_id,)).fetchone()["n"],
+        "kiosks": conn.execute("SELECT COUNT(*) AS n FROM kiosks WHERE org_id=? AND active=1",
+                               (org_id,)).fetchone()["n"],
+    }
+    conn.close()
+    return data
+
+
+def audit(org_id, limit=100):
+    conn = memory.connect()
+    rows = _rows(conn.execute("SELECT * FROM admin_audit ORDER BY seq DESC LIMIT ?", (int(limit),)))
+    conn.close()
+    return rows
+
+
+def record(actor, action, target, detail=""):
+    with _LOCK:
+        with _Tx() as conn:
+            conn.execute("INSERT INTO admin_audit(at, actor, action, target, detail) VALUES(?,?,?,?,?)",
+                         (_now(), actor, action, target, detail))
+
+
+def _count(conn, table, org_id):
+    return conn.execute("SELECT COUNT(*) AS n FROM %s WHERE org_id=?" % table, (org_id,)).fetchone()["n"]
+
+
+def now_plus(seconds):
+    return (datetime.now().astimezone() + timedelta(seconds=seconds)).isoformat(timespec="seconds")
