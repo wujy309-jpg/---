@@ -48,6 +48,7 @@ _LOCK = threading.RLock()
 LANDING = """<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>接班 · 四个入口</title>
+<link rel="icon" href="/shared/favicon.svg" type="image/svg+xml">
 <style>body{margin:0;background:#F4EEE0;color:#2A231D;
 font:16px/1.7 -apple-system,"PingFang SC",sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh}
 .box{max-width:680px;padding:40px}
@@ -60,7 +61,7 @@ a.e span{color:#6F6558;font-size:14px}
 .f{margin-top:26px;color:#998E7D;font-size:13px}
 .f code{background:#EFE8DA;padding:2px 6px;border-radius:4px}
 </style></head><body><div class="box">
-<h1>接班</h1><p class="s">四个角色，四个入口，一份记忆。每个入口有各自的 token，不能互相打开。</p>
+<h1>接班</h1><p class="s">四个角色，四个入口，一份记忆。每个入口有自己的设备凭证；打开之后，地址栏里不会留着它。</p>
 <a class="e" href="/nurse/?t=nurse-li"><b>护理端 · 交班</b><span>李秀莲 · 早班护理员 → 口述交班、生成交接单</span></a>
 <a class="e" href="/nurse/?t=relief-zhou"><b>护理端 · 替班</b><span>小周 · 夜班 → 问画像、确认接班、更正</span></a>
 <a class="e" href="/elder/?t=elder-wang"><b>老人端</b><span>3 床 王秀兰 · 床边 kiosk</span></a>
@@ -70,6 +71,7 @@ a.e span{color:#6F6558;font-size:14px}
 </div></body></html>"""
 
 CONSOLE_GATE = """<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8"><title>需要控制台 token</title>
+<link rel="icon" href="/shared/favicon.svg" type="image/svg+xml">
 <style>body{background:#F4EEE0;color:#2A231D;font:16px/1.8 -apple-system,"PingFang SC",sans-serif;
 display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0}
 .b{max-width:560px;padding:36px}h2{margin:0 0 10px}pre{background:#FFFDF8;border:1px solid #E1D9C8;
