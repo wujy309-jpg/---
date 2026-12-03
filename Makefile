@@ -29,3 +29,6 @@ clean:
 	rm -f data/*.db
 	find . -name __pycache__ -type d -prune -exec rm -rf {} +
 	rm -rf .pytest_cache
+
+package:
+	python3 scripts/package_submission.py $(if $(VOICE),--with-voice,)

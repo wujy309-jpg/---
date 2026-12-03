@@ -178,8 +178,16 @@ def _faster(src_bytes, suffix):
     try:
         if _fw_cache["model"] is None:
             _fw_cache["model"] = WhisperModel(_fw_dir(), device="cpu", compute_type="int8")
+        # 交接班是封闭词表：床位号 + 九防 + 常用护理动作。把词表作为 initial_prompt
+        # 喂给模型，比让它从通用中文里猜「痰偏黄」「每两小时」准得多。
+        # 注意：这里给的是领域词，不是把某句话写进去——不能拿提示词去「对答案」。
         segments, _info = _fw_cache["model"].transcribe(
-            tmp, language="zh", beam_size=5, vad_filter=True, initial_prompt="养老院交接班，护理员说话。")
+            tmp, language="zh", beam_size=5, vad_filter=True,
+            condition_on_previous_text=False, temperature=0,
+            initial_prompt=(
+                "养老院早班交接班。三床、四床、五床、六床、七床、八床。"
+                "护理员说：咳嗽、痰偏黄、痰黏、每两小时看一次、翻身、拍背、"
+                "坠床、噎食、误吸、血压、血糖、吃药、叫护士。"))
         return "".join(seg.text for seg in segments).strip()
     finally:
         try:

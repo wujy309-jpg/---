@@ -238,7 +238,9 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(404, "404")
         with open(full, "rb") as fh:
             body = fh.read()
-        extra = {"Cache-Control": "public, max-age=300"}
+        # 没有构建流程、没有内容哈希，就不能让浏览器缓存 5 分钟：
+        # 改完前端要用户按强制刷新才生效，是很容易踩的坑。每次都回源验证。
+        extra = {"Cache-Control": "no-cache"}
         self.send_response(200)
         self.send_header("Content-Type", CTYPE.get(os.path.splitext(full)[1], "application/octet-stream"))
         self.send_header("Content-Length", str(len(body)))

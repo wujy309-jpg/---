@@ -39,6 +39,19 @@ make check
 
 ---
 
+## 演示与比赛提交
+
+```bash
+./start-demo.sh                 # 没有数据就先造演示数据，再以 DEMO_MODE 启动
+make package                    # 预赛提交包（代码+文档，约 0.3MB）
+make package VOICE=1            # 含离线语音（vendor+fw-base，约 188MB）
+```
+
+- 评委/验收人只需要 `./start-demo.sh`，登录页会出现「演示账号」。
+- 提交材料在 `docs/提交材料/`：作品说明、评委版模拟验收脚本、AI 使用说明、
+  真实性声明、痛点定义、5 分钟路演稿。
+- 打包脚本：`scripts/package_submission.py`；赛道二限额 500MB、单文件 200MB。
+
 ## 演示账号（开发模式，默认关闭）
 
 登录页的「演示账号」不是产品功能，是给现场演示和联调用的开关：
