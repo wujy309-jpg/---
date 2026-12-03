@@ -1,0 +1,48 @@
+/* 老人端：一屏，一个大动作，一个小动作，没有导航。
+   这个应用里不存在「别的老人」。 */
+html, body { height: 100%; margin: 0; }
+.elder-app { background: var(--paper); overflow: hidden; -webkit-user-select: none; user-select: none; }
+
+.kiosk { height: 100%; display: flex; flex-direction: column; position: relative; }
+
+.k-top {
+  flex: none; display: flex; align-items: baseline; padding: 26px 40px 0;
+}
+.k-date { font-size: 19px; color: var(--muted); letter-spacing: 1px; }
+.k-clock { margin-left: auto; font-size: 30px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+
+.k-body {
+  flex: 1; min-height: 0; display: flex; flex-direction: column;
+  align-items: center; justify-content: center; text-align: center; padding: 0 40px;
+}
+.say {
+  font-size: 42px; line-height: 1.7; max-width: 900px; min-height: 200px;
+  display: flex; align-items: center; justify-content: center; color: var(--ink);
+}
+.say.idle { color: var(--muted); }
+
+.big {
+  width: 340px; height: 168px; border-radius: 30px; border: 0;
+  background: var(--clay); color: #FFF6EE;
+  font-size: 42px; font-weight: 700; box-shadow: 0 7px 0 var(--clay-deep);
+  margin-top: 6px; cursor: pointer;
+}
+.big:active { transform: translateY(5px); box-shadow: 0 2px 0 var(--clay-deep); }
+.big.wait { opacity: .55; }
+
+.k-sub {
+  margin-top: 26px; display: flex; align-items: center; justify-content: center;
+  gap: 26px; min-height: 64px;
+}
+.call {
+  background: transparent; color: var(--ink-2); border: 2px solid var(--line);
+  border-radius: 30px; padding: 14px 42px; font-size: 26px; font-weight: 600; cursor: pointer;
+}
+.call:hover { border-color: var(--red); color: var(--red); }
+.call:active { background: var(--red-s); }
+.call.done { border-color: var(--green); color: var(--green); }
+.music { font-size: 24px; color: var(--amber); }
+
+.k-foot { flex: none; padding: 0 40px 22px; display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.toast { font-size: 17px; color: var(--clay-deep); height: 22px; }
+.lock { position: static; font-size: 13px; color: var(--faint); text-align: center; }

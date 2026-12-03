@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>接班 · 演示控制台（开发工具）</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header class="bar">
+  <b>接班 · 演示控制台</b>
+  <span class="tag">开发工具，不是产品的一部分</span>
+  <button id="reset">重置全部状态</button>
+</header>
+
+<main class="wrap">
+  <section class="col">
+    <h2>四个应用，四个入口</h2>
+    <p class="hint">每个应用是独立的一份代码、自己的地址和数据边界。用不同浏览器窗口打开，就是四台设备。<b>护理端只有一个应用</b>，交班和替班是同一块屏的两个岗位。</p>
+    <div id="entries" class="entries"></div>
+
+    <h2 style="margin-top:28px">权限边界（服务端强制）</h2>
+    <table class="perm">
+      <tr><th>端</th><th>能做什么</th><th>拿不到什么</th></tr>
+      <tr><td>护理端 · 交班</td><td>口述交班、确认接班、关闭未闭合</td><td>—</td></tr>
+      <tr><td>护理端 · 替班</td><td>问画像、更正探视时间（标记待家属确认）</td><td>交班四格</td></tr>
+      <tr><td>老人端</td><td>说话、听回答</td><td>任何档案、任何别的老人</td></tr>
+      <tr><td>家属端</td><td>看三块内容、改探视时间</td><td>用药明细、原始口述、审计流水</td></tr>
+      <tr><td>院长端</td><td>看聚合数字与未闭合</td><td>任何可写操作</td></tr>
+    </table>
+  </section>
+
+  <section class="col">
+    <h2>真相源（实时）</h2>
+    <p class="hint">这些不是前端 mock。四个端看到的一切，都是从这里裁出去的。</p>
+    <div id="feed"></div>
+  </section>
+</main>
+<script src="/shared/api.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

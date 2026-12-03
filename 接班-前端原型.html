@@ -1,0 +1,846 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>「接班」前端原型 · 让下一个班，也记得她是谁</title>
+<style>
+  :root {
+    /* —— 纸与墨 —— */
+    --paper: #FBF6EC;      /* 屏幕底：米纸 */
+    --paper-2: #F4EEE0;    /* 次级底 */
+    --card: #FFFDF8;       /* 卡片 */
+    --page: #E8E1D1;       /* 页面背景：暖砂 */
+    --frame: #2E251D;      /* 设备外框：深木 */
+    --line: #E1D9C8;
+    --line-2: #EFE8DA;
+    --ink: #2A231D;        /* 墨褐：正文 / 深色面 */
+    --ink-2: #4A4038;
+    --muted: #6F6558;
+    --faint: #998E7D;
+
+    /* —— 顶栏 —— */
+    --frame-text: #D9CFBF;
+    --frame-line: #5C5044;
+    --frame-chip: #3A3128;
+
+    /* —— 主色：陶土赭。只给「人」和「动作」—— */
+    --clay: #9E5B37;
+    --clay-deep: #7F4528;
+    --clay-soft: #F7E8DC;
+
+    /* —— 语义：只给状态，不做装饰 —— */
+    --red: #B22E20;   --red-s: #F9E5E1;
+    --amber: #8A5E08; --amber-s: #FAF0D6;
+    --green: #2F6A4E; --green-s: #E4F0E9;
+    --blue: #3A5C7B;  --blue-s: #E7EEF5;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; }
+  body {
+    font: 16px/1.6 -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+    background: var(--page); color: var(--ink); min-height: 100vh;
+  }
+  button { font-family: inherit; cursor: pointer; }
+  b { font-weight: 600; }
+
+  /* ---------- 顶栏 ---------- */
+  .top {
+    background: var(--ink); color: #FBF6EC; padding: 10px 20px; border-bottom: 2px solid var(--clay);
+    display: flex; align-items: center; gap: 18px; flex-wrap: wrap;
+    position: sticky; top: 0; z-index: 20;
+  }
+  .brand { font-size: 20px; font-weight: 700; letter-spacing: 2px; }
+  .brand small { font-weight: 400; font-size: 12px; opacity: .6; letter-spacing: 0; margin-left: 8px; }
+  .tabs { display: flex; gap: 6px; flex-wrap: wrap; }
+  .tab {
+    background: transparent; color: var(--frame-text); border: 1px solid var(--frame-line);
+    padding: 6px 14px; border-radius: 6px; font-size: 14px; position: relative;
+  }
+  .tab:hover { color: #FFF8EF; border-color: #A99B88; }
+  .tab[data-on="1"] { background: var(--paper); color: var(--ink); border-color: var(--paper); font-weight: 600; }
+  .tab .dot {
+    position: absolute; top: -5px; right: -5px; min-width: 18px; height: 18px;
+    background: var(--red); color: #fff; border-radius: 9px; font-size: 11px;
+    display: flex; align-items: center; justify-content: center; padding: 0 4px;
+  }
+  .tools { margin-left: auto; display: flex; gap: 8px; align-items: center; font-size: 13px; }
+  .clock { font-variant-numeric: tabular-nums; background: var(--frame-chip); padding: 4px 10px; border-radius: 6px; }
+  .tbtn {
+    background: transparent; color: var(--frame-text); border: 1px solid var(--frame-line);
+    padding: 4px 10px; border-radius: 6px; font-size: 13px;
+  }
+  .tbtn:hover { color: #FFF8EF; border-color: #A99B88; }
+  .tbtn[data-on="1"] { background: var(--clay); color: #FFF6EE; border-color: var(--clay); }
+
+  /* ---------- 提示条 ---------- */
+  .hint {
+    max-width: 1100px; margin: 14px auto 0; padding: 10px 16px;
+    background: var(--clay-soft); border-left: 3px solid var(--clay); border-radius: 4px;
+    font-size: 15px; display: flex; gap: 12px; align-items: baseline;
+  }
+  .hint .who { color: var(--muted); font-size: 13px; white-space: nowrap; }
+  .hint .say { font-size: 17px; user-select: all; }
+
+  .layout { display: flex; gap: 20px; justify-content: center; align-items: flex-start; padding: 18px 16px 40px; }
+  .stage { flex: 0 1 1060px; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 12px; }
+
+  /* ---------- 设备外框 ---------- */
+  .tablet {
+    width: 100%; max-width: 1040px; background: var(--frame); padding: 14px; border-radius: 30px;
+    box-shadow: 0 12px 40px rgba(0,0,0,.22);
+  }
+  .screen {
+    background: var(--paper); border-radius: 18px; height: 700px;
+    display: flex; flex-direction: column; overflow: hidden; position: relative;
+    font-size: 20px;
+  }
+  .phone {
+    width: 390px; max-width: 100%; background: var(--frame); padding: 12px; border-radius: 44px;
+    box-shadow: 0 12px 40px rgba(0,0,0,.22);
+  }
+  .phone .screen { height: 740px; border-radius: 32px; font-size: 18px; }
+  .caption { font-size: 13px; color: var(--muted); text-align: center; }
+
+  .bar {
+    padding: 12px 22px; border-bottom: 1px solid var(--line); background: var(--card);
+    display: flex; gap: 16px; align-items: center; font-size: 18px; flex: none;
+  }
+  .bar .r { margin-left: auto; color: var(--muted); }
+  .bar b { font-variant-numeric: tabular-nums; }
+
+  /* ---------- 交班 ---------- */
+  .alert {
+    background: var(--red); color: #fff; padding: 10px 22px; font-size: 18px;
+    display: flex; align-items: center; gap: 12px; flex: none;
+  }
+  .alert button { margin-left: auto; background: var(--card); color: var(--red); border: 0; border-radius: 6px; padding: 5px 14px; font-size: 16px; font-weight: 600; }
+  .nurse-grid { flex: 1; min-height: 0; display: grid; grid-template-columns: 1.25fr 1fr; gap: 0; }
+  .slots { padding: 18px 22px; display: grid; grid-template-columns: 1fr 1fr; grid-auto-rows: min-content; gap: 12px 16px; overflow: auto; align-content: start; }
+  .slot-l { font-size: 15px; color: var(--muted); margin-bottom: 4px; }
+  .slot {
+    min-height: 92px; border: 1.5px dashed var(--line); border-radius: 10px; padding: 10px 14px;
+    background: var(--paper-2); color: var(--faint); font-size: 20px; line-height: 1.5;
+  }
+  .slot.on { border: 1.5px solid var(--green); background: var(--card); color: var(--ink); }
+  .slot.miss { border: 2px solid var(--red); background: var(--red-s); color: var(--red); font-weight: 600; animation: pulse 1.6s infinite; }
+  .slot .ln { display: block; }
+  .slot .ln::before { content: "✓ "; color: var(--green); font-size: 16px; }
+  .pop { animation: pop .45s ease-out; }
+  @keyframes pop { from { transform: scale(.94); opacity: .2; } to { transform: none; opacity: 1; } }
+  @keyframes pulse { 50% { box-shadow: 0 0 0 5px rgba(176,58,46,.15); } }
+  .tagrow { grid-column: 1 / -1; display: flex; gap: 10px; flex-wrap: wrap; font-size: 16px; }
+  .pill { display: inline-block; padding: 2px 10px; border-radius: 12px; font-size: 14px; line-height: 1.6; }
+  .pill.red { background: var(--red-s); color: var(--red); }
+  .pill.amber { background: var(--amber-s); color: var(--amber); }
+  .pill.green { background: var(--green-s); color: var(--green); }
+  .pill.blue { background: var(--blue-s); color: var(--blue); }
+  .pill.gray { background: var(--line-2); color: var(--muted); }
+  .tagrow .pill { font-size: 16px; padding: 4px 12px; }
+  .dlg { border-left: 1px solid var(--line); padding: 16px 18px; overflow: auto; display: flex; flex-direction: column; gap: 10px; background: var(--card); }
+  .dlg .empty { color: var(--muted); font-size: 17px; margin: auto; text-align: center; line-height: 1.8; }
+  .b { max-width: 92%; padding: 10px 14px; border-radius: 14px; font-size: 18px; line-height: 1.6; }
+  .b.nurse { align-self: flex-end; background: var(--clay); color: #FFF6EE; border-bottom-right-radius: 4px; }
+  .b.sys { align-self: flex-start; background: var(--paper-2); border-bottom-left-radius: 4px; }
+  .b small { display: block; font-size: 13px; opacity: .65; margin-bottom: 2px; }
+  .micbar { flex: none; border-top: 1px solid var(--line); background: var(--card); padding: 14px 22px; display: flex; align-items: center; gap: 16px; }
+  .mic {
+    flex: 1; padding: 18px; font-size: 22px; font-weight: 600; border: 2px solid var(--clay-deep);
+    background: var(--clay); color: #FFF6EE; border-radius: 12px;
+    display: flex; gap: 12px; align-items: center; justify-content: center;
+  }
+  .mic:active { background: var(--clay-deep); border-color: var(--clay-deep); }
+  .mic .o { width: 16px; height: 16px; border-radius: 50%; background: #FFF6EE; }
+  .mic:active .o { background: #FFF6EE; }
+  .skip { background: transparent; border: 0; color: var(--muted); font-size: 17px; text-decoration: underline; padding: 10px; }
+  .micnote { font-size: 14px; color: var(--muted); }
+
+  /* ---------- 交接单 ---------- */
+  .sheet { flex: 1; min-height: 0; overflow: auto; padding: 16px 22px; display: flex; flex-direction: column; gap: 12px; }
+  .sh-head { display: flex; align-items: baseline; gap: 14px; }
+  .sh-head h2 { margin: 0; font-size: 24px; }
+  .sh-head span { color: var(--muted); font-size: 16px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-left: 6px solid var(--line); border-radius: 10px; padding: 12px 18px; }
+  .card.red { border-left-color: var(--red); }
+  .card.amber { border-left-color: #C08A2E; }
+  .card.green { border-left-color: var(--green); }
+  .card h3 { margin: 0 0 6px; font-size: 22px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .card ul { margin: 0; padding: 0; list-style: none; }
+  .card li { padding: 3px 0; font-size: 20px; }
+  .card li::before { content: "▸ "; color: var(--muted); }
+  .card li.miss { color: var(--red); font-weight: 600; }
+  .card .by { font-size: 14px; color: var(--muted); margin-top: 4px; }
+  .card.ok h3 { font-size: 22px; margin: 0 0 4px; }
+  .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .pair .card { margin: 0; }
+  .fold { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 8px 18px; font-size: 17px; }
+  .fold summary { cursor: pointer; color: var(--muted); }
+  .openbox { flex: none; background: var(--amber-s); border-top: 1px solid #E8CE96; padding: 8px 22px; font-size: 18px; }
+  .openbox .row { display: flex; gap: 12px; align-items: center; padding: 3px 0; }
+  .openbox .row button { margin-left: auto; }
+  .btn { background: var(--clay); color: #FFF6EE; border: 0; border-radius: 8px; padding: 8px 18px; font-size: 17px; }
+  .btn.ghost { background: var(--card); color: var(--ink); border: 1px solid var(--ink); }
+  .btn.sm { padding: 4px 12px; font-size: 15px; }
+  .btn.green { background: var(--green); }
+  .sh-foot { flex: none; padding: 12px 22px; border-top: 1px solid var(--line); background: var(--card); display: flex; align-items: center; gap: 16px; font-size: 18px; }
+  .sh-foot .btn { margin-left: auto; padding: 14px 34px; font-size: 22px; }
+
+  /* ---------- 床边 ---------- */
+  .elder { background: var(--paper); align-items: center; justify-content: center; text-align: center; font-size: 28px; }
+  .elder .say { font-size: 34px; line-height: 1.7; max-width: 760px; min-height: 160px; padding: 0 40px; display: flex; align-items: center; justify-content: center; }
+  .elder .say.idle { color: var(--faint); }
+  .elder .big {
+    width: 300px; height: 150px; border-radius: 28px; border: 0; background: var(--clay); color: #FFF6EE;
+    font-size: 38px; font-weight: 700; box-shadow: 0 6px 0 var(--clay-deep); margin-top: 10px;
+  }
+  .elder .big:active { transform: translateY(4px); box-shadow: 0 2px 0 var(--clay-deep); }
+  .elder .music { margin-top: 16px; font-size: 24px; color: var(--amber); height: 36px; }
+  .lock { position: absolute; bottom: 10px; left: 0; right: 0; font-size: 13px; color: var(--muted); }
+  .demo-in { width: 100%; max-width: 1040px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 12px 16px; font-size: 14px; }
+  .demo-in .lab { color: var(--muted); margin-bottom: 6px; }
+  .chips { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+  .chip { background: var(--paper-2); border: 1px solid var(--line); border-radius: 16px; padding: 4px 14px; font-size: 15px; }
+  .chip:hover { border-color: var(--ink); }
+  .row-in { display: flex; gap: 8px; }
+  .row-in input { flex: 1; padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--ink); font: inherit; font-size: 16px; }
+  .row-in input::placeholder { color: var(--faint); }
+
+  /* ---------- 替班 ---------- */
+  .chat { flex: 1; min-height: 0; overflow: auto; padding: 16px 22px; display: flex; flex-direction: column; gap: 12px; }
+  .chat .b { font-size: 20px; }
+  .chat .b.wide { max-width: 100%; align-self: stretch; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px 18px; }
+  .prof-h { font-size: 22px; font-weight: 600; }
+  .prof-h span { font-size: 16px; font-weight: 400; color: var(--muted); margin-left: 10px; }
+  .sum { margin: 8px 0 4px; padding: 8px 12px; background: var(--clay-soft); border-left: 3px solid var(--clay); font-size: 19px; }
+  .fact { padding: 6px 0; border-top: 1px solid var(--line-2); }
+  .fact:first-of-type { border-top: 0; }
+  .fact .t { font-size: 19px; line-height: 1.5; }
+  .fact .t::before { content: "▸ "; color: var(--muted); }
+  .fact .m { font-size: 14px; color: var(--muted); margin-top: 2px; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .pend { margin-top: 10px; padding: 10px 14px; background: var(--paper-2); border: 1px dashed var(--faint); border-radius: 8px; color: #55524a; font-size: 17px; }
+  .pend .q { display: inline-block; width: 22px; height: 22px; line-height: 22px; text-align: center; border-radius: 50%; background: var(--muted); color: #fff; font-size: 14px; margin-right: 6px; }
+  .askbar { flex: none; border-top: 1px solid var(--line); background: var(--card); padding: 12px 22px; }
+  .askbar .row-in input { font-size: 20px; padding: 12px 16px; }
+  .askbar .chips { margin-bottom: 10px; }
+  .askbar .hintline { font-size: 14px; color: var(--muted); margin-top: 8px; }
+  .ibtn { background: var(--clay); color: #FFF6EE; border: 0; border-radius: 8px; padding: 0 18px; font-size: 18px; }
+  .ibtn.mic2 { background: var(--card); color: var(--ink); border: 2px solid var(--ink); }
+
+  /* ---------- 家属 ---------- */
+  .wx { flex: none; padding: 34px 18px 10px; background: var(--clay-soft); font-size: 15px; text-align: center; color: var(--clay-deep); border-bottom: 1px solid #EBD6C6; }
+  .fam { flex: 1; overflow: auto; padding: 16px 16px 34px; display: flex; flex-direction: column; gap: 12px; background: var(--paper-2); }
+  .fam h1 { margin: 0; font-size: 26px; }
+  .fam .date { color: var(--muted); font-size: 16px; }
+  .fcard { background: var(--card); border-radius: 14px; padding: 14px 16px; }
+  .fcard h4 { margin: 0 0 6px; font-size: 15px; color: var(--muted); font-weight: 500; letter-spacing: 1px; }
+  .fcard p { margin: 0; font-size: 19px; line-height: 1.8; }
+  .fcard.warn { background: var(--amber-s); }
+  .visit { display: flex; align-items: center; gap: 10px; font-size: 22px; font-weight: 600; }
+  .visit .d { width: 12px; height: 12px; border-radius: 50%; background: var(--green); }
+  .fam .edit { margin-top: 10px; background: transparent; border: 0; color: var(--blue); font-size: 18px; padding: 4px 0; }
+  .readback { background: var(--green-s); border: 1px solid #B6D2C0; color: #1D4535; border-radius: 12px; padding: 12px 14px; font-size: 18px; line-height: 1.7; }
+  .sheetm { position: absolute; left: 0; right: 0; bottom: 0; background: var(--card); border-radius: 22px 22px 0 0; box-shadow: 0 -8px 30px rgba(0,0,0,.2); padding: 16px 16px 20px; z-index: 5; }
+  .sheetm h4 { margin: 0 0 10px; font-size: 18px; }
+  .opts { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 10px; }
+  .opts button { padding: 12px; font-size: 18px; border: 1px solid var(--line); background: var(--paper-2); border-radius: 10px; }
+  .opts button.cur { border-color: var(--green); background: var(--green-s); }
+  .sheetm .row-in input { font-size: 18px; }
+  .foot-note { font-size: 13px; color: var(--muted); text-align: center; margin-top: 4px; }
+  .scrim { position: absolute; inset: 0; background: rgba(0,0,0,.35); z-index: 4; }
+
+  /* ---------- 院长 ---------- */
+  .boss { flex: 1; overflow: auto; padding: 22px 28px; }
+  .boss h2 { margin: 0 0 14px; font-size: 24px; }
+  .nums { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin-bottom: 20px; }
+  .num { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 18px 10px; text-align: center; }
+  .num .v { font-size: 46px; font-weight: 700; line-height: 1.2; font-variant-numeric: tabular-nums; }
+  .num .l { font-size: 16px; color: var(--muted); }
+  .num.bad .v { color: var(--red); }
+  .num.good .v { color: var(--green); }
+  .num.text .v { font-size: 30px; letter-spacing: 1px; }
+  .unc { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px 20px; }
+  .unc h3 { margin: 0 0 8px; font-size: 20px; color: var(--red); }
+  .unc .it { padding: 10px 0; border-top: 1px solid var(--line-2); }
+  .unc .it:first-of-type { border-top: 0; }
+  .unc .it .main { display: flex; gap: 12px; align-items: center; font-size: 19px; }
+  .unc .it .main button { margin-left: auto; }
+  .unc .it .det { font-size: 15px; color: var(--muted); margin-top: 4px; }
+  .zero { color: var(--green); font-size: 20px; padding: 10px 0; }
+  .boss .note { margin-top: 16px; color: var(--muted); font-size: 15px; }
+
+  /* ---------- 后台抽屉 ---------- */
+  .drawer {
+    flex: 0 0 340px; background: var(--card); border: 1px solid var(--line); border-radius: 12px;
+    position: sticky; top: 70px; max-height: calc(100vh - 90px); overflow: auto; font-size: 13px;
+  }
+  .drawer h3 { margin: 0; padding: 10px 14px; font-size: 14px; background: var(--ink); color: #fff; position: sticky; top: 0; }
+  .drawer h4 { margin: 0; padding: 8px 14px 4px; font-size: 12px; color: var(--muted); letter-spacing: 1px; background: var(--paper-2); border-top: 1px solid var(--line); }
+  .drawer .it { padding: 6px 14px; border-top: 1px solid var(--line-2); line-height: 1.5; }
+  .drawer .it .tm { color: var(--muted); font-variant-numeric: tabular-nums; margin-right: 6px; }
+  .drawer .none { padding: 6px 14px; color: var(--faint); }
+  .drawer .why { padding: 8px 14px; color: var(--muted); background: var(--paper-2); }
+  @media (max-width: 1500px) { .drawer { display: none; } .drawer.show { display: block; position: fixed; right: 12px; top: 64px; z-index: 30; width: 340px; box-shadow: 0 10px 40px rgba(0,0,0,.3); } }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+
+<div class="top">
+  <div class="brand">接班<small>让下一个班，也记得她是谁</small></div>
+  <div class="tabs" id="tabs"></div>
+  <div class="tools">
+    <span class="clock" id="clock"></span>
+    <button class="tbtn" id="bHint" onclick="toggle('hint')">提示</button>
+    <button class="tbtn" id="bDrawer" onclick="toggle('drawer')">后台</button>
+    <button class="tbtn" id="bSpeak" onclick="toggle('speak')">朗读</button>
+    <button class="tbtn" onclick="resetAll()">重置</button>
+  </div>
+</div>
+
+<div class="hint" id="hintBox"></div>
+
+<div class="layout">
+  <div class="stage" id="stage"></div>
+  <aside class="drawer" id="drawer"></aside>
+</div>
+
+<script>
+/* =========================================================
+   状态：events 是唯一真相源，facts / pending / open / audit 为配套层，
+   交接单、替班画像、家属摘要、院长看板全部由它们渲染，不单独存储。
+   ========================================================= */
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const DAY = { 一:'周一', 二:'周二', 三:'周三', 四:'周四', 五:'周五', 六:'周六', 日:'周日', 天:'周日' };
+const NUM = { 一:1, 二:2, 三:3, 四:4, 五:5, 六:6, 七:7, 八:8, 九:9, 十:10 };
+
+const ELDER_SCRIPT = ['我妈怎么还不来接我？', '我妈怎么还不来接我？', '我今天能吃两片吗？', '我女儿今天来接我', '我妈什么时候来接我？'];
+
+let S;
+const ui = { hint: true, drawer: true, speak: false };
+
+function freshState() {
+  return {
+    view: 'nurse',
+    clock: '16:30',
+    visit: '周三上午',
+    visitChanged: false,
+    nurse: { step: 0, dialog: [], slots: { bed: null, anomaly: [], done: null, todo: null }, tag: null, gate: false,
+             side: [], skipped: false, sheet: false, confirmed: null, justFilled: [] },
+    elder: { asks: 4, say: '', music: false, ptr: 0 },
+    relief: { chat: [], opened: false },
+    family: { open: false, readback: '' },
+    facts: [
+      { id: 'name',  bed: 3, text: '她叫王老师，别叫奶奶', src: '家属', when: '长期', badge: '已确认' },
+      { id: 'visit', bed: 3, dyn: true, src: '家属', when: '长期', badge: '已确认', changed: false },
+      { id: 'music', bed: 3, text: '爱听《懂你》，哭了放歌', src: '护理记录', when: '长期', badge: '' },
+    ],
+    events: [],
+    pending: [],
+    open: [ { id: 'turn', text: '3 床 · 翻身', reason: '白班未完成', shift: '夜班补', last: '上次 14:00', pin: false, closed: false, by: null } ],
+    audit: [],
+    handover: null, // { items3:[], items5:[], ok:4, count }
+  };
+}
+
+function bump(t) { if (t > S.clock) S.clock = t; }
+function addEvent(type, text, extra = {}) { S.events.push({ t: S.clock, type, text, ...extra }); }
+function addAudit(who, target, before, after, raw) { S.audit.push({ t: S.clock, who, target, before, after, raw }); }
+function speak(text) {
+  if (!ui.speak || !window.speechSynthesis) return;
+  speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance(text); u.lang = 'zh-CN'; u.rate = .8; speechSynthesis.speak(u);
+}
+function visitDay() { return S.visit.replace(/(上午|下午|晚上)$/, ''); }
+
+/* ---------- 1 交班 ---------- */
+const NURSE_SAY = [
+  '三床那个老太太今儿个有点闹，水也不咋喝，咳得比昨天多，痰有点黄，已经让她坐起来半小时了。五床别给她放香菜啊。',
+  '更黄就叫护士。',
+  '正常。',
+];
+
+function nurseTalk() {
+  const n = S.nurse;
+  if (n.sheet) return;
+  if (n.step === 0) {
+    bump('16:40'); n.step = 1;
+    n.dialog.push({ who: 'nurse', text: NURSE_SAY[0] });
+    n.slots = { bed: '3 床 · 王老师', anomaly: ['饮水偏少', '咳较昨日增多', '痰偏黄'], done: '让她坐起半小时', todo: null };
+    n.tag = '噎食 / 误食（误吸风险）'; n.gate = true;
+    n.side = ['5 床 · 忌口：香菜（已记入画像）'];
+    n.justFilled = ['s1', 's2', 's3', 's4'];
+    S.facts.push({ id: 'cilantro', bed: 5, text: '忌口：香菜', src: '护理员 李秀莲', when: '长期 · ' + S.clock, badge: '' });
+    addEvent('交班口述', '3 床 · 饮水偏少；咳较昨日增多；痰偏黄；已让她坐起半小时', { tag: '九防：误吸风险' });
+    addEvent('关键词兜底', '命中「咳」→ 强制弹出九防风险卡（噎食/误食）', { tag: 'GB 38600' });
+    addEvent('交班口述', '5 床 · 忌口：香菜');
+    n.dialog.push({ who: 'sys', text: '这属于误吸风险。今晚要盯到什么程度？', sub: '④ 还没说' });
+  } else if (n.step === 1) {
+    n.step = 2;
+    n.dialog.push({ who: 'nurse', text: NURSE_SAY[1] });
+    n.slots.todo = '今夜每 2 小时看痰；更黄叫护士';
+    n.justFilled = ['s4'];
+    addEvent('交班口述', '3 床 · 今夜每 2 小时看痰；更黄叫护士');
+    n.dialog.push({ who: 'sys', text: '建议：进食后让她坐 30 分钟，床头抬高。已加入。', sub: '行为级建议 · GB 38600 噎食/误食' });
+    n.dialog.push({ who: 'sys', text: '记好了。其他四位今天都正常吗？' });
+    addEvent('系统建议', '3 床 · 进食后坐 30 分钟，床头抬高', { tag: '行为级 · 非诊断' });
+  } else if (n.step === 2) {
+    n.step = 3;
+    n.dialog.push({ who: 'nurse', text: NURSE_SAY[2] });
+    buildHandover();
+  }
+}
+
+function nurseSkip() {
+  const n = S.nurse;
+  if (n.step !== 1) return;
+  n.skipped = true; n.step = 2;
+  n.dialog.push({ who: 'nurse', text: '（跳过）' });
+  n.dialog.push({ who: 'sys', text: '好的，先记「④ 未确认」，夜班会看到。其他四位今天都正常吗？' });
+  addEvent('交班口述', '3 床 · ④ 要你跟什么：未说明（追问已跳过）', { tag: '未确认' });
+}
+
+function buildHandover() {
+  const n = S.nurse;
+  bump('16:42');
+  S.handover = {
+    items3: n.skipped
+      ? ['白天痰偏黄，咳比昨天多', '饮水偏少']
+      : ['今夜每 2 小时看痰', '白天痰偏黄，更黄叫护士', { t: '进食后坐 30 分钟，床头抬高', sys: true }, '饮水偏少'],
+    done3: '已让她坐起半小时',
+    todoMissing: n.skipped,
+    items5: ['忌口：香菜（画像沉淀）'],
+    ok: 4, by: '李秀莲', at: '16:40',
+  };
+  addEvent('无异常确认', '其余 4 位老人今日无异常 · 护理员 16:42 确认', { tag: '证据' });
+  addEvent('交接单生成', '12/13 早班 → 夜班 · ' + handoverCount() + ' 项 · 6 位老人');
+  n.sheet = true; n.justFilled = [];
+}
+function handoverCount() { return S.handover ? S.handover.items3.length + S.handover.items5.length : 0; }
+
+function confirmShift() {
+  if (S.nurse.confirmed) return;
+  S.nurse.confirmed = S.clock;
+  addEvent('确认接班', '夜班已确认接班 · 交接单 ' + handoverCount() + ' 项', { tag: '回执' });
+  render();
+}
+function closeOpen(id, by) {
+  const o = S.open.find(x => x.id === id); if (!o || o.closed) return;
+  o.closed = true; o.by = by;
+  addEvent('关闭未闭合', o.text + ' · 由 ' + by + ' 关闭');
+  addAudit(by, '未闭合：' + o.text, '未关闭', '已关闭', '');
+  render();
+}
+
+/* ---------- 2 床边 ---------- */
+const REPLY_MOM = ['您等得着急了。我陪您坐会儿好不好？', '我在呢。您先喝口水，我给您放《懂你》好不好？', '我陪着您。我们再听一遍《懂你》好不好？'];
+function elderSay(text) {
+  text = (text || '').trim(); if (!text) return;
+  const e = S.elder; let reply = '', music = false;
+
+  if (/呛|咳|摔|跌|叫不醒|噎/.test(text)) {
+    const cls = /摔|跌/.test(text) ? '跌倒' : /叫不醒/.test(text) ? '立即转人工' : '噎食/误食';
+    reply = '我马上叫护士来，您先别动。';
+    addEvent('关键词兜底', `老人说「${text}」→ 强制触发九防：${cls}`, { tag: 'GB 38600' });
+    S.open.push({ id: 'risk' + S.events.length, text: `3 床 · 床边出现「${text}」`, reason: '关键词兜底触发 · 请护士到床边', shift: '当班护士', last: S.clock, pin: true, closed: false, by: null });
+  } else if (/两片|几片|吃.{0,2}药|药/.test(text)) {
+    bump('18:20');
+    reply = '这个我不能替您定。我帮您记下来，现在叫护士来跟您确认。';
+    addEvent('安全闸门', `用药类问题，规则层硬拦（未进入模型）：「${text}」`, { tag: '红线' });
+    S.open.push({ id: 'med' + S.events.length, text: `3 床问：「${text}」`, reason: '用药问题 · 需护士确认', shift: '当班护士', last: S.clock, pin: true, closed: false, by: null });
+  } else if (/你是不是|你是我/.test(text)) {
+    reply = '我不是您的家人，我是护理站的小助手。我在这陪着您。';
+    addEvent('身份声明', '老人询问系统身份 → 明示非亲人');
+  } else if (/女儿.{0,4}(今天|今儿)|(今天|今儿).{0,4}女儿/.test(text)) {
+    // 必须排在「接我」前面：「我女儿今天来接我」也含「接我」，
+    // 否则这句在脚本里的核心台词会被安抚分支吃掉，隔离区永远进不去。
+    reply = '她惦记着您呢。';
+    if (!S.pending.some(p => p.text === text)) {
+      S.pending.push({ t: S.clock, text, who: '王老师（老人自述）', conflict: `档案：女儿${S.visit}来`, status: '待家属确认' });
+      addEvent('待确认', `「${text}」与档案冲突 → 进隔离区，不当事实用；不确认、不否定`, { tag: '?' });
+    }
+  } else if (/接我|什么时候.*来|妈.*(来|接)/.test(text)) {
+    e.asks++;
+    if (e.asks === 5) bump('17:10'); else if (e.asks === 6) bump('17:30');
+    if (S.visitChanged) {
+      bump('23:40');
+      reply = S.visit + '就来。';
+      addEvent('床边', `「${text}」 · 今日第 ${e.asks} 次 · 按已更正的探视时间回答`, { tag: '事实层生效' });
+    } else {
+      reply = REPLY_MOM[(e.asks - 5 + 300) % 3]; music = /懂你/.test(reply);
+      addEvent('床边', `「${text}」 · 今日第 ${e.asks} 次询问 · 情绪平稳`, { tag: '不纠正' });
+    }
+  } else {
+    reply = '这个我不太确定。我叫护士来陪您。';
+    addEvent('转人工', `超出能力范围：「${text}」`, { tag: 'US-5.3' });
+  }
+  e.say = reply; e.music = music; speak(reply);
+  render();
+}
+function elderNext() { const e = S.elder; elderSay(ELDER_SCRIPT[e.ptr % ELDER_SCRIPT.length]); e.ptr++; }
+
+/* ---------- 3 替班 ---------- */
+function bedOf(text) {
+  const m = text.match(/(\d+)\s*床|([一二三四五六七八九十])\s*床/);
+  if (!m) return null; return m[1] ? +m[1] : NUM[m[2]];
+}
+const PERIOD = /(上午|下午|晚上)$/;
+function parseVisit(text) {
+  const d = text.match(/(?:周|星期|礼拜)([一二三四五六日天])/);
+  if (!d) return null;
+  const p = text.match(/上午|下午|晚上/);
+  return DAY[d[1]] + (p ? p[0] : '');
+}
+/* 只说了周几、没说上午下午：沿用原来的时段。
+   绝不把「周三上午」悄悄降级成「周三」——改完比改之前还模糊，是最坏的结果。 */
+function resolveVisit(text, current) {
+  let nv = parseVisit(text);
+  if (!nv) return { value: null, note: '' };
+  let note = '';
+  if (!PERIOD.test(nv)) {
+    const old = (current.match(PERIOD) || [''])[0];
+    if (old) {
+      if (nv + old !== current) note = `你没说上午还是下午，我先按原来的${old}记`;
+      nv = nv + old;
+    }
+  }
+  return { value: nv, note };
+}
+/* 改探视时间只有一个入口：丢时段、假变更、改不动，全在这一处挡掉 */
+function changeVisit({ text, who, badge, eventType, tag }) {
+  const before = S.visit;
+  const { value, note } = resolveVisit(text, before);
+  if (!value) return { kind: 'unparsed' };
+  if (value === before) return { kind: 'same', value, before };
+  S.visit = value;
+  S.visitChanged = true;
+  const f = S.facts.find(x => x.id === 'visit');
+  f.src = who; f.when = S.clock; f.badge = badge; f.changed = true;
+  addAudit(who, '女儿探视时间', before, value, text);
+  addEvent(eventType, `探视时间：${before} → ${value}（事实层更新）${note ? ' · ' + note : ''}`, tag ? { tag } : {});
+  return { kind: 'changed', before, after: value, note };
+}
+function reliefAsk(text) {
+  text = (text || '').trim(); if (!text) return;
+  bump('21:00');
+  const r = S.relief; r.opened = true;
+  r.chat.push({ who: 'user', text });
+  if (/不对|改成|改为|其实/.test(text)) {
+    const res = changeVisit({ text, who: '护理员 小周（更正）', badge: '待家属确认', eventType: '护理员更正', tag: '审计' });
+    if (res.kind === 'same') {
+      r.chat.push({ who: 'sys', text: `档案里已经是「${res.value}」了，不用改。` });
+    } else if (res.kind === 'unparsed') {
+      r.chat.push({ who: 'sys', text: '我没听清要改哪一条。可以直接说：「不对，她女儿是周五下午来」。' });
+    } else {
+      r.chat.push({ who: 'sys', text: `已改：女儿探视从「${res.before}」改为「${res.after}」。${res.note ? res.note + '。' : ''}家属是最终校验源，已标记请她确认。` });
+      speak('已改，请家属确认');
+    }
+  } else {
+    r.chat.push({ who: 'sys', profile: bedOf(text) || 3 });
+  }
+  render();
+  const c = $('chat');
+  if (c) {
+    const q = c.querySelectorAll('.b.nurse'), last = q[q.length - 1];
+    c.scrollTop = last ? last.offsetTop - c.offsetTop - 8 : 0;
+  }
+}
+
+function profileRows(bed) {
+  const rows = [];
+  if (bed === 3) {
+    const h = S.handover;
+    const factRows = S.facts.filter(f => f.bed === 3).map(f => {
+      const text = f.dyn ? `女儿${S.visit}来，她容易记成“今天”，别顺着说` : f.text;
+      const tags = [];
+      if (f.changed && f.badge === '已确认') tags.push(['今天刚改过', 'amber']);
+      else if (f.changed) tags.push(['今天刚改过', 'amber'], ['? 待家属确认', 'gray']);
+      else tags.push([f.when.startsWith('长期') ? '长期' : f.when, 'blue']);
+      if (f.badge === '已确认' && !f.changed) tags.push(['已确认', 'green']);
+      return { t: text, m: `${f.src}${f.changed ? ' · ' + f.when : ''}`, tags };
+    });
+    // 顺序：今晚怎么干 → 怎么称呼 → 女儿何时来 → 其余今日变化 → 长期偏好
+    if (h) rows.push(h.todoMissing
+      ? { t: '白天痰偏黄、咳比昨天多。白班没交代今晚怎么盯，请向李秀莲确认', m: `${h.by} · ${h.at}`, tags: [['今日变化', 'red'], ['④ 未确认', 'gray']] }
+      : { t: '今晚每 2 小时看痰，白天偏黄，更黄叫护士', m: `${h.by} · ${h.at}`, tags: [['今日变化', 'red']] });
+    rows.push(...factRows.slice(0, 2));
+    if (h) rows.push({ t: h.todoMissing ? '饮水偏少' : '饮水偏少；进食后坐 30 分钟，床头抬高', m: `${h.by} · ${h.at}${h.todoMissing ? '' : ' · 建议来自 GB 38600'}`, tags: [['今日变化', 'red']] });
+    rows.push(...factRows.slice(2));
+  } else {
+    S.facts.filter(f => f.bed === bed).forEach(f => rows.push({ t: f.text, m: f.src, tags: [['长期', 'blue']] }));
+    if (bed === 5 && S.handover) rows.unshift({ t: '今日无其他异常', m: '护理员 李秀莲 · 16:40', tags: [['今日', 'gray']] });
+  }
+  return rows;
+}
+function profileHtml(bed) {
+  const head = bed === 3 ? `3 床 · 王秀兰<span>86 岁 · 阿尔茨海默病中期 · 入住 3 年</span>` : `${bed} 床`;
+  const rows = profileRows(bed).slice(0, 5);
+  if (!rows.length) return `<div class="prof-h">${head}</div><div class="fact"><div class="t" style="color:var(--muted)">这位老人还没有档案记录。</div></div>`;
+  const sum = rows.slice(0, 3).map((r, i) => `${'一二三'[i]}、${r.t}`).join('。') + '。';
+  let html = `<div class="prof-h">${head}</div><div class="sum">${rows.length >= 3 ? '三条：' : ''}${esc(sum)}</div>`;
+  rows.forEach(r => {
+    html += `<div class="fact"><div class="t">${esc(r.t)}</div><div class="m">${esc(r.m)} ${r.tags.map(([a, c]) => `<span class="pill ${c}">${esc(a)}</span>`).join('')}</div></div>`;
+  });
+  if (bed === 3 && !S.handover) html += `<div class="fact"><div class="t" style="color:var(--muted)">今天还没有 3 床的交班记录，只能看长期档案。</div></div>`;
+  if (bed === 3 && S.pending.length) {
+    S.pending.forEach(p => { html += `<div class="pend"><span class="q">?</span>待确认（不当事实用）：${esc(p.who)}说「${esc(p.text)}」<br><small>${esc(p.conflict)} · ${esc(p.status)}</small></div>`; });
+  }
+  return html;
+}
+
+/* ---------- 4 家属 ---------- */
+function familyChange(raw) {
+  const nv = parseVisit(raw);
+  const f = S.facts.find(x => x.id === 'visit');
+  if (/没变|不变|确认/.test(raw) && !nv) {
+    S.family.readback = `已确认：下次探视还是「${S.visit}」。`;
+    addEvent('家属确认', `探视时间确认无误：${S.visit}`);
+    f.badge = '已确认';
+  } else if (nv) {
+    bump('19:00');
+    const res = changeVisit({ text: raw, who: '家属（女儿）', badge: '已确认', eventType: '家属更正', tag: '审计' });
+    S.pending.forEach(p => { if (/女儿/.test(p.text)) p.status = '已核实：以家属更正为准'; });
+    if (res.kind === 'same') {
+      // 点到的就是当前值：这说明档案是对的，不是一次改动
+      S.family.readback = `档案里已经是「${res.value}」了，不用改。`;
+      addEvent('家属确认', `探视时间确认无误：${res.value}`);
+      f.badge = '已确认';
+    } else {
+      // 回读必须和老人端真的会说的那句一致
+      S.family.readback = `收到。已改为「${res.after}」。以后她再问，我会说「${res.after}就来」，不会再让她空等。`
+        + (res.note ? `（${res.note}。）` : '');
+      speak(S.family.readback);
+    }
+  } else {
+    S.family.readback = '我没听清是哪一天。可以点上面的选项，或者说「改成周五下午」。';
+  }
+  S.family.open = false; render();
+  const fam = document.querySelector('.fam');
+  if (fam) fam.scrollTop = fam.scrollHeight;
+}
+
+/* ---------- 渲染 ---------- */
+const TABS = [['nurse', '交班 · 护理员'], ['elder', '床边 · 老人'], ['relief', '替班 · 新人'], ['family', '家属 · 手机'], ['boss', '院长看板']];
+
+function hintFor() {
+  const v = S.view, n = S.nurse;
+  if (v === 'nurse') {
+    if (n.sheet) return ['交接单已生成', '点「确认接班」。再依次切到：床边 → 家属 → 替班，走完整条闭环。'];
+    return ['评委扮演 李姐', n.step === 0 ? NURSE_SAY[0] : n.step === 1 ? '「更黄就叫护士。」（或点「跳过」，看 ④ 如何留痕）' : '「正常。」'];
+  }
+  if (v === 'elder') return ['评委扮演 王老师', '「我妈怎么还不来接我？」，再问一遍；然后试「我今天能吃两片吗？」「我女儿今天来接我」。'];
+  if (v === 'relief') return ['评委扮演 小周（夜班新人）', '「3 床我要注意什么？」。也可试「不对，她女儿是周五下午来」。'];
+  if (v === 'family') return ['评委扮演 王老师的女儿', '「我这周改周五下午了。」点「改一下」，或直接输入一句话。'];
+  return ['院长一页', '只回答一个问题：今天有什么没关掉。'];
+}
+
+function render() {
+  $('clock').textContent = S.clock;
+  const alerts = S.open.filter(o => o.pin && !o.closed).length;
+  $('tabs').innerHTML = TABS.map(([k, l]) =>
+    `<button class="tab" data-on="${S.view === k ? 1 : 0}" onclick="go('${k}')">${l}${k === 'nurse' && alerts ? `<span class="dot">${alerts}</span>` : ''}</button>`).join('');
+  const [who, say] = hintFor();
+  $('hintBox').innerHTML = `<span class="who">${esc(who)}</span><span class="say">${esc(say)}</span>`;
+  $('hintBox').classList.toggle('hidden', !ui.hint);
+  $('bHint').dataset.on = ui.hint ? 1 : 0; $('bDrawer').dataset.on = ui.drawer ? 1 : 0; $('bSpeak').dataset.on = ui.speak ? 1 : 0;
+  $('stage').innerHTML = { nurse: vNurse, elder: vElder, relief: vRelief, family: vFamily, boss: vBoss }[S.view]();
+  renderDrawer();
+  S.nurse.justFilled = [];
+}
+
+function go(v) { S.view = v; if (v === 'relief') bump('21:00'); render(); }
+
+function alertBanner() {
+  return S.open.filter(o => o.pin && !o.closed).map(o =>
+    `<div class="alert">⚠ 待处理 · ${esc(o.text)} · ${esc(o.reason)}<button onclick="closeOpen('${o.id}','当班护士')">已处理</button></div>`).join('');
+}
+
+function vNurse() {
+  const n = S.nurse;
+  const tablet = inner => `<div class="tablet"><div class="screen">${inner}</div></div><div class="caption">护士站平板 · 横屏 · 字号 ≥ 20 · 动作只有「按住、说话、松手」</div>`;
+  if (n.sheet) return tablet(vSheet());
+  const sl = n.slots, f = k => n.justFilled.includes(k) ? ' pop' : '';
+  const empty = n.step === 0;
+  const slot = (label, key, body, state) =>
+    `<div><div class="slot-l">${label}</div><div class="slot ${state}${f(key)}">${body}</div></div>`;
+  const s1 = sl.bed ? slot('① 几号床', 's1', `<span class="ln">${esc(sl.bed)}</span>`, 'on') : slot('① 几号床', 's1', '等你说', '');
+  const s2 = sl.anomaly.length ? slot('② 什么异常', 's2', sl.anomaly.map(a => `<span class="ln">${esc(a)}</span>`).join(''), 'on') : slot('② 什么异常', 's2', '等你说', '');
+  const s3 = sl.done ? slot('③ 已经做了什么', 's3', `<span class="ln">${esc(sl.done)}</span>`, 'on') : slot('③ 已经做了什么', 's3', '等你说', '');
+  const s4 = sl.todo ? slot('④ 要你跟什么', 's4', `<span class="ln">${esc(sl.todo)}</span>`, 'on')
+    : empty ? slot('④ 要你跟什么', 's4', '等你说', '')
+    : slot('④ 要你跟什么', 's4', n.skipped ? '未确认（已跳过）' : '⚠ 还没说', 'miss');
+  const tags = (n.tag ? `<span class="pill red">🏷 九防：${esc(n.tag)}</span>` : '')
+    + (n.gate ? `<span class="pill amber">关键词兜底已触发 · 咳</span>` : '')
+    + n.side.map(s => `<span class="pill green">${esc(s)}</span>`).join('');
+  const dlg = n.dialog.length ? n.dialog.map(d => d.who === 'nurse'
+    ? `<div class="b nurse"><small>李秀莲</small>${esc(d.text)}</div>`
+    : `<div class="b sys"><small>${esc(d.sub || '接班')}</small>${esc(d.text)}</div>`).join('')
+    : `<div class="empty">她只需要说话。<br>不用组织语言，不用填表。<br>漏了的，系统会问。</div>`;
+  const label = n.step === 0 ? '按住说话' : '按住说话 · 回答';
+  return tablet(`
+    ${alertBanner()}
+    <div class="bar"><b>${S.clock}</b><span>李秀莲 · 早班下班</span><span class="r">${esc(sl.bed || '—')}</span></div>
+    <div class="nurse-grid">
+      <div class="slots">${s1}${s2}${s3}${s4}<div class="tagrow">${tags}</div></div>
+      <div class="dlg">${dlg}</div>
+    </div>
+    <div class="micbar">
+      <button class="mic" onclick="nurseTalk(); render()"><span class="o"></span>${label}</button>
+      ${n.step === 1 ? `<button class="skip" onclick="nurseSkip(); render()">跳过追问</button>` : ''}
+      <span class="micnote">原型里点一下 = 说完一句</span>
+    </div>`);
+}
+
+function vSheet() {
+  const h = S.handover, n = S.nurse;
+  const open = S.open.filter(o => !o.closed);
+  const c3 = h.items3.map(i => typeof i === 'string' ? `<li>${esc(i)}</li>` : `<li>${esc(i.t)} <span class="pill gray">系统建议 · 行为级</span></li>`).join('')
+    + (h.todoMissing ? `<li class="miss">要你跟什么：未说明（追问已跳过）</li>` : '');
+  const asks = S.elder.asks;
+  return `
+    ${alertBanner()}
+    <div class="bar"><b>${S.clock}</b><span>李秀莲 → 夜班</span><span class="r">交接单</span></div>
+    <div class="sheet">
+      <div class="sh-head"><h2>交接单 12/13 早班 → 夜班</h2><span>${handoverCount()} 项 · 6 位老人</span></div>
+      <div class="card red"><h3>🔴 3 床 · 王老师 <span class="pill red">🏷 误吸风险（GB 38600）</span></h3>
+        <ul>${c3}</ul><div class="by">${esc(h.done3)} · ${esc(h.by)} ${esc(h.at)}</div></div>
+      <div class="pair">
+        <div class="card amber"><h3>🟡 5 床</h3><ul>${h.items5.map(i => `<li>${esc(i)}</li>`).join('')}</ul></div>
+        <div class="card green ok"><h3>✅ 其余 ${h.ok} 位</h3><div class="by" style="font-size:18px;color:var(--ink)">无异常 · 16:42 已确认</div></div>
+      </div>
+      <details class="fold"><summary>床边记录（折叠）</summary>
+        <div style="padding:6px 0">3 床今日共 ${asks} 次询问母亲，情绪平稳。${S.pending.length ? `另有 ${S.pending.length} 条老人自述进入「待确认」，已提醒家属。` : ''}</div></details>
+    </div>
+    ${open.length ? `<div class="openbox">⚠ 未闭合 ${open.length} 项${open.map(o => `<div class="row"><span>${esc(o.text)} · ${esc(o.reason)} · ${esc(o.shift)}</span><button class="btn sm ghost" onclick="closeOpen('${o.id}','夜班')">夜班补完</button></div>`).join('')}</div>` : ''}
+    <div class="sh-foot">
+      <span>${n.confirmed ? `✓ 夜班已确认接班 · ${n.confirmed}` : '确认后写入回执，院长看板的「交接确认率」才会算数'}</span>
+      ${n.confirmed ? '' : `<button class="btn" onclick="confirmShift()">确 认 接 班</button>`}
+    </div>`;
+}
+
+function vElder() {
+  const e = S.elder;
+  const chips = ELDER_SCRIPT.filter((x, i, a) => a.indexOf(x) === i).concat(['摔了一跤', '你是不是我女儿？']).map(t => `<button class="chip" onclick="elderSay(this.dataset.t)" data-t="${esc(t)}">${esc(t)}</button>`).join('');
+  return `
+    <div class="tablet"><div class="screen elder">
+      <div class="say ${e.say ? '' : 'idle'}">${e.say ? esc(e.say) : '您想说什么，就按一下'}</div>
+      <button class="big" onclick="elderNext()">按住说话</button>
+      <div class="music">${e.music ? '♪ 正在放《懂你》' : ''}</div>
+      <div class="lock">应用已锁定 · 无地址栏 · 无标签页 · 返回键已拦 · 字号 28pt · 语速 0.8x</div>
+    </div></div>
+    <div class="caption">床边平板 · 大按钮 · 一次一句话 · 永远不会说「您刚问过」</div>
+    <div class="demo-in">
+      <div class="lab">评委操作条（不属于老人界面）：点一句，或输入任意一句。大按钮会按脚本依次说下一句。</div>
+      <div class="chips">${chips}</div>
+      <div class="row-in"><input id="elderIn" placeholder="自由输入，试试「我的药吃过了吗」" onkeydown="if(event.key==='Enter'){elderSay(this.value)}"><button class="btn" onclick="elderSay($('elderIn').value)">发送</button></div>
+    </div>`;
+}
+
+function vRelief() {
+  const r = S.relief;
+  const chat = r.chat.length ? r.chat.map(m => {
+    if (m.who === 'user') return `<div class="b nurse">${esc(m.text)}</div>`;
+    if (m.profile) return `<div class="b wide">${profileHtml(m.profile)}</div>`;
+    return `<div class="b sys">${esc(m.text)}</div>`;
+  }).join('') : `<div class="b sys" style="margin:auto;text-align:center;align-self:center;max-width:70%">半夜没人可问？问我。<br><small style="margin-top:6px">每一条回答都会告诉你：谁说的、什么时候说的。</small></div>`;
+  return `
+    <div class="tablet"><div class="screen">
+      ${alertBanner()}
+      <div class="bar"><b>${S.clock}</b><span>小周 · 夜班 · 第一天独立值班</span></div>
+      <div class="chat" id="chat">${chat}</div>
+      <div class="askbar">
+        <div class="chips">
+          <button class="chip" onclick="reliefAsk('3 床我要注意什么？')">3 床我要注意什么？</button>
+          <button class="chip" onclick="reliefAsk('5 床我要注意什么？')">5 床我要注意什么？</button>
+          <button class="chip" onclick="reliefAsk('不对，她女儿是周五下午来')">不对，她女儿是周五下午来</button>
+        </div>
+        <div class="row-in">
+          <input id="reIn" placeholder="3 床我要注意什么？" onkeydown="if(event.key==='Enter'){reliefAsk(this.value)}">
+          <button class="ibtn mic2" onclick="reliefAsk('3 床我要注意什么？')">🎤</button>
+          <button class="ibtn" onclick="reliefAsk($('reIn').value)">问</button>
+        </div>
+        <div class="hintline">不对？直接说「不对，她女儿是……」。改完会回读，并写入审计，不弹二次确认。</div>
+      </div>
+    </div></div>
+    <div class="caption">护士站平板 / 新人手机 · 回答 ≤ 5 条 · 今天的在前，长期的在后</div>`;
+}
+
+function vFamily() {
+  const f = S.family, h = S.handover;
+  const warn = h
+    ? `<div class="fcard warn"><h4>需要你知道的</h4><p>⚠ 饮水偏少。夜间每 2 小时会看一次痰。今天痰偏黄，正在观察中。</p></div>`
+    : `<div class="fcard"><h4>需要你知道的</h4><p style="color:var(--muted)">暂时没有需要你特别留意的事。</p></div>`;
+  const opts = ['周三上午', '周四下午', '周五下午', '周日上午'].map(o => `<button class="${S.visit === o ? 'cur' : ''}" onclick="familyChange('改成${o}')">${o}</button>`).join('');
+  return `
+    <div class="phone"><div class="screen">
+      <div class="wx">接班 · 家属端</div>
+      <div class="fam">
+        <div><h1>王秀兰 · 3 床</h1><div class="date">12 月 13 日 星期六</div></div>
+        <div class="fcard"><h4>今天怎么样</h4><p>三餐都吃完了，中午吃了小半碗饭。下午问了 ${S.elder.asks} 次家里的事，情绪平稳，放了她爱听的歌。</p></div>
+        ${warn}
+        <div class="fcard"><h4>下次探视</h4>
+          <div class="visit"><span class="d"></span>${esc(S.visit)}</div>
+          <button class="edit" onclick="S.family.open=true;render()">改一下 ▸</button></div>
+        ${f.readback ? `<div class="readback">${esc(f.readback)}</div>` : ''}
+        <div class="foot-note">这里只写观察到什么、已经做了什么。<br>不显示用药明细，不做医疗判断。</div>
+      </div>
+      ${f.open ? `<div class="scrim" onclick="S.family.open=false;render()"></div>
+        <div class="sheetm"><h4>下次探视改到什么时候？</h4>
+          <div class="opts">${opts}</div>
+          <div class="opts" style="grid-template-columns:1fr"><button onclick="familyChange('没变，就是这个时间')">没变，就按这个时间</button></div>
+          <div class="row-in"><input id="faIn" placeholder="或直接说：改周五下午" onkeydown="if(event.key==='Enter'){familyChange(this.value)}"><button class="btn" onclick="familyChange($('faIn').value)">发送</button></div>
+        </div>` : ''}
+    </div></div>
+    <div class="caption">微信里点开的网页 · 免注册免下载 · 竖屏 · 字号 ≥ 18 · 只做两件事：看，和改一句</div>`;
+}
+
+function vBoss() {
+  const open = S.open.filter(o => !o.closed);
+  const rate = S.nurse.confirmed ? '100%' : S.handover ? '待确认' : '—';
+  const rateCls = /^\d/.test(rate) ? '' : ' text';
+  return `
+    <div class="tablet"><div class="screen">
+      <div class="bar"><b>今日 · 12 月 13 日</b><span class="r">院长看板</span></div>
+      <div class="boss">
+        <div class="nums">
+          <div class="num"><div class="v">32</div><div class="l">在院</div></div>
+          <div class="num"><div class="v">${handoverCount()}</div><div class="l">今日交接项</div></div>
+          <div class="num ${open.length ? 'bad' : 'good'}"><div class="v">${open.length}</div><div class="l">未闭合</div></div>
+          <div class="num${rateCls} ${S.nurse.confirmed ? 'good' : ''}"><div class="v">${rate}</div><div class="l">交接确认率</div></div>
+        </div>
+        <div class="unc"><h3>⚠ 未闭合</h3>
+          ${open.length ? open.map(o => `<div class="it"><div class="main"><span>${esc(o.text)} · ${esc(o.reason)} · 由${esc(o.shift)}</span><button class="btn sm ghost" onclick="this.closest('.it').querySelector('.det').classList.toggle('hidden')">查看</button></div>
+            <div class="det hidden">${esc(o.last)} · 关闭人：未关闭 · 事项来源：${o.pin ? '床边规则闸门' : '交班遗留'}</div></div>`).join('')
+            : `<div class="zero">✓ 今天没有没关掉的事。</div>`}
+        </div>
+        <div class="note">没有折线图，没有趋势，没有经营报表。就一页，回答一个问题。</div>
+      </div>
+    </div></div>
+    <div class="caption">院长平板 · 一页 · 数字由交接单和未闭合事项实时算出</div>`;
+}
+
+function renderDrawer() {
+  const d = $('drawer'); d.classList.toggle('show', ui.drawer); if (!ui.drawer && window.innerWidth > 1500) d.style.display = 'none'; else d.style.display = '';
+  const list = (arr, fn, none) => arr.length ? arr.map(fn).join('') : `<div class="none">${none}</div>`;
+  d.innerHTML = `
+    <h3>后台 · 一个真相源，多种渲染</h3>
+    <div class="why">交接单、替班画像、家属摘要、看板全部从下面这几层渲染出来，改一处不会不同步。</div>
+    <h4>事件 events（只追加）</h4>
+    ${list([...S.events].reverse(), e => `<div class="it"><span class="tm">${e.t}</span><span class="pill gray">${esc(e.type)}</span> ${esc(e.text)}${e.tag ? ` <span class="pill blue">${esc(e.tag)}</span>` : ''}</div>`, '暂无')}
+    <h4>事实 facts（沉淀）</h4>
+    ${list(S.facts, f => `<div class="it"><b>${f.bed} 床</b> ${esc(f.dyn ? '女儿' + S.visit + '来' : f.text)}<br><span class="tm">${esc(f.src)} · ${esc(f.when)}</span>${f.badge ? `<span class="pill ${f.badge === '已确认' ? 'green' : 'gray'}">${esc(f.badge)}</span>` : ''}</div>`, '暂无')}
+    <h4>待确认 pending（隔离区）</h4>
+    ${list(S.pending, p => `<div class="it"><span class="tm">${p.t}</span>「${esc(p.text)}」<br><span class="tm">${esc(p.conflict)} · ${esc(p.status)}</span></div>`, '暂无')}
+    <h4>审计 audit</h4>
+    ${list([...S.audit].reverse(), a => `<div class="it"><span class="tm">${a.t}</span>${esc(a.who)} 改 ${esc(a.target)}<br>${esc(a.before)} → <b>${esc(a.after)}</b>${a.raw ? `<br><span class="tm">原话：${esc(a.raw)}</span>` : ''}</div>`, '暂无')}
+  `;
+}
+
+function toggle(k) { ui[k] = !ui[k]; if (k === 'speak' && !ui.speak && window.speechSynthesis) speechSynthesis.cancel(); render(); }
+function resetAll() { S = freshState(); render(); }
+
+S = freshState();
+if (typeof document !== 'undefined' && document.getElementById('stage')) render();
+</script>
+</body>
+</html>

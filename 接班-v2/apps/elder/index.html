@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>接班 · 床边</title>
+<link rel="stylesheet" href="/shared/base.css">
+<link rel="stylesheet" href="app.css">
+</head>
+<body class="elder-app">
+  <div class="kiosk">
+    <div class="k-top">
+      <span id="date" class="k-date"></span>
+      <span id="clock" class="k-clock"></span>
+    </div>
+
+    <div class="k-body">
+      <div class="say idle" id="say">您想说什么，就按一下</div>
+      <button class="big" id="talk">按住说话</button>
+      <div class="k-sub">
+        <button class="call" id="call">叫护士</button>
+        <span class="music" id="music"></span>
+      </div>
+      <div class="callnote" id="callnote"></div>
+    </div>
+
+    <div class="k-foot">
+      <span id="toast" class="toast"></span>
+      <span class="lock">字号 42px · 语速 0.8x · 录音不出这台机器</span>
+      <button class="mute" id="mute" aria-label="声音开关">🔊</button>
+    </div>
+  </div>
+<script src="/shared/api.js"></script>
+<script src="/shared/recorder.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

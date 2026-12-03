@@ -1,0 +1,234 @@
+"""
+领域层回归测试。不需要起服务、不需要 API key。
+
+    cd 接班-v2
+    python3 -m unittest discover -s tests -v
+
+这套测试守的是四条底线（都是上一版实际踩过的坑）：
+    1. 交接单不许编造，也不许丢护理员说过的话
+    2. 没有床号就不能凭空指定床位
+    3. 九防命中必须落成未闭合事项；关闭必须写处理结果
+    4. 四个端的视图里不许出现「系统没做过的事」
+"""
+import os
+import sys
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+sys.path.insert(0, os.path.join(ROOT, "server"))
+
+import roles                      # noqa: E402
+from domain import memory, state  # noqa: E402
+
+
+class DomainTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        cls.tmp.close()
+        memory.DB_PATH = cls.tmp.name
+        memory.init()
+        # 测试里绝不真的去调模型
+        state.prepare = lambda text: None
+
+    @classmethod
+    def tearDownClass(cls):
+        try:
+            os.unlink(cls.tmp.name)
+        except OSError:
+            pass
+
+    def setUp(self):
+        state.reset()
+
+    # ── 小工具 ──
+    def say(self, text):
+        state.apply("nurse", "李秀莲", "nurse.say", {"text": text})
+
+    def finish(self, affirm="都正常"):
+        self.say(affirm)
+
+    def texts(self):
+        return [state.item_text(i) for i in state.STATE["handover"]["items3"]]
+
+    # ── 1. 交接单不编造 / 不丢 ──
+    def test_skip_followup_keeps_what_nurse_said(self):
+        self.say("三床咳得厉害，痰黄，扶着坐起来了")
+        state.apply("nurse", "李秀莲", "nurse.skip", {})
+        self.finish()
+        t = self.texts()
+        self.assertTrue(any("咳" in x for x in t), t)
+        self.assertTrue(any("痰" in x for x in t), t)
+        # 上一版会在这里塞一条谁都没说过的「饮水偏少」
+        self.assertFalse(any(x == "饮水偏少" for x in t), t)
+        self.assertTrue(state.STATE["handover"]["todoMissing"])
+
+    def test_todo_answer_is_not_truncated(self):
+        self.say("三床咳得厉害，痰黄")
+        self.say("夜里每两小时看一次痰，更黄就叫护士")
+        self.assertEqual(state.STATE["nurse"]["slots"]["todo"],
+                         "夜里每两小时看一次痰，更黄就叫护士")
+
+    def test_handover_keeps_all_anomalies(self):
+        self.say("三床今天闹，水也不咋喝，咳得比昨天多，痰有点黄，已经让她坐起来了")
+        self.say("两小时看一次")
+        self.finish()
+        t = self.texts()
+        for want in ("情绪烦躁", "饮水偏少", "咳较昨日增多", "痰偏黄"):
+            self.assertIn(want, t)
+
+    def test_system_advice_is_labelled(self):
+        self.say("三床痰黄咳得厉害")
+        self.say("两小时看一次")
+        self.finish()
+        adv = [i for i in state.STATE["handover"]["items3"] if i.get("src") == "system"]
+        self.assertTrue(adv, "行为级建议要带来源")
+        self.assertTrue(all(i["k"] == "advice" for i in adv))
+
+    # ── 2. 床号不编造 ──
+    def test_model_bed_rejected_when_text_has_none(self):
+        self.say("今天一切都好，没什么事")
+        self.assertIsNone(state.STATE["nurse"]["slots"]["bed"])
+        ag = {"slots": {"bed": 1, "anomaly": ["无异常"]}, "tag": None,
+              "trace": [], "facts": []}
+        state.reset()
+        state.apply("nurse", "李秀莲", "nurse.say", {"text": "今天一切都好"}, pre=ag)
+        self.assertIsNone(state.STATE["nurse"]["slots"]["bed"])
+
+    def test_bed_not_in_roster_is_ignored(self):
+        self.say("九床从床上摔下来了")
+        self.assertIsNone(state.STATE["nurse"]["slots"]["bed"])
+        self.assertFalse([o for o in state.STATE["open"] if "9 床" in o["text"]])
+
+    def test_multi_bed_keeps_first_as_subject(self):
+        self.say("三床咳得厉害，四床今天不想吃饭")
+        self.assertEqual(state.bed_num(state.STATE["nurse"]["slots"]["bed"]), 3)
+        self.assertTrue(any(s.startswith("4 床") for s in state.STATE["nurse"]["side"]))
+        self.assertIn("4 床", state.STATE["nurse"]["multi"])
+
+    def test_diet_note_is_not_flagged_as_multi_subject(self):
+        self.say("三床咳得厉害，五床别放香菜")
+        self.assertEqual(state.STATE["nurse"]["multi"], [])
+        self.assertTrue(any(s.startswith("5 床") for s in state.STATE["nurse"]["side"]))
+
+    # ── 3. 九防闭环 / 关闭要留痕 ──
+    def test_nine_risk_becomes_open_item(self):
+        self.say("七床早上从床上摔下来了，扶起来了，没破皮")
+        risks = [o for o in state.STATE["open"] if o["kind"] == "risk"]
+        self.assertEqual(len(risks), 1)
+        self.assertIn("跌倒", risks[0]["text"])
+
+    def test_close_risk_requires_resolution(self):
+        self.say("三床痰黄咳得厉害")
+        rid = [o for o in state.STATE["open"] if o["kind"] == "risk"][0]["id"]
+        with self.assertRaises(ValueError):
+            state.apply("nurse", "李秀莲", "open.close", {"id": rid, "note": ""})
+        state.apply("nurse", "李秀莲", "open.close", {"id": rid, "note": "已看过，痰色转浅"})
+        item = [o for o in state.STATE["open"] if o["id"] == rid][0]
+        self.assertTrue(item["closed"])
+        self.assertEqual(item["resolution"], "已看过，痰色转浅")
+
+    def test_elder_catchall_creates_task(self):
+        state.apply("elder", "王秀兰", "elder.say", {"text": "我想上厕所"})
+        self.assertTrue([o for o in state.STATE["open"]
+                         if "需要人到床边" in o["text"] and not o["closed"]])
+
+    # ── 4. 视图不许替用户说话 ──
+    def test_family_view_never_contains_medical_data(self):
+        v = state.view_for("family", "女儿")
+        for banned in ("用药", "audit", "events", "facts", "pendingCount"):
+            self.assertNotIn(banned, v)
+        self.assertEqual(v["resident"]["bed"], 3)
+
+    def test_family_summary_is_empty_without_records(self):
+        state.STATE["events"] = []
+        v = state.view_for("family", "女儿")
+        self.assertIsNone(v["today"])
+        self.assertIsNone(v["watch"])
+        self.assertEqual(v["timeline"], [])
+
+    def test_no_handover_means_no_fake_watch(self):
+        v = state.view_for("family", "女儿")
+        self.assertIsNone(v["watch"])
+        self.assertIsNone(v["handoverAt"])
+
+    def test_admin_changed_counts_people_not_sheets(self):
+        self.say("三床咳得厉害，痰黄")
+        a = state.view_for("admin", "院长")
+        self.assertEqual(a["ward"]["changed"], 1)
+        self.assertEqual(a["stats"]["count"], 0)      # 交接单还没生成
+        self.say("两小时看一次")
+        self.finish()
+        self.assertEqual(state.view_for("admin", "院长")["ward"]["changed"], 1)
+
+    def test_admin_items_carry_bed_number(self):
+        self.say("七床从床上摔下来了，扶起来了")
+        self.say("今晚盯着别让他下床")
+        self.finish()
+        a = state.view_for("admin", "院长")
+        self.assertTrue(a["handover"]["items"])
+        self.assertTrue(all(i["bed"] == 7 for i in a["handover"]["items"]))
+
+    def test_relief_sees_nine_risk_tag(self):
+        self.say("三床痰黄咳得厉害")
+        self.assertEqual(state.view_for("relief", "小周")["tag"], "噎食 / 误食（误吸风险）")
+
+    def test_sheet_header_follows_the_bed(self):
+        self.say("七床从床上摔下来了，扶起来了")
+        self.say("今晚盯着别让他下床")
+        self.finish()
+        h = state.STATE["handover"]
+        self.assertEqual(h["bed"], 7)
+        self.assertIn("7 床", h["bedLabel"])
+        self.assertNotIn("王秀兰", h["bedLabel"])
+
+    # ── 5. 确认权 / 修订 ──
+    def test_confirm_belongs_to_receiver(self):
+        self.assertFalse(roles.may("nurse", "nurse.confirm"))
+        self.assertTrue(roles.may("relief", "nurse.confirm"))
+        self.say("三床咳得厉害")
+        self.say("两小时看一次")
+        self.finish()
+        state.apply("relief", "小周", "nurse.confirm", {})
+        self.assertEqual(state.STATE["nurse"]["confirmedBy"], "小周")
+        self.assertEqual(state.STATE["nurse"]["seenItems"], state.handover_count())
+
+    def test_handover_is_editable(self):
+        self.say("三床咳得厉害，痰黄")
+        self.say("两小时看一次")
+        self.finish()
+        state.apply("nurse", "李秀莲", "nurse.edit", {"index": 0, "text": "咳嗽比昨天多"})
+        self.assertIn("咳嗽比昨天多", self.texts())
+        state.apply("nurse", "李秀莲", "nurse.edit", {"index": 0, "text": ""})
+        self.assertNotIn("咳嗽比昨天多", self.texts())
+        self.assertTrue(state.STATE["audit"])
+
+    def test_false_rule_conflict_is_not_logged(self):
+        ag = {"slots": {"bed": 3, "anomaly": ["痰偏黄"]},
+              "tag": "噎食/误食（误吸）", "trace": [], "facts": []}
+        self.say("三床痰黄")
+        n_before = len([e for e in state.STATE["events"] if e["type"] == "规则优先"])
+        state.apply("nurse", "李秀莲", "nurse.say",
+                    {"text": "三床痰黄"}, pre=ag)
+        n_after = len([e for e in state.STATE["events"] if e["type"] == "规则优先"])
+        self.assertEqual(n_before, n_after, "仅空格不同不该记成规则冲突")
+
+    def test_permissions_matrix(self):
+        self.assertTrue(roles.may("nurse", "nurse.edit"))
+        self.assertFalse(roles.may("nurse", "nurse.confirm"))
+        self.assertFalse(roles.may("elder", "nurse.say"))
+        self.assertFalse(roles.may("family", "open.close"))
+        self.assertFalse(roles.may("admin", "reset"))
+        self.assertTrue(roles.may("family", "family.undo"))
+
+    def test_views_build_for_every_role(self):
+        for role, who in (("nurse", "李秀莲"), ("relief", "小周"), ("elder", "王秀兰"),
+                          ("family", "女儿"), ("admin", "院长")):
+            v = state.view_for(role, who)
+            self.assertEqual(v["role"], role)
+
+
+if __name__ == "__main__":
+    unittest.main()

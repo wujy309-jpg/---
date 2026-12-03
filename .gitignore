@@ -1,0 +1,30 @@
+# macOS
+.DS_Store
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# 运行时数据：本地记忆库/数据库不进仓库
+data/
+*.db
+*.db-journal
+*.sqlite3
+
+# 密钥：永远不要进仓库
+.env
+.env.*
+*.key
+*.pem
+
+# 体积大的本地依赖与模型权重（用 setup-voice.sh 重新拉取）
+vendor/
+models/
+node_modules/
+
+# 本地编辑器/工具的个人设置
+.claude/settings.local.json
+.idea/
+.vscode/

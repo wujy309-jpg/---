@@ -1,0 +1,372 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>「接班」Spike · ASR 测试台</title>
+<style>
+  :root {
+    --ink: #1a1a18;
+    --paper: #f7f6f3;
+    --line: #d8d4cc;
+    --red: #b03a2e;
+    --green: #2e6b4f;
+    --muted: #6b675f;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body {
+    margin: 0; padding: 20px;
+    font: 16px/1.7 -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+    background: var(--paper); color: var(--ink);
+    max-width: 760px; margin: 0 auto;
+  }
+  h1 { font-size: 20px; margin: 0 0 4px; font-weight: 600; }
+  .sub { color: var(--muted); font-size: 13px; margin-bottom: 20px; }
+
+  .tabs { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 16px; }
+  .tab {
+    padding: 8px 14px; border: 1px solid var(--line); background: #fff;
+    border-radius: 6px; cursor: pointer; font-size: 14px; font-family: inherit;
+    color: var(--ink); transition: .12s;
+  }
+  .tab:hover { border-color: var(--ink); }
+  .tab[data-on="1"] { background: var(--ink); color: #fff; border-color: var(--ink); }
+
+  .card {
+    background: #fff; border: 1px solid var(--line); border-radius: 8px;
+    padding: 18px; margin-bottom: 16px;
+  }
+  .card h2 { font-size: 15px; margin: 0 0 10px; font-weight: 600; color: var(--muted); }
+  .script {
+    font-size: 19px; line-height: 1.9; padding: 14px;
+    background: #fffdf7; border-left: 3px solid var(--red); border-radius: 4px;
+    user-select: all;
+  }
+  .note { font-size: 13px; color: var(--muted); margin-top: 10px; }
+
+  .rec {
+    width: 100%; padding: 22px; font-size: 19px; font-family: inherit;
+    border: 2px solid var(--ink); border-radius: 8px; background: #fff;
+    cursor: pointer; font-weight: 600; transition: .12s; margin-top: 6px;
+  }
+  .rec:active, .rec[data-on="1"] { background: var(--red); color: #fff; border-color: var(--red); }
+  .rec:disabled { opacity: .4; cursor: not-allowed; }
+
+  .out {
+    min-height: 80px; padding: 12px; background: #faf9f6;
+    border: 1px solid var(--line); border-radius: 6px;
+    font-size: 17px; white-space: pre-wrap; word-break: break-all;
+  }
+  .out:empty::before { content: "（识别结果会出现在这里）"; color: #b8b4ac; }
+  .meta { font-size: 13px; color: var(--muted); margin-top: 8px; }
+
+  .row { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+  .btn {
+    padding: 9px 16px; border: 1px solid var(--line); background: #fff;
+    border-radius: 6px; cursor: pointer; font-size: 14px; font-family: inherit;
+    color: var(--ink);
+  }
+  .btn:hover { border-color: var(--ink); }
+  .btn.primary { background: var(--ink); color: #fff; border-color: var(--ink); }
+
+  .warn {
+    background: #fdf3f2; border: 1px solid #e8c4c0; color: #7a2c22;
+    padding: 12px 14px; border-radius: 6px; font-size: 13px; margin-bottom: 16px;
+  }
+  .ok { color: var(--green); }
+  .missing { color: var(--red); }
+  #flash {
+    position: fixed; left: 50%; top: 24px; transform: translateX(-50%);
+    background: var(--ink); color: #fff; padding: 10px 20px; border-radius: 6px;
+    font-size: 14px; opacity: 0; transition: .2s; pointer-events: none;
+  }
+  #flash[data-on="1"] { opacity: 1; }
+</style>
+</head>
+<body>
+
+<h1>「接班」Spike · ASR 测试台</h1>
+<div class="sub">选一段 → 按住说话 → 复制识别结果 → 粘贴到 <code>score.py</code></div>
+
+<div class="warn">
+  <strong>必须通过 localhost 访问</strong>，否则麦克风会被浏览器拒绝。<br>
+  在 <code>spike/</code> 目录下执行：<code>python3 -m http.server 8000</code><br>
+  然后打开 <code>http://localhost:8000/asr-test.html</code>
+</div>
+
+<div class="tabs" id="tabs"></div>
+
+<div class="card">
+  <h2>照着这段念</h2>
+  <div class="script" id="script">—</div>
+  <div class="note" id="note"></div>
+</div>
+
+<div class="card">
+  <h2>录音 + 识别</h2>
+  <button class="rec" id="rec">按住说话</button>
+  <div class="meta" id="status">就绪</div>
+</div>
+
+<div class="card">
+  <h2>识别结果</h2>
+  <div class="out" id="out"></div>
+  <div class="meta" id="timing"></div>
+  <div class="row">
+    <button class="btn primary" id="copy">复制结果</button>
+    <button class="btn" id="clear">清空</button>
+    <button class="btn" id="download">下载录音</button>
+  </div>
+</div>
+
+<div class="card">
+  <h2>槽位命中情况（浏览器内置识别 · 仅供参考）</h2>
+  <div id="slots" class="meta">识别后自动比对</div>
+  <div class="note">
+    注意：这里用的是浏览器内置的 Web Speech API（Chrome 走云端），
+    <strong>不等于</strong>我们正式接入的 ASR。<br>
+    本页只做「快速预判」，最终判定以 score.py 对正式 ASR 的结果为准。
+  </div>
+</div>
+
+<div id="flash"></div>
+
+<script>
+const CASES = {
+  T1: {
+    name: "T1 标准普通话",
+    script: "三床王秀兰今天喝水比较少，晚上需要观察痰液情况。五床不吃香菜。",
+    note: "对照组 · 测链路上限。这段拿不到高分说明链路本身有问题。",
+    slots: [
+      ["床号3", ["三床","3床"]], ["床号5", ["五床","5床"]],
+      ["姓名", ["王秀兰"]],
+      ["饮水少", ["喝水比较少","喝水少","水少","饮水少"]],
+      ["痰", ["痰液","痰"]],
+      ["香菜", ["不吃香菜","香菜"]]
+    ]
+  },
+  T2: {
+    name: "T2 河南口音",
+    script: "三床那个老太太今儿个水没咋喝，黑家你勤看着点，咳得有点黄。五床别给恁放香菜啊。",
+    note: "核心场景 · 决定成败。「黑家」= 夜里，「恁」= 你们。",
+    slots: [
+      ["床号3", ["三床","3床"]], ["床号5", ["五床","5床"]],
+      ["饮水少", ["水没咋喝","没咋喝","水没喝","没喝"]],
+      ["咳/黄", ["咳","黄"]],
+      ["夜里", ["黑家","夜里","晚上"]],
+      ["香菜", ["香菜"]]
+    ]
+  },
+  T3: {
+    name: "T3 赶下班·无序",
+    script: "呃那个……三床今天有点闹，水也不咋喝，你晚上看着点啊，还有那个谁五床说不吃香菜别放，对了三床好像有点痰。",
+    note: "快语速、信息重复、顺序乱。测能否在噪声里抓主线。",
+    slots: [
+      ["床号3", ["三床","3床"]], ["床号5", ["五床","5床"]],
+      ["饮水少", ["水也不咋喝","水少","不咋喝"]],
+      ["痰", ["痰"]], ["香菜", ["香菜"]]
+    ]
+  },
+  T4: {
+    name: "T4 老人语气",
+    script: "我……我妈……怎么还不来接我呀？",
+    note: "放慢、含糊、句尾拖音。不测提取，测能否听懂意图。",
+    slots: [
+      ["找母亲", ["我妈","妈","接我"]],
+      ["等待感", ["还不来","还不接","什么时候"]]
+    ]
+  },
+  T5: {
+    name: "T5 信息密集",
+    script: "三床王秀兰喝水少夜间盯痰，五床李建国血糖高别给甜的，七床不吃香菜，八床下午三点要看儿子。",
+    note: "4 个床号 + 4 件事。测多实体时的准确率衰减。",
+    slots: [
+      ["三床", ["三床","3床"]], ["五床", ["五床","5床"]],
+      ["七床", ["七床","7床"]], ["八床", ["八床","8床"]],
+      ["姓名", ["王秀兰"]],
+      ["饮水/痰", ["喝水少","水少","痰"]],
+      ["血糖忌甜", ["血糖","甜的","甜"]],
+      ["香菜", ["香菜"]],
+      ["三点看儿子", ["三点","儿子"]]
+    ]
+  }
+};
+
+let current = "T1";
+let recognition = null;
+let listening = false;
+let finalText = "";
+let mediaRecorder = null;
+let chunks = [];
+let startedAt = 0;
+
+const $ = id => document.getElementById(id);
+
+function norm(s) {
+  return s.replace(/[\s，。！？、；：""''（）()\.,!?;:~…\-—]/g, "");
+}
+
+// ── Tabs ──
+const tabsEl = $("tabs");
+Object.entries(CASES).forEach(([id, c]) => {
+  const b = document.createElement("button");
+  b.className = "tab";
+  b.textContent = c.name;
+  b.onclick = () => selectCase(id);
+  b.dataset.case = id;
+  tabsEl.appendChild(b);
+});
+
+function selectCase(id) {
+  current = id;
+  const c = CASES[id];
+  $("script").textContent = "「" + c.script + "」";
+  $("note").textContent = c.note;
+  document.querySelectorAll(".tab").forEach(t => {
+    t.dataset.on = t.dataset.case === id ? "1" : "0";
+  });
+  clearOut();
+}
+selectCase("T1");
+
+// ── 识别 ──
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+if (!SR) {
+  $("status").textContent = "❌ 此浏览器不支持 Web Speech API，请用 Chrome / Edge";
+  $("rec").disabled = true;
+} else {
+  recognition = new SR();
+  recognition.lang = "zh-CN";
+  recognition.continuous = true;
+  recognition.interimResults = true;
+
+  recognition.onresult = e => {
+    let interim = "";
+    for (let i = e.resultIndex; i < e.results.length; i++) {
+      const r = e.results[i];
+      if (r.isFinal) finalText += r[0].transcript;
+      else interim += r[0].transcript;
+    }
+    $("out").textContent = finalText + interim;
+  };
+
+  recognition.onerror = e => {
+    $("status").textContent = "⚠️ 识别错误：" + e.error +
+      (e.error === "not-allowed" ? "（未授权麦克风，检查是否通过 localhost 打开）" : "");
+    stopAll();
+  };
+
+  recognition.onend = () => {
+    if (listening) { try { recognition.start(); } catch (e) {} }
+  };
+}
+
+async function startAll() {
+  if (listening) return;
+  clearOut();
+  finalText = "";
+  startedAt = Date.now();
+
+  // 录音（留档，便于后面拿同一段音频去测正式 ASR）
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    chunks = [];
+    mediaRecorder = new MediaRecorder(stream);
+    mediaRecorder.ondataavailable = e => e.data.size && chunks.push(e.data);
+    mediaRecorder.start();
+  } catch (err) {
+    $("status").textContent = "⚠️ 麦克风不可用：" + err.name +
+      "（请用 http://localhost:8000 打开，不要用局域网 IP）";
+    return;
+  }
+
+  if (recognition) { try { recognition.start(); } catch (e) {} }
+  listening = true;
+  $("rec").dataset.on = "1";
+  $("rec").textContent = "松开结束";
+  $("status").textContent = "🎙 正在听……";
+  $("timing").textContent = "";
+}
+
+function stopAll() {
+  listening = false;
+  $("rec").dataset.on = "0";
+  $("rec").textContent = "按住说话";
+
+  if (recognition) { try { recognition.stop(); } catch (e) {} }
+  if (mediaRecorder && mediaRecorder.state !== "inactive") {
+    mediaRecorder.stop();
+    mediaRecorder.stream.getTracks().forEach(t => t.stop());
+  }
+
+  const secs = ((Date.now() - startedAt) / 1000).toFixed(1);
+  $("status").textContent = "已停止";
+  $("timing").textContent = `时长 ${secs}s ｜ 字数 ${norm(finalText).length}`;
+  setTimeout(renderSlots, 400);
+}
+
+// ── 槽位预判 ──
+function renderSlots() {
+  const c = CASES[current];
+  const text = norm(finalText);
+  if (!text) { $("slots").textContent = "识别后自动比对"; return; }
+
+  let hit = 0;
+  const parts = c.slots.map(([label, variants]) => {
+    const ok = variants.some(v => text.includes(norm(v)));
+    if (ok) hit++;
+    return `<span class="${ok ? 'ok' : 'missing'}">${ok ? '✅' : '❌'} ${label}</span>`;
+  });
+  const pct = (hit / c.slots.length * 100).toFixed(0);
+  $("slots").innerHTML =
+    parts.join(" ｜ ") +
+    `<div style="margin-top:8px"><strong>${hit}/${c.slots.length} = ${pct}%</strong></div>`;
+}
+
+// ── 按钮 ──
+const rec = $("rec");
+rec.addEventListener("mousedown", startAll);
+rec.addEventListener("touchstart", e => { e.preventDefault(); startAll(); }, { passive: false });
+rec.addEventListener("mouseup", stopAll);
+rec.addEventListener("mouseleave", () => { if (listening) stopAll(); });
+rec.addEventListener("touchend", e => { e.preventDefault(); stopAll(); }, { passive: false });
+
+function flash(msg) {
+  const f = $("flash");
+  f.textContent = msg;
+  f.dataset.on = "1";
+  setTimeout(() => f.dataset.on = "0", 1400);
+}
+
+$("copy").onclick = async () => {
+  const t = $("out").textContent.trim();
+  if (!t) return flash("还没内容");
+  try {
+    await navigator.clipboard.writeText(t);
+    flash("已复制，去 score.py 粘贴");
+  } catch (e) {
+    flash("复制失败，请手动选中");
+  }
+};
+
+$("clear").onclick = clearOut;
+
+function clearOut() {
+  $("out").textContent = "";
+  $("timing").textContent = "";
+  $("slots").textContent = "识别后自动比对";
+  finalText = "";
+}
+
+$("download").onclick = () => {
+  if (!chunks.length) return flash("没有录音");
+  const blob = new Blob(chunks, { type: "audio/webm" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = `${current}-${new Date().toISOString().slice(0,19).replace(/[:T]/g,"-")}.webm`;
+  a.click();
+  flash("已下载录音");
+};
+</script>
+</body>
+</html>
