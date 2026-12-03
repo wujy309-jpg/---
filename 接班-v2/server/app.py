@@ -121,7 +121,7 @@ class Handler(BaseHTTPRequestHandler):
         if not path.startswith("/api/") and code < 400:
             return
         # 长轮询每 20 秒一次，全记下来会淹掉真正有用的行。
-        if path == "/api/wait" and code < 400:
+        if path in ("/api/wait", "/api/notify") and code < 400:
             return
         elapsed = int((time.monotonic() - getattr(self, "_t0", time.monotonic())) * 1000)
         log.info("http", rid=getattr(self, "_rid", "-"),
@@ -193,6 +193,34 @@ class Handler(BaseHTTPRequestHandler):
                 since = 0
             rev = state.wait_for_change(since, timeout=20)
             return self._json(200, {"ok": True, "rev": rev})
+
+        if path == "/api/notify":
+            # 家属端订阅。按她自己那一床投递，游标之后的新通知才回。
+            # wait=0 用于首次对齐游标（不要挂 25 秒）。
+            who = self._who()
+            if not who:
+                return self._json(401, {"ok": False, "error": "设备未授权：会话无效或已过期"})
+            if who["role"] != "family":
+                return self._json(403, {"ok": False, "error": "只有家属端订阅家属通知"})
+            bed = who.get("bed") or 3
+            from urllib.parse import parse_qs as _parse
+            q = _parse(urlparse(self.path).query)
+            try:
+                after = int((q.get("after") or ["0"])[0])
+            except (TypeError, ValueError):
+                after = 0
+            blocking = (q.get("wait") or ["1"])[0] != "0"
+            deadline = time.monotonic() + 25
+            while blocking:
+                items = state.notify_for(bed, after)
+                if items or time.monotonic() >= deadline:
+                    break
+                state.wait_for_change(state.current_rev(),
+                                      timeout=max(0.2, min(5.0, deadline - time.monotonic())))
+            items = state.notify_for(bed, after)
+            return self._json(200, {"ok": True, "items": items,
+                                    "cursor": (items[-1]["id"] if items else after),
+                                    "bed": bed})
 
         if path == "/api/view":
             who = self._who()

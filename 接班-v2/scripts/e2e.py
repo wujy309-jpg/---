@@ -216,6 +216,20 @@ def main():
         check("院长端看到新增的呼叫事项",
               any("呼叫护士" in o["text"] for o in admin_view["view"]["open"]))
 
+        print("家属通知（App 关掉也要收到）")
+        status, empty, _ = client.call("GET", "/api/notify?after=0&wait=0", sid=fam2)
+        check("家属能订阅通知", status == 200, empty)
+        cursor = empty["cursor"]
+        # 上面已经交过 3 床的班，通知应当已经在队列里
+        status, batch, _ = client.call("GET", "/api/notify?after=0&wait=0", sid=fam2)
+        kinds = [n["kind"] for n in batch["items"]]
+        check("交接单生成了通知", "handover" in kinds, kinds)
+        check("通知只发给 3 床", all(n["bed"] == 3 for n in batch["items"]), batch["items"])
+        status, other, _ = client.call("GET", "/api/notify?after=0&wait=0", sid=sid)
+        check("护理端不能订阅家属通知", status == 403, other)
+        status, more, _ = client.call("GET", "/api/notify?after=%d&wait=0" % batch["cursor"], sid=fam2)
+        check("游标之后没有重复", more["items"] == [], more)
+
         print("运维面")
         status, _, headers = client.call("GET", "/api/health")
         check("健康检查不需要身份", status == 200)

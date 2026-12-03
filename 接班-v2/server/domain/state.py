@@ -93,6 +93,27 @@ def next_shift_info():
 STATE = {}
 
 
+# ─────────────────── 家属通知：只在「她该知道」的时候发 ───────────────────
+# 通知不是事件日志的转发。家属一天看一次，被她收到的东西必须能回答
+# 「我妈今天怎么样」「我该做什么」。所以只在这几件事上发：
+#   交接单生成、与档案冲突的自述（要她确认）、探视时间被改、护士处理了呼叫/用药。
+def notify(kind, bed, title, body):
+    if not bed:
+        return
+    seq = int(STATE.get("notifySeq") or 0) + 1
+    STATE["notifySeq"] = seq
+    STATE.setdefault("notify", []).append({
+        "id": seq, "bed": bed, "kind": kind, "title": title, "body": body,
+        "at": stamp(), "atISO": stamp_iso(),
+    })
+
+
+def notify_for(bed, after=0):
+    """这台设备该收到的通知。游标之后、属于这一位的，才算。"""
+    return [n for n in (STATE.get("notify") or [])
+            if n.get("bed") == bed and int(n.get("id") or 0) > after]
+
+
 # ─────────────────── 变更通知：四个端共用的「有变化了」 ───────────────────
 # 客户端不发 WebSocket，也不轮询全量状态：它们带着自己看到的版本号来问
 # /api/wait?rev=N，服务端把请求挂住，直到真的有变化才回答。一次改动的成本
@@ -294,6 +315,8 @@ def fresh():
                   "last": "上次 14:00", "pin": False, "closed": False, "by": None,
                   "kind": "task", "resolution": None, "closed_at": None}],
         "audit": [],
+        "notify": [],
+        "notifySeq": 0,
     }
 
 
@@ -324,6 +347,8 @@ def boot():
             o.setdefault("closed_at", None)
         _migrate_shape()
         STATE["family"]["open"] = False
+        STATE.setdefault("notify", [])
+        STATE.setdefault("notifySeq", 0)
     else:
         STATE.update(fresh())
     _rebind()
@@ -486,6 +511,8 @@ def change_visit(text, who, badge, event_type):
     f = fact("visit")
     f.update({"src": who, "when": stamp(), "badge": badge, "changed": True})
     add_audit(who, "女儿探视时间", before, nv, text)
+    notify("visit", (f.get("bed") if f else None) or 3, "探视时间被改了",
+           "%s 改成了「%s」，不对可以一键改回来。" % (who, nv))
     add_event(event_type, "探视时间：%s → %s（事实层更新）%s" % (before, nv, (" · " + note) if note else ""), "审计")
     return {"kind": "changed", "before": before, "after": nv, "note": note}
 
@@ -630,6 +657,7 @@ def _amend(n, text, ag=None):
         open_risk("%d 床 · 九防：%s" % (bed, res["tag"]), "交班补充命中 · 夜班跟到关闭", "夜班跟", kind="risk")
     if added:
         add_audit(n.get("by") or "", "交接单补充：%s" % resident_label(bed), "", "；".join(added), text)
+        notify("amend", bed, "%s 的交接单补了一条" % resident_label(bed), "、".join(added))
         add_event("交接单补充", "%s · %s" % (resident_label(bed), "、".join(added)), "审计", bed=bed)
         n["dialog"].append({"who": "sys",
                             "text": "补上了 %d 条。这张交接单已更新，改动进了审计。" % len(added)})
@@ -854,6 +882,10 @@ def build_handover():
                   % (len(untouched), stamp()), "证据", bed=None)
     n["sheet"] = True
     n["just_filled"] = []
+    if bed:
+        notable = [item_text(i) for i in items3 if _it(i)["k"] in ("anomaly", "todo", "advice")]
+        notify("handover", bed, "%s 的交接单生成了" % resident_label(bed),
+               ("；".join(notable[:3]) + "。") if notable else "白班已经交班，今天没有特别要交代的。")
 
 
 def handover_count():
@@ -913,6 +945,11 @@ def close_open(oid, by, note):
             o["resolution"] = note or "已处理"
             o["closed_at"] = stamp_iso()
             o["closedLabel"] = clock.hhmm(clock.parse(o["closed_at"]))
+            bed_of_item = bed_num(o.get("text"))
+            if bed_of_item and o.get("kind") in ("call", "med"):
+                notify(o["kind"], bed_of_item,
+                       "呼叫已处理" if o["kind"] == "call" else "用药问题已答复",
+                       "由 %s 在 %s 处理：%s" % (by, o.get("closedLabel"), o["resolution"]))
             add_event("关闭未闭合", "%s · 由 %s 关闭（%s）" % (o["text"], by, o["resolution"]))
             add_audit(by, "未闭合：" + o["text"], "未关闭", "已关闭：" + o["resolution"], note)
             return
@@ -972,6 +1009,8 @@ def elder_say(text, bed=3):
                                      "conflict": "档案：女儿%s来" % STATE["visit"], "status": "待家属确认"})
             add_event("待确认", "「%s」与档案冲突 → 进隔离区，不当事实用；不确认、不否定" % text, "?")
             open_risk("%s 自述：「%s」" % (who, text), "与档案冲突 · 请家属核一句", "家属确认", kind="pending")
+            notify("pending", bed, "有句话想请你确认",
+                   "她说「%s」。这和护理记录对不上，我们没当成事实用。" % text)
     elif re.search(r"接我|什么时候.*来|妈.*(来|接)", text):
         e["asks"] += 1
         if STATE["visit_changed"]:
