@@ -129,6 +129,13 @@ body { background: var(--page); display: flex; flex-direction: column; }
 .num .num-more { display: block; margin-top: 6px; font-size: 12px; color: var(--clay); opacity: .6; }
 .nums > button.num:hover .num-more { opacity: 1; }
 
+/* 点卡片滚到对应面板时闪一下，不然不知道滚到了哪 */
+@keyframes jb-flash {
+  0%   { box-shadow: 0 0 0 0 rgba(158, 91, 55, .55); }
+  100% { box-shadow: 0 0 0 10px rgba(158, 91, 55, 0); }
+}
+.flash { animation: jb-flash .9s ease-out 1; border-color: var(--clay) !important; }
+
 /* ── 明细抽屉：右侧滑出，只读摊开，不新算数 ── */
 .drill[hidden] { display: none !important; }
 .drill { position: fixed; inset: 0; z-index: 60; display: flex; justify-content: flex-end; }

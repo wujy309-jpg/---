@@ -11,8 +11,8 @@ const LEDGER_MODE = QS.get('ledger') === '1';
 /* ?archive=1 往期列表；?ledger=1&day=YYYY-MM-DD 打开某一天的存档副本 */
 const ARCHIVE_MODE = QS.get('archive') === '1';
 const DAY = QS.get('day');
-/* ?card=roster|items|open|confirm 直接打开某一块明细：
-   院长可以把「未闭合」这一页单独收藏或转给人，不用每次点一遍。 */
+/* ?card=roster|confirm 直接打开某一块明细（只有这两块有抽屉）：
+   院长可以把名册或回执单独收藏或转给人，不用每次点一遍。 */
 const CARD = QS.get('card');
 
 async function load() {
@@ -264,12 +264,12 @@ function render() {
           <div class="l">本班在册<span>本班名册 · 全院 ${st.beds} 张床</span></div>
           <span class="num-more">看是哪几位 ›</span>
         </button>
-        <button class="num" type="button" data-card="items" aria-haspopup="dialog">
+        <button class="num" type="button" data-jump="sec-items">
           <div class="v">${st.count}</div>
           <div class="l">今日交接项<span>${w.handoverItems ? '可逐条核对' : '本班还没有交接单'}</span></div>
           <span class="num-more">看每一条 ›</span>
         </button>
-        <button class="num ${st.open ? 'bad' : 'good'}" type="button" data-card="open" aria-haspopup="dialog">
+        <button class="num ${st.open ? 'bad' : 'good'}" type="button" data-jump="sec-open">
           <div class="v">${st.open}</div>
           <div class="l">没关掉的事<span>${u.n ? '其中 ' + u.n + ' 项有人在等'
         : (st.open ? '都是交班遗留' : '今天没有没关掉的事')}</span></div>
@@ -306,7 +306,7 @@ function render() {
 
       ${coveragePanel()}
 
-      <div class="unc"><h3>⚠ 哪几件还没关掉 <span>${V.open.length} 项 · 按「谁在等」排序</span></h3>
+      <div class="unc" id="sec-open"><h3>⚠ 哪几件还没关掉 <span>${V.open.length} 项 · 按「谁在等」排序</span></h3>
         ${V.open.length ? V.open.map(o => `<div class="it k-${esc(o.kind || 'task')}">
           <div class="main"><span><em class="kind k-${esc(o.kind || 'task')}">${esc(KIND[o.kind] || '事项')}</em>${esc(o.text)} · ${esc(o.reason)} · 由${esc(o.shift)}</span>
           <button class="btn sm ghost" onclick="this.closest('.it').querySelector('.det').classList.toggle('hidden')">查看</button></div>
@@ -314,7 +314,7 @@ function render() {
         : `<div class="zero">✓ 今天没有没关掉的事。</div>`}
       </div>
 
-      <div class="panel wide">
+      <div class="panel wide" id="sec-items">
         <h3>今日交接了什么 <span>${V.handover ? esc(V.handover.by) + ' · ' + esc(V.handover.at) : '交接单还没生成'}</span></h3>
         ${V.handover
         ? `<div class="items">${V.handover.items.map(i => `<span class="item${i.k === 'miss' ? ' miss' : ''}">${i.bed ? esc(i.bed) + ' 床 · ' : ''}${esc(i.text)}${i.k === 'advice' ? ' <em class="itag">系统建议</em>' : i.k === 'todo' ? ' <em class="itag amber">下一班执行</em>' : i.k === 'fact' ? ' <em class="itag">档案</em>' : ''}</span>`).join('')}</div>`
@@ -378,54 +378,6 @@ function drillRoster() {
   };
 }
 
-function drillItems() {
-  const h = V.handover;
-  if (!h) {
-    return {
-      title: '今日交接项', sub: '0 条',
-      body: `<div class="drill-lead">今天还没有生成交接单。这里是 0——<b>不是「今天没事」，是「还没交班」</b>。</div>
-        <div class="drill-none">等白班把交接单交了，这一栏才有数字可核。</div>`,
-    };
-  }
-  const rows = h.items.map(i => `<tr>
-    <td style="width:70px">${i.bed ? esc(i.bed) + ' 床' : '—'}</td>
-    <td>${esc(i.text)}</td>
-    <td style="width:110px">${esc(ITEM[i.k] || '')}</td></tr>`).join('');
-  return {
-    title: '今日交接项', sub: `${h.items.length} 条 · ${h.by} ${h.at} 生成`,
-    body: `<div class="drill-lead">这个数数的是<b>条目</b>，不是人数：同一位老人说了三件事就是三条。
-      「系统建议」是系统按九防加的，不是护理员说的，单独列在来源里。
-      交班后补录的条目也在表里——卡片上的数字就是这张表的行数，对得上。</div>
-      <table class="drill-tb"><thead><tr><th>床号</th><th>内容</th><th>来源</th></tr></thead>
-      <tbody>${rows}</tbody></table>
-      ${h.missing ? '<div class="warn-line" style="margin-top:12px">⚠ 有一条「要你跟什么」没交代，夜班看不到。</div>' : ''}`,
-  };
-}
-
-function drillOpen() {
-  const list = V.open || [], closed = V.closed || [];
-  const openRows = list.map(o => `<tr>
-    <td style="width:84px"><em class="kind k-${esc(o.kind || 'task')}">${esc(KIND[o.kind] || '事项')}</em></td>
-    <td>${esc(o.text)}<span class="drill-note">${esc(o.reason)} · 由${esc(o.shift)}</span></td>
-    <td style="width:130px">${esc(o.last)}</td></tr>`).join('');
-  const closedRows = closed.map(o => `<tr>
-    <td style="width:84px"><em class="kind k-${esc(o.kind || 'task')}">${esc(KIND[o.kind] || '事项')}</em></td>
-    <td>${esc(o.text)}<span class="drill-note">${o.resolution ? '处理结果：' + esc(o.resolution) : '没写处理结果'}</span></td>
-    <td style="width:130px">${esc(o.by || '')}${o.at ? ' · ' + esc(o.at) : ''}</td></tr>`).join('');
-  return {
-    title: '没关掉的事', sub: `${list.length} 项还开着${closed.length ? ` · ${closed.length} 项今天已关` : ''}`,
-    body: `<div class="drill-lead">只算<b>还没关掉的</b>。关掉时必须写一句怎么处理的，才会移到下面那一节——
-      所以「关了」不等于「消失了」，是留痕。排序按「谁最等不起」：呼叫 &gt; 用药 &gt; 九防 &gt; 待核实 &gt; 遗留。</div>
-      ${list.length
-        ? `<table class="drill-tb"><thead><tr><th>类别</th><th>事项</th><th>上次执行</th></tr></thead><tbody>${openRows}</tbody></table>`
-        : '<div class="drill-none">✓ 今天没有没关掉的事。</div>'}
-      ${closed.length
-        ? `<h4 class="drill-h4">已关闭 · 怎么处理的</h4>
-           <table class="drill-tb"><thead><tr><th>类别</th><th>事项</th><th>关闭人 · 时间</th></tr></thead><tbody>${closedRows}</tbody></table>`
-        : ''}`,
-  };
-}
-
 function drillConfirm() {
   const st = V.stats, sh = V.shifts || [];
   const chain = sh.map(s => `<div class="shift-row">
@@ -449,7 +401,9 @@ function drillConfirm() {
   };
 }
 
-const DRILL = { roster: drillRoster, items: drillItems, open: drillOpen, confirm: drillConfirm };
+// 只留没有等价面板的两块：名册、回执。
+// 「今日交接项」和「没关掉的事」点卡片是滚到下面那块列表，不再弹第二份。
+const DRILL = { roster: drillRoster, confirm: drillConfirm };
 let drillFrom = null;
 
 function drillShell() {
@@ -493,6 +447,18 @@ function closeDrill() {
 }
 
 document.addEventListener('click', e => {
+  /* 有等价面板的两张卡：不弹第二份列表，滚到下面那块并闪一下。
+     明细只留一份，卡片负责把你带过去。 */
+  const jump = e.target.closest('[data-jump]');
+  if (jump) {
+    const tgt = document.getElementById(jump.dataset.jump);
+    if (tgt) {
+      tgt.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      tgt.classList.add('flash');
+      setTimeout(() => tgt.classList.remove('flash'), 1200);
+    }
+    return;
+  }
   const card = e.target.closest('[data-card]');
   if (card) { openDrill(card.dataset.card); return; }
   if (e.target.closest('.drill-x') || e.target.classList.contains('drill-bg')) closeDrill();
