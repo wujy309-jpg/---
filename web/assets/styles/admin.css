@@ -276,3 +276,13 @@
 .a-lookup input:focus { outline: 2px solid var(--clay); outline-offset: 1px; }
 .a-lookup-hint { font-size: 13px; color: var(--muted); }
 .a-lookup-hint.bad { color: var(--red); }
+
+/* 补录条目的出处：跟在条目后面，小字，不抢内容 */
+.a-chip-by {
+  margin-left: 6px;
+  font-style: normal;
+  font-size: 11.5px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}

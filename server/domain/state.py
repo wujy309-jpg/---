@@ -809,21 +809,32 @@ def _absorb_other_beds(text, main_bed):
 
 
 def _amend(n, text, ag=None):
-    """已经交过班的人又说了新情况：追加进原交接单，改不改都留痕。"""
+    """已经交过班的人又说了新情况：追加进原交接单，改不改都留痕。
+
+    补进来的这条要带出处：谁、几点说的。账本上写「痰偏黄」却不写是谁补的，
+    接班的人分不清这是交班时说的还是事后补的——这两种的可信度不一样。
+    """
     res = _understand(text, ag)
     bed = active_bed()
     h = handover_for(bed)
     n["dialog"].append({"who": "nurse", "text": text})
     if not h:
         return
+    stamp_text = stamp()
     added = []
+
+    def mark(item):
+        item.update({"src": "补录", "by": n.get("by") or "", "byId": n.get("byId") or "",
+                     "at": stamp_text})
+        return item
+
     for a in res.get("anomalies") or []:
         if all(item_text(i) != a for i in h["items3"]):
-            h["items3"].append({"t": a, "k": "anomaly", "src": "nurse"})
+            h["items3"].append(mark({"t": a, "k": "anomaly"}))
             added.append(a)
     todo = (res.get("todo") or "").strip()
     if todo and all(item_text(i) != todo for i in h["items3"]):
-        h["items3"].append({"t": todo, "k": "todo", "src": "nurse"})
+        h["items3"].append(mark({"t": todo, "k": "todo"}))
         added.append(todo)
     if res.get("tag") and bed:
         open_risk("%d 床 · 九防：%s" % (bed, res["tag"]), "交班补充命中 · 夜班跟到关闭", "夜班跟", kind="risk")
@@ -833,7 +844,8 @@ def _amend(n, text, ag=None):
         notify("amend", bed, "%s 的交接单补了一条" % resident_label(bed), "、".join(added))
         add_event("交接单补充", "%s · %s" % (resident_label(bed), "、".join(added)), "审计", bed=bed)
         n["dialog"].append({"who": "sys",
-                            "text": "补上了 %d 条。这张交接单已更新，改动进了审计。" % len(added)})
+                            "text": "补上了 %d 条（记了谁、几点补的）。这张交接单已更新，改动进了审计。"
+                                    % len(added)})
     else:
         n["dialog"].append({"who": "sys", "text": "这句没有新的内容，我就没往交接单里加。"})
 
@@ -1369,19 +1381,71 @@ def family_resolve(index, accept, corrected, bed):
 
 # ───────────────────── 按角色裁剪的视图 ─────────────────────
 def _handovers_rows():
-    """已生成的交接单，一张一条。院长端、替班端都按这个看，不假设只有一张。"""
+    """已生成的交接单，一张一条。院长端、替班端都按这个看，不假设只有一张。
+
+    条目上带着出处：交班后补录的那几条，谁补的、几点补的也一路带下去——
+    账本要能回答「这句是交班时说的，还是事后补的」。
+    """
     rows = []
     for h in STATE["handovers"].values():
+        items = []
+        for i in h["items3"]:
+            it = _it(i)
+            row = {"bed": h.get("bed"), "t": item_text(i), "k": it["k"], "src": it["src"]}
+            if isinstance(i, dict):
+                for key in ("by", "byId", "at"):
+                    if i.get(key):
+                        row[key] = i[key]
+            items.append(row)
+        items += [{"bed": h.get("bed"), "t": item_text(i), "k": "fact", "src": _it(i)["src"]}
+                  for i in h["items5"]]
         rows.append({
             "bed": h.get("bed"), "bedLabel": h.get("bedLabel"), "shift": h.get("shift"),
             "by": h.get("by"), "byId": h.get("byId"), "at": h.get("at"), "atISO": h.get("atISO"),
             "missing": bool(h.get("todoMissing")),
-            "items": [{"bed": h.get("bed"), "t": item_text(i), "k": _it(i)["k"], "src": _it(i)["src"]}
-                      for i in h["items3"]]
-                     + [{"bed": h.get("bed"), "t": item_text(i), "k": "fact", "src": _it(i)["src"]}
-                        for i in h["items5"]],
+            "items": items,
         })
     return rows
+
+
+def _doers():
+    """这一班谁动过手，以及做了什么。
+
+    系统看不见「人到没到岗」——没有排班表就不该编一个在岗人数。所以这里只
+    陈述它有证据的那部分：谁交的班、谁签的字、谁补录过、谁关掉了哪件事。
+    没有账号的人不会出现在这里，因为系统真的没看见她动过手。
+    """
+    acts = {}
+
+    def add(name, pid, text, at):
+        key = pid or name or ""
+        if not key:
+            return
+        row = acts.setdefault(key, {"id": pid or "", "name": name or "", "acts": [], "last": ""})
+        row["acts"].append(text)
+        if at and str(at) > row["last"]:
+            row["last"] = str(at)
+
+    for h in STATE["handovers"].values():
+        n = len(h.get("items3") or []) + len(h.get("items5") or [])
+        add(h.get("by"), h.get("byId"),
+            "交班 %s · %s · %d 项" % (h.get("at") or "—", h.get("bedLabel") or "", n),
+            h.get("atISO") or "")
+    conf = STATE.get("confirmed") or {}
+    if conf:
+        add(conf.get("by"), conf.get("byId"),
+            "确认接班 %s · 看到 %d 项" % (conf.get("at") or "—", conf.get("seenItems") or 0),
+            conf.get("atISO") or "")
+    for o in STATE["open"]:
+        if o.get("closed") and o.get("by"):
+            add(o.get("by"), o.get("by_id"),
+                "关掉「%s」（%s）" % (o.get("text") or "", o.get("resolution") or "已处理"),
+                o.get("closed_at") or "")
+    for a in STATE["audit"]:
+        if str(a.get("target") or "").startswith("交接单"):
+            add(a.get("who"), a.get("by_id"),
+                "改了交接单：%s" % (a.get("target") or ""), a.get("at") or "")
+    return sorted(acts.values(), key=lambda x: x["last"], reverse=True)
 
 
 def _hbed_raw():
@@ -1705,6 +1769,7 @@ def _admin_view():
                   "shiftsTotal": 1, "shiftsConfirmed": 1 if conf else 0},
         "open": opened,
         "shifts": _shift_rows(),
+        "doers": _doers(),
         "handovers": rows,
         "handover": (rows[-1] if rows else None),
         "ward": {"beds": STATE.get("wardBeds"), "occupied": len(residents()),
@@ -1736,6 +1801,7 @@ def archive_day():
         "handover": v["handover"],
         "open": v["open"],
         "ward": v["ward"],
+        "doers": v.get("doers") or [],
         "closed": [{"text": o["text"], "kind": o.get("kind"), "by": o.get("by"),
                     "byId": o.get("by_id"), "resolution": o.get("resolution"),
                     "at": o.get("closed_at"), "atLabel": o.get("closedLabel")}

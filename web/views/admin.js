@@ -392,6 +392,8 @@ function boardPanel() {
           : '<div class="a-zero">今天没有没关掉的事。<span>床边呼叫、用药问题、家属更正、交班遗留都会生成事项；处理完并关掉，它才会从这里消失。</span></div>') +
       "</section>" +
 
+      doersSection(v.doers, "今天") +
+
       '<section class="card pad a-block">' +
         '<h3>今日交接了什么<span class="sub">' + sheets.length + " 张单 · " + num(st.count) + " 项</span></h3>" +
         (sheets.length
@@ -481,11 +483,44 @@ function sheetRow(x) {
 function itemChip(item) {
   const kind = item.k || "anomaly";
   const tone = kind === "miss" ? "miss" : (kind === "advice" ? "advice" : (kind === "fact" ? "fact" : ""));
+  // 补录的条目带出处：谁补的、几点补的。交班时说的和事后补的可信度不一样，
+  // 账上必须分得出来，否则接班的人以为这是签字时看到的那份。
+  const by = item.src === "补录" && item.by
+    ? '<i class="a-chip-by">补录 ' + esc([item.by, item.byId, item.at].filter(Boolean).join(" ")) + "</i>"
+    : "";
   return (
     '<span class="a-chip' + (tone ? " " + tone : "") + '">' +
       (ITEM_LABEL[kind] ? '<i class="a-chip-k">' + esc(ITEM_LABEL[kind]) + "</i>" : "") +
-      esc(item.t || "") +
+      esc(item.t || "") + by +
     "</span>"
+  );
+}
+
+/* 这一班谁动过手：只写有证据的动作，不编「在岗人数」。
+   系统看不见人到没到岗，只看得见谁交的班、谁签的字、谁关掉了什么。 */
+function doersSection(doers, dayLabel) {
+  const rows = doers || [];
+  return (
+    '<section class="card pad a-block">' +
+      "<h3>这一班谁动过手<span class=\"sub\">" + esc(dayLabel || "最近的动作") + " · " +
+        rows.length + " 位</span></h3>" +
+      (rows.length
+        ? '<div class="table-wrap"><table class="tbl a-dense">' +
+            "<thead><tr><th>谁</th><th>做了什么</th><th>最后动作</th></tr></thead><tbody>" +
+            rows.map((row) => (
+              "<tr>" +
+                "<td>" + byText(row.name, row.id) + "</td>" +
+                "<td>" + (row.acts && row.acts.length
+                  ? row.acts.map((a) => esc(a)).join("<br>")
+                  : '<span class="muted">没有动作记录</span>') + "</td>" +
+                '<td class="num">' + esc(when(row.last) || "—") + "</td>" +
+              "</tr>"
+            )).join("") +
+            "</tbody></table></div>" +
+            '<p class="a-caliber">系统看不见「人到没到岗」，只看得见谁交的班、谁签的字、谁补录过、谁关掉了哪件事。' +
+            "没有账号的人不会出现在这张表里——不是她不干活，是系统真的没看见。</p>"
+        : '<div class="a-zero">还没有人在这份账上动过手。</div>') +
+    "</section>"
   );
 }
 
@@ -609,6 +644,8 @@ function archiveDayPanel(dayKey) {
         (shifts.length ? shifts.map(shiftRow).join("") : '<div class="a-zero">这天没有班次信息。</div>') +
       "</div>" +
     "</section>" +
+
+    doersSection(d.doers, "那天的动作") +
 
     '<section class="card pad a-block">' +
       '<h3>那天的交接单<span class="sub">' + sheets.length + " 张</span></h3>" +

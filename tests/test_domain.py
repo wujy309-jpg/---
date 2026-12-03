@@ -386,6 +386,39 @@ class DomainTest(unittest.TestCase):
         for text in ("", "   ", "上次那事", "你说呢", "上个月"):
             self.assertIsNone(state.parse_day(text, today), text)
 
+    # ── 8. 明细带出处：交班时说的，还是事后补的 ──
+    def test_amend_marks_who_added_it_and_when(self):
+        a = {"id": "HL-0731", "role": "nurse", "name": "李秀莲"}
+        state.apply("nurse", a, "nurse.say", {"text": "三床咳得厉害"})
+        state.apply("nurse", a, "nurse.say", {"text": "两小时看一次"})
+        state.apply("nurse", a, "nurse.say", {"text": "都正常"})
+        # 交班之后又补了一句：这条要能说出是谁、几点补的
+        state.apply("nurse", a, "nurse.say", {"text": "三床还咳，痰更黄了"})
+        items = state.view_for("admin", "院长")["handovers"][0]["items"]
+        pool = [i for i in items if i.get("src") == "补录"]
+        self.assertTrue(pool, items)
+        self.assertEqual(pool[0]["by"], "李秀莲")
+        self.assertEqual(pool[0]["byId"], "HL-0731")
+        self.assertTrue(pool[0]["at"])
+
+    def test_doers_lists_evidence_not_headcount(self):
+        """没有排班表就不编在岗人数：只写谁动过手、做了什么。"""
+        a = {"id": "HL-0731", "role": "nurse", "name": "李秀莲"}
+        b = {"id": "HL-0901", "role": "relief", "name": "李秀莲"}
+        state.apply("nurse", a, "nurse.say", {"text": "三床咳得厉害"})
+        state.apply("nurse", a, "nurse.say", {"text": "两小时看一次"})
+        state.apply("nurse", a, "nurse.say", {"text": "都正常"})
+        state.apply("relief", b, "nurse.confirm", {})
+
+        doers = state.view_for("admin", "院长")["doers"]
+        by_id = {d["id"]: d for d in doers}
+        self.assertIn("HL-0731", by_id, doers)
+        self.assertIn("HL-0901", by_id, doers)
+        self.assertTrue(any("交班" in x for x in by_id["HL-0731"]["acts"]))
+        self.assertTrue(any("确认接班" in x for x in by_id["HL-0901"]["acts"]))
+        # 两个同名的人分成两行，没有并成一条
+        self.assertEqual(len(doers), 2, doers)
+
 
 if __name__ == "__main__":
     unittest.main()
