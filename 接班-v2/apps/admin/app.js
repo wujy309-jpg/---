@@ -118,6 +118,8 @@ function ledger(D, on) {
     <h1>接班 · 交班记录</h1>
     <div class="lg-meta">
       <span>日期：${esc(D.date)}</span><span>白班 ${esc(a.range)} · ${esc(a.who)} → ${esc(b.name)}</span>
+      <!-- 谁交的、几点交的：这份东西的价值一半在签字，抬头就得写清 -->
+      <span>交班人：${h ? esc(h.by) + ' ' + esc(h.at) : '（今天还没有交接单）'}</span>
       <span>本页生成：${esc(D.clock)}</span>
     </div>
 
@@ -154,6 +156,13 @@ function ledger(D, on) {
       ? ` · ${esc(st.confirmedBy || '')} ${esc(st.confirmedAt || '')} 确认，看到 ${st.seenItems || 0} 项`
       : '（还没人确认）'}。</p>
 
+    <!-- 页脚这句是说「未作补充」，那也得让人能核：把本页到底装了多少条摆出来 -->
+    <div class="lg-meta" style="margin-top:20px;padding-top:6px;border-top:1px dashed #999">
+      <span>本页含：${h ? h.items.length : 0} 条交接项 · ${D.open.length} 条没关掉的事 · ${D.closed.length} 条已关闭
+        · ${D.verified.length} 次逐个核对</span>
+      <span>${h ? '交接 ' + esc(h.at) : '未交接'} → ${st.confirmedAt ? '确认 ' + esc(st.confirmedAt) : '尚未确认'}</span>
+    </div>
+
     <p class="lg-foot">本页由系统按数据库中的记录生成，未作任何补充或推断。
       没有记录的地方就写「没有」，不补。</p>
   </div>`;
@@ -175,11 +184,14 @@ function render() {
       <div class="panel wide">
         <h3>往期存档 <span>${list.length} 天 · 每天交接确认后自动冻结一份</span></h3>
         ${list.length ? `<table class="drill-tb">
-          <thead><tr><th style="width:170px">日期</th><th>交接项</th><th>没关掉</th><th>交接确认</th><th style="width:90px"></th></tr></thead>
+          <thead><tr><th style="width:190px">日期</th><th style="width:170px">交班人</th><th>交接项</th><th>没关掉</th><th>交接确认</th><th style="width:90px"></th></tr></thead>
           <tbody>${list.map(a => {
       const isToday = a.date_key === TODAY_KEY;
       return `<tr>
               <td>${esc(a.date)}${isToday ? ' <em class="covtag is-blanket">今天</em>' : ''}</td>
+              <td>${a.handover
+          ? esc(a.handover.by) + ' ' + esc(a.handover.at)
+          : '<span class="drill-note">没有交接单</span>'}</td>
               <td>${a.stats.count} 条</td>
               <td>${a.stats.open} 项</td>
               <td>${a.stats.confirmed
