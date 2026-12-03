@@ -65,6 +65,7 @@ CREATE TABLE IF NOT EXISTS open_items (
   pin       INTEGER DEFAULT 0,
   closed    INTEGER DEFAULT 0,
   by        TEXT,
+  by_id     TEXT,
   kind      TEXT,
   resolution TEXT,
   closed_at TEXT,
@@ -93,11 +94,12 @@ def _migrate(conn):
                 conn.execute("ALTER TABLE %s ADD COLUMN %s %s" % (table, name, ddl))
 
     # 只加不删，跑多少次都安全。老库的 at 为空 = 当时还没记完整时刻。
+    # by_id 是工号：同名的人在账本上要分得开，重启之后也得还分得开。
     add("open_items", (("kind", "TEXT"), ("resolution", "TEXT"), ("closed_at", "TEXT"),
-                       ("last_at", "TEXT"), ("closed_label", "TEXT")))
+                       ("last_at", "TEXT"), ("closed_label", "TEXT"), ("by_id", "TEXT")))
+    add("audit", (("at", "TEXT"), ("by_id", "TEXT")))
     add("events", (("at", "TEXT"),))
     add("pending", (("at", "TEXT"),))
-    add("audit", (("at", "TEXT"),))
 
 
 def init():
@@ -144,16 +146,16 @@ def save(state):
              for p in state["pending"]],
         )
         conn.executemany(
-            "INSERT INTO audit(t,at,who,target,before_v,after_v,raw) VALUES(?,?,?,?,?,?,?)",
-            [(a.get("t"), a.get("at"), a.get("who"), a.get("target"), a.get("before"),
-              a.get("after"), a.get("raw")) for a in state["audit"]],
+            "INSERT INTO audit(t,at,who,by_id,target,before_v,after_v,raw) VALUES(?,?,?,?,?,?,?,?)",
+            [(a.get("t"), a.get("at"), a.get("who"), a.get("by_id"), a.get("target"),
+              a.get("before"), a.get("after"), a.get("raw")) for a in state["audit"]],
         )
         conn.executemany(
-            "INSERT INTO open_items(id,text,reason,shift,last_t,last_at,pin,closed,by,kind,"
-            "resolution,closed_at,closed_label) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "INSERT INTO open_items(id,text,reason,shift,last_t,last_at,pin,closed,by,by_id,kind,"
+            "resolution,closed_at,closed_label) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             [(o["id"], o.get("text"), o.get("reason"), o.get("shift"), o.get("last"), o.get("lastAt"),
               1 if o.get("pin") else 0, 1 if o.get("closed") else 0, o.get("by"),
-              o.get("kind"), o.get("resolution"), o.get("closed_at"), o.get("closedLabel"))
+              o.get("by_id"), o.get("kind"), o.get("resolution"), o.get("closed_at"), o.get("closedLabel"))
              for o in state["open"]],
         )
         # nurse / handover 是「当前在交的那位」「当前这张交接单」的别名，
@@ -188,13 +190,13 @@ def load():
              "conflict": r["conflict"], "status": r["status"]}
             for r in conn.execute("SELECT * FROM pending ORDER BY seq")]
         state["audit"] = [
-            {"t": r["t"], "at": r["at"], "who": r["who"], "target": r["target"],
+            {"t": r["t"], "at": r["at"], "who": r["who"], "by_id": r["by_id"], "target": r["target"],
              "before": r["before_v"], "after": r["after_v"], "raw": r["raw"]}
             for r in conn.execute("SELECT * FROM audit ORDER BY seq")]
         state["open"] = [
             {"id": r["id"], "text": r["text"], "reason": r["reason"], "shift": r["shift"],
              "last": r["last_t"], "lastAt": r["last_at"], "pin": bool(r["pin"]),
-             "closed": bool(r["closed"]), "by": r["by"], "kind": r["kind"],
+             "closed": bool(r["closed"]), "by": r["by"], "by_id": r["by_id"], "kind": r["kind"],
              "resolution": r["resolution"], "closed_at": r["closed_at"],
              "closedLabel": r["closed_label"]}
             for r in conn.execute("SELECT * FROM open_items ORDER BY rowid")]

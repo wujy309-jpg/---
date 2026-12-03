@@ -576,7 +576,8 @@ class Handler(BaseHTTPRequestHandler):
         if action == "nurse.say":
             pre = state.prepare((data.get("text") or "").strip())
         with state.LOCK:
-            state.apply(who["role"], who["name"], action, data, pre=pre,
+            # 身份整份下传（含工号）：同名的人靠工号分开，不靠姓名。
+            state.apply(who["role"], who, action, data, pre=pre,
                         bed=who["bed"], key=who["id"])
             view = state.view_for(who["role"], who["name"], bed=who["bed"], key=who["id"])
         return self._json(200, {"ok": True, "view": view})

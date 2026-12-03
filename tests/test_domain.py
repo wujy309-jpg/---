@@ -276,6 +276,59 @@ class DomainTest(unittest.TestCase):
             v = state.view_for(role, who, bed=bed)
             self.assertEqual(v["role"], role)
 
+    # ── 6. 工号：名字给人看，工号给系统认人 ──
+    def test_staff_id_is_recorded_next_to_the_name(self):
+        """一层楼两个「李秀莲」不稀奇：记录里必须同时有姓名和工号。"""
+        a = {"id": "HL-0731", "role": "nurse", "name": "李秀莲"}
+        b = {"id": "HL-0901", "role": "relief", "name": "李秀莲"}
+        state.apply("nurse", a, "nurse.say", {"text": "三床咳得厉害"})
+        state.apply("nurse", a, "nurse.say", {"text": "两小时看一次"})
+        state.apply("nurse", a, "nurse.say", {"text": "都正常"})
+        state.apply("relief", b, "nurse.confirm", {})
+
+        h = state.STATE["handovers"]["3"]
+        self.assertEqual(h["by"], "李秀莲")
+        self.assertEqual(h["byId"], "HL-0731", "交班的是 A，不能因为同名算到 B 头上")
+        self.assertEqual(state.STATE["confirmed"]["byId"], "HL-0901")
+
+        v = state.view_for("admin", "院长")
+        self.assertEqual(v["stats"]["confirmedById"], "HL-0901")
+        self.assertEqual(v["handovers"][0]["byId"], "HL-0731")
+        self.assertEqual(state.shift_block()["confirmedById"], "HL-0901")
+
+    def test_person_never_guesses_an_id_from_a_name(self):
+        """只有姓名时工号留空：空着比认错人强。"""
+        self.assertEqual(state.person("李秀莲"), ("李秀莲", ""))
+        self.assertEqual(state.person({"name": "李秀莲"}), ("李秀莲", ""))
+        self.assertEqual(state.person({"id": "HL-0731", "name": "李秀莲"}), ("李秀莲", "HL-0731"))
+
+    def test_same_person_prefers_the_staff_id(self):
+        self.assertTrue(state.same_person({"id": "HL-0731", "name": "李秀莲"}, "李秀莲", "HL-0731"))
+        self.assertFalse(state.same_person({"id": "HL-0901", "name": "李秀莲"}, "李秀莲", "HL-0731"))
+        # 老记录没有工号时退回比姓名，是兼容路径，不是主路径
+        self.assertTrue(state.same_person({"id": "HL-0731", "name": "李秀莲"}, "李秀莲", None))
+
+    def test_staff_id_survives_a_restart(self):
+        """工号要落库：重启之后两个李秀莲还得能分开。"""
+        a = {"id": "HL-0731", "role": "nurse", "name": "李秀莲"}
+        state.apply("nurse", a, "nurse.say", {"text": "三床咳得厉害"})
+        state.apply("nurse", a, "nurse.say", {"text": "两小时看一次"})
+        state.apply("nurse", a, "nurse.say", {"text": "都正常"})
+        oid = None
+        for o in state.STATE["open"]:
+            if not o["closed"]:
+                oid = o["id"]
+                break
+        state.apply("relief", {"id": "HL-0901", "name": "李秀莲"},
+                    "open.close", {"id": oid, "note": "已处理"})
+
+        memory.save(state.STATE)
+        again = memory.load()
+        closed = [o for o in again["open"] if o["closed"]]
+        self.assertTrue(closed)
+        self.assertEqual(closed[0]["by_id"], "HL-0901")
+        self.assertEqual([a for a in again["audit"] if a["by_id"]][0]["by_id"], "HL-0901")
+
 
 if __name__ == "__main__":
     unittest.main()

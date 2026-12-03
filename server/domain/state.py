@@ -143,7 +143,7 @@ def _blank_session(bed=None):
             "step": 0, "dialog": [],
             "slots": {"bed": None, "anomaly": [], "done": None, "todo": None},
             "tag": None, "gate": False, "side": [], "skipped": False, "sheet": False,
-            "draft": False, "by": None,
+            "draft": False, "by": None, "byId": None,
             "just_filled": [], "engine": None, "suggestion": None,
             "trace": [], "ask": None, "askWhy": None, "multi": []}
 
@@ -211,7 +211,12 @@ def _rebind():
         s.setdefault("draft", False)
         s.setdefault("multi", [])
         s.setdefault("by", None)
+        s.setdefault("byId", None)
     STATE.setdefault("handovers", {})
+    for h in STATE["handovers"].values():
+        h.setdefault("byId", None)
+    if isinstance(STATE.get("confirmed"), dict):
+        STATE["confirmed"].setdefault("byId", None)
     key = STATE.get("activeBed")
     if key not in STATE["sessions"]:
         key = "unbound" if "unbound" in STATE["sessions"] else next(iter(STATE["sessions"]))
@@ -415,10 +420,37 @@ def add_event(etype, text, tag=None, bed=None):
                             "type": etype, "bed": bed, "text": text, "tag": tag})
 
 
-def add_audit(who, target, before, after, raw):
+# ─────────────────── 身份：名字给人看，工号给机器认 ───────────────────
+def person(who):
+    """把「谁」统一成 (姓名, 工号)。
+
+    who 可能是身份 dict（登录态：{"id", "role", "name", ...}），也可能只是
+    一个姓名（测试、老接口、payload 里显式给的 by）。姓名会重——一层楼两个
+    「李秀莲」不稀奇——所以记录里同时落 by 和 by_id：名字给人看，工号给
+    机器认。只有名字时工号留空，不拿姓名去猜一个工号出来。
+    """
+    if isinstance(who, dict):
+        return (who.get("name") or "").strip(), (who.get("id") or "")
+    return (who or "").strip(), ""
+
+
+def same_person(m, rec_name, rec_id):
+    """这条记录是不是这个人做的：两边都有工号就比工号，否则才比姓名。
+
+    m 是排班表/名册里的一条（带 id、name），rec_* 是记录里落的署名。
+    只有姓名、没有工号的老记录走姓名比较——这是兼容路径，不是主路径。
+    """
+    m_id = m.get("id") if isinstance(m, dict) else m
+    m_name = (m.get("name") if isinstance(m, dict) else "") or ""
+    if m_id and rec_id:
+        return m_id == rec_id
+    return bool(m_name) and m_name == rec_name
+
+
+def add_audit(who, target, before, after, raw, by_id=""):
     dt = tick()
-    STATE["audit"].append({"t": clock.hhmm(dt), "at": clock.iso(dt), "who": who, "target": target,
-                           "before": before, "after": after, "raw": raw})
+    STATE["audit"].append({"t": clock.hhmm(dt), "at": clock.iso(dt), "who": who, "by_id": by_id,
+                           "target": target, "before": before, "after": after, "raw": raw})
 
 
 def fact(fid, bed=None):
@@ -733,7 +765,8 @@ def _amend(n, text, ag=None):
     if res.get("tag") and bed:
         open_risk("%d 床 · 九防：%s" % (bed, res["tag"]), "交班补充命中 · 夜班跟到关闭", "夜班跟", kind="risk")
     if added:
-        add_audit(n.get("by") or "", "交接单补充：%s" % resident_label(bed), "", "；".join(added), text)
+        add_audit(n.get("by") or "", "交接单补充：%s" % resident_label(bed), "", "；".join(added), text,
+                  by_id=n.get("byId") or "")
         notify("amend", bed, "%s 的交接单补了一条" % resident_label(bed), "、".join(added))
         add_event("交接单补充", "%s · %s" % (resident_label(bed), "、".join(added)), "审计", bed=bed)
         n["dialog"].append({"who": "sys",
@@ -749,6 +782,7 @@ def nurse_say(text, ag=None, who=None):
         raise ValueError("没有听到内容，请再说一遍")
     if not residents():
         raise ValueError("本班还没有老人档案，请院长先在名册里建档")
+    by_name, by_id = person(who)
 
     # 这句话说的是谁：原话里的床号优先，其次当前在交的这位。
     said = _beds_in(text)
@@ -759,8 +793,9 @@ def nurse_say(text, ag=None, who=None):
         add_event("主体校正", "原话说的 %d 床不在本班名册里，已按无主体处理" % unknown[0], "防编造")
 
     n = activate(bed)
-    if who:
-        n["by"] = who
+    if by_name:
+        n["by"] = by_name
+        n["byId"] = by_id
     if n["sheet"]:
         return _amend(n, text, ag)
 
@@ -777,7 +812,9 @@ def nurse_say(text, ag=None, who=None):
             b = None
         if b is not None and b != bed:
             n = activate(b)
-            n["by"] = n.get("by") or who
+            if by_name and not n.get("by"):
+                n["by"] = by_name
+                n["byId"] = by_id
             n["dialog"].append({"who": "nurse", "text": text})
         bed = b
         n["slots"]["bed"] = (resident_label(bed) if bed else None)
@@ -951,7 +988,7 @@ def build_handover():
         "todoMissing": n["skipped"] or not todo,
         "items5": items5, "ok": len(untouched), "okNames": [r["bed"] for r in untouched],
         "discussed": sorted(_discussed_beds()), "side": list(n["side"]),
-        "by": n.get("by") or "", "at": stamp(), "atISO": stamp_iso(),
+        "by": n.get("by") or "", "byId": n.get("byId") or "", "at": stamp(), "atISO": stamp_iso(),
     }
     STATE["handovers"][key] = h
     STATE["handover"] = h
@@ -976,16 +1013,21 @@ def handover_count():
 
 
 def confirm_shift(who):
-    """接管的人确认。记录谁、几点、看到了几张单、几条。"""
+    """接管的人确认。记录谁、几点、看到了几张单、几条。
+
+    工号和姓名一起记：确认回执上写「李秀莲 HL-0731」，两个李秀莲才不会
+    混成一个人。
+    """
     if STATE["confirmed"]:
         return
     if not STATE["handovers"]:
         raise ValueError("还没有交接单，不能确认")
+    by_name, by_id = person(who)
     beds = sorted(h.get("bed") for h in STATE["handovers"].values() if h.get("bed"))
-    STATE["confirmed"] = {"at": stamp(), "atISO": stamp_iso(), "by": who,
+    STATE["confirmed"] = {"at": stamp(), "atISO": stamp_iso(), "by": by_name, "byId": by_id,
                           "seenItems": handover_count(), "seenBeds": beds}
     add_event("确认接班", "%s 已确认接班 · 交接单 %d 张 · %d 项（%s）"
-              % (who, len(STATE["handovers"]), handover_count(),
+              % (by_name, len(STATE["handovers"]), handover_count(),
                  "、".join("%d 床" % b for b in beds)), "回执")
 
 
@@ -999,15 +1041,15 @@ def edit_handover(index, text, who=None):
         raise ValueError("没有这一条")
     before = item_text(items[index])
     after = (text or "").strip()
-    who = who or cur().get("by") or ""
+    who, by_id = person(who or cur().get("by") or "")
     if not after:
         items.pop(index)
-        add_audit(who, "交接单：%s" % before, before, "（已删除）", "")
+        add_audit(who, "交接单：%s" % before, before, "（已删除）", "", by_id=by_id)
         add_event("交接单修订", "%s · 删除「%s」" % (h["bedLabel"], before), "审计", bed=h.get("bed"))
     else:
         old = items[index]
         items[index] = {"t": after, "k": _it(old)["k"], "src": "nurse"}
-        add_audit(who, "交接单：%s" % before, before, after, "")
+        add_audit(who, "交接单：%s" % before, before, after, "", by_id=by_id)
         add_event("交接单修订", "%s · 「%s」→「%s」" % (h["bedLabel"], before, after), "审计", bed=h.get("bed"))
     if not items:
         h["items3"] = [{"t": "（本条已清空，请补一条）", "k": "miss", "src": "nurse"}]
@@ -1016,13 +1058,15 @@ def edit_handover(index, text, who=None):
 
 
 def close_open(oid, by, note):
+    by_name, by_id = person(by)
     for o in STATE["open"]:
         if o["id"] == oid and not o["closed"]:
             note = (note or "").strip()
             if o.get("kind") in ("risk", "med") and not note:
                 raise ValueError("这条要写处理结果才能关")
             o["closed"] = True
-            o["by"] = by
+            o["by"] = by_name
+            o["by_id"] = by_id
             o["resolution"] = note or "已处理"
             o["closed_at"] = stamp_iso()
             o["closedLabel"] = clock.hhmm(clock.parse(o["closed_at"]))
@@ -1030,9 +1074,10 @@ def close_open(oid, by, note):
             if bed_of_item and o.get("kind") in ("call", "med"):
                 notify(o["kind"], bed_of_item,
                        "呼叫已处理" if o["kind"] == "call" else "用药问题已答复",
-                       "由 %s 在 %s 处理：%s" % (by, o.get("closedLabel"), o["resolution"]))
-            add_event("关闭未闭合", "%s · 由 %s 关闭（%s）" % (o["text"], by, o["resolution"]))
-            add_audit(by, "未闭合：" + o["text"], "未关闭", "已关闭：" + o["resolution"], note)
+                       "由 %s 在 %s 处理：%s" % (by_name, o.get("closedLabel"), o["resolution"]))
+            add_event("关闭未闭合", "%s · 由 %s 关闭（%s）" % (o["text"], by_name, o["resolution"]))
+            add_audit(by_name, "未闭合：" + o["text"], "未关闭", "已关闭：" + o["resolution"], note,
+                      by_id=by_id)
             return
     raise ValueError("没有这条未闭合事项，或已经关闭了")
 
@@ -1042,7 +1087,7 @@ def open_risk(text, reason, shift, kind="risk", pin=True):
         return
     STATE["open"].append({"id": "risk%d" % len(STATE["events"]), "text": text, "reason": reason,
                           "shift": shift, "last": stamp(), "lastAt": stamp_iso(), "pin": pin, "closed": False,
-                          "by": None, "kind": kind, "resolution": None, "closed_at": None})
+                          "by": None, "by_id": None, "kind": kind, "resolution": None, "closed_at": None})
 
 
 # ─────────────────────────── 2 床边 ───────────────────────────
@@ -1266,7 +1311,7 @@ def _handovers_rows():
     for h in STATE["handovers"].values():
         rows.append({
             "bed": h.get("bed"), "bedLabel": h.get("bedLabel"), "shift": h.get("shift"),
-            "by": h.get("by"), "at": h.get("at"), "atISO": h.get("atISO"),
+            "by": h.get("by"), "byId": h.get("byId"), "at": h.get("at"), "atISO": h.get("atISO"),
             "missing": bool(h.get("todoMissing")),
             "items": [{"bed": h.get("bed"), "t": item_text(i), "k": _it(i)["k"], "src": _it(i)["src"]}
                       for i in h["items3"]]
@@ -1426,6 +1471,7 @@ def shift_block():
         "confirmedAt": conf.get("at"),
         "confirmedAtISO": conf.get("atISO"),
         "confirmedBy": conf.get("by"),
+        "confirmedById": conf.get("byId"),
     }
 
 
@@ -1486,6 +1532,7 @@ def view_for(role, who, bed=None, key=None):
                       "draft": n.get("draft") or False,
                       "bedLabel": n["slots"].get("bed") or "未指定床位",
                       "confirmed": bool(conf), "confirmedBy": conf.get("by"),
+                      "confirmedById": conf.get("byId"),
                       "confirmedAt": conf.get("at"), "seenItems": conf.get("seenItems"),
                       "justFilled": n["just_filled"], "engine": n["engine"],
                       "trace": n.get("trace") or [], "ask": n.get("ask"), "askWhy": n.get("askWhy"),
@@ -1523,12 +1570,14 @@ def view_for(role, who, bed=None, key=None):
                 "items": items,
                 "missing": any(row["missing"] for row in rows),
                 "by": (rows[-1]["by"] if rows else None),
+                "byId": (rows[-1]["byId"] if rows else None),
                 "at": (rows[-1]["at"] if rows else None),
                 "openCount": len(opened),
                 "asks": sum(e.get("asks", 0) for e in (STATE.get("elders") or {}).values()),
                 "pending": len(STATE["pending"]),
             },
             "confirm": {"needed": bool(rows) and not conf, "by": conf.get("by"),
+                        "byId": conf.get("byId"),
                         "at": conf.get("at"), "seen": conf.get("seenItems"),
                         "count": handover_count(),
                         # 还没确认时就把「要接哪几张」列出来，别让界面说「整班」
@@ -1581,7 +1630,8 @@ def view_for(role, who, bed=None, key=None):
         "role": role, "who": who, "clock": stamp(), "clockAt": stamp_iso(), "date": date_full(),
         "stats": {"residents": len(residents()), "beds": STATE.get("wardBeds"), "count": handover_count(),
                   "open": len(opened), "confirmed": bool(conf),
-                  "confirmedBy": conf.get("by"), "confirmedAt": conf.get("at"),
+                  "confirmedBy": conf.get("by"), "confirmedById": conf.get("byId"),
+                  "confirmedAt": conf.get("at"),
                   "shiftsTotal": 1, "shiftsConfirmed": 1 if conf else 0},
         "open": opened,
         "shifts": _shift_rows(),
@@ -1602,12 +1652,20 @@ def note_care(bed, text, kind, who):
     if not resident_name(bed):
         raise ValueError("没有这位老人")
     kind = kind if kind in ("meal", "vital", "rest", "act", "talk") else "act"
+    who_name, who_id = person(who)
     add_event("护理记录", text, "care:" + kind, bed=bed)
-    add_audit(who, "护理记录 · %s" % resident_label(bed), "", text, "")
+    add_audit(who_name, "护理记录 · %s" % resident_label(bed), "", text, "", by_id=who_id)
 
 
 # ─────────────────────────── 动作分发 ───────────────────────────
 def apply(role, who, action, payload, pre=None, bed=None, key=None):
+    """who 可能是登录态里的身份 dict，也可能只是一个姓名。
+
+    身份一律以传入的 who 为准，不采信 payload 里的 by——前端说「我是谁」不算数，
+    登录态说才算数；工号也是从这条路上带进每一条记录的。测试和脚本可以只传
+    姓名（那时工号为空），但绝不按姓名去猜工号。
+    """
+    by_name, by_id = person(who)
     if action == "nurse.say":
         nurse_say(payload.get("text"), ag=pre, who=who)
     elif action == "nurse.skip":
@@ -1625,13 +1683,13 @@ def apply(role, who, action, payload, pre=None, bed=None, key=None):
     elif action == "elder.call":
         elder_call(bed=bed)
     elif action == "relief.ask":
-        relief_ask(payload.get("text"), who, key)
+        relief_ask(payload.get("text"), by_name, key)
     elif action == "family.change":
-        family_change(payload.get("raw"), bed, who)
+        family_change(payload.get("raw"), bed, by_name)
     elif action == "family.open":
         family_state(bed)["open"] = bool(payload.get("open"))
     elif action == "family.undo":
-        family_undo(bed, who)
+        family_undo(bed, by_name)
     elif action == "family.resolve":
         family_resolve(int(payload.get("index", -1)), bool(payload.get("accept")),
                        payload.get("text"), bed)

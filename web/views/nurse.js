@@ -118,8 +118,10 @@ function shiftBar(view) {
   else state = pill("本班已交完 · 待确认", "amber");
 
   const seen = num((view && view.nurse && view.nurse.seenItems) || (view && view.confirm && view.confirm.seen));
+  // 名字给人看，工号给系统认人：同名的人靠工号才分得开。
   const confirmedLine = shift.confirmed
-    ? "由 " + dash(shift.confirmedBy) + " 在 " + dash(shift.confirmedAt) + " 确认" +
+    ? "由 " + dash(shift.confirmedBy) + (shift.confirmedById ? " " + esc(shift.confirmedById) : "") +
+      " 在 " + dash(shift.confirmedAt) + " 确认" +
       (seen ? " · 看到 " + seen + " 项" : "")
     : (relief
       ? "确认后记录谁、几点、看到几张单、几条"

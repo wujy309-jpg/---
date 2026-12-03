@@ -243,3 +243,16 @@
   .a-fam-hd { flex-wrap: wrap; }
   .a-fam-hd .btn { margin-left: 0; }
 }
+
+/* 工号：跟在姓名后面的小字，一眼看出是哪一个「李秀莲」。 */
+.a-pid {
+  margin-left: 4px;
+  padding: 0 4px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  font-size: 11.5px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+

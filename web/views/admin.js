@@ -334,7 +334,7 @@ function boardPanel() {
         numCard(
           confirmed ? num(st.shiftsConfirmed, 0) + "/" + num(st.shiftsTotal, 1) : "待确认",
           "交接确认",
-          confirmed ? [st.confirmedBy, st.confirmedAt].filter(Boolean).join(" ") : "接班的人签字",
+          confirmed ? [st.confirmedBy, st.confirmedById, st.confirmedAt].filter(Boolean).join(" ") : "接班的人签字",
           confirmed ? "ok" : "warn",
           !confirmed
         ) +
@@ -442,7 +442,7 @@ function sheetRow(x) {
     '<div class="a-sheet">' +
       '<div class="a-sheet-h">' +
         "<b>" + esc(x.bedLabel || bedLabel(x.bed)) + "</b>" +
-        '<span class="a-sheet-time">' + [x.by, x.at].filter(Boolean).map(esc).join(" · ") + "</span>" +
+        '<span class="a-sheet-time">' + [x.by ? byText(x.by, x.byId) : "", esc(x.at || "")].filter(Boolean).join(" · ") + "</span>" +
         '<span class="pill">' + items.length + " 项</span>" +
       "</div>" +
       '<div class="a-chips">' + items.map(itemChip).join("") + "</div>" +
@@ -1862,6 +1862,15 @@ function pill(label, tone) {
 
 function dash(value) {
   return value == null || value === "" ? '<span class="muted">—</span>' : esc(value);
+}
+
+/* 名字给人看，工号给系统认人：一层楼两个「李秀莲」不稀奇，工号不会重。
+   凡写「谁」的地方——交班人、签字人、关闭人——都带上工号，
+   翻回头查账时才分得清是哪一位做的。 */
+function byText(name, id) {
+  const label = esc(name || "—");
+  if (!id) return label;
+  return label + ' <span class="a-pid">' + esc(id) + "</span>";
 }
 
 function num(value, fallback) {
