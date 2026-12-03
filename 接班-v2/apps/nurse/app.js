@@ -341,7 +341,7 @@ function vSheet() {
             ${V.residents.filter(r => r.bed !== h.bed).map(r => `<div class="tl-line">${r.bed} 床 ${esc(r.name)} · ${esc(r.status)}</div>`).join('')}
           </div></details>
       </div>
-      ${open.length ? `<div class="openbox">⚠ 未闭合 ${open.length} 项${open.map(o => `<div class="row"><span>${esc(o.text)} · ${esc(o.reason)} · ${esc(o.shift)}</span><button class="btn sm ghost" onclick="closeItem('${esc(o.id)}','${esc(o.kind || 'task')}')">填结果并关闭</button></div>`).join('')}</div>` : ''}
+      ${open.length ? `<div class="openbox">⚠ 没关掉的事 ${open.length} 项${open.map(o => `<div class="row"><span>${esc(o.text)} · ${esc(o.reason)} · ${esc(o.shift)}</span><button class="btn sm ghost" onclick="closeItem('${esc(o.id)}','${esc(o.kind || 'task')}')">填结果并关闭</button></div>`).join('')}</div>` : ''}
       <div class="sh-foot">
         <span>${n.confirmed ? `✓ ${esc(n.confirmedBy || '夜班')} 已确认接班 · ${esc(n.confirmedAt)} · 看到 ${n.seenItems || V.count} 项`
       : '确认由接班的人做（小周打开替班端）。交班的人不能替对方签字。'}</span>

@@ -132,12 +132,12 @@ function ledger(on) {
       : ''}
     ${(!V.verified.length && !(c && c.blanket)) ? '<p>没有这条记录。</p>' : ''}
 
-    <h2>三、未关闭事项</h2>
+    <h2>三、没关掉的事</h2>
     ${V.open.length
       ? `<table><thead><tr><th>事项</th><th>类别</th><th>处理结果</th><th>关闭人 · 时间</th></tr></thead>
          <tbody>${V.open.map(o => `<tr><td>${esc(o.text)} · ${esc(o.reason)} · 由${esc(o.shift)}</td>
            <td>${esc(KIND[o.kind] || '事项')}</td><td class="lg-open">未关闭</td><td>—</td></tr>`).join('')}</tbody></table>`
-      : '<p>今天没有未关闭事项。</p>'}
+      : '<p>今天没有没关掉的事。</p>'}
 
     <h2>四、已关闭事项（怎么处理的）</h2>
     ${V.closed.length
@@ -180,13 +180,13 @@ function render() {
       <div class="boss-hd">
         <div>
           <h2>今日 · ${esc(V.date)}</h2>
-          <div class="sub">数据来自交接单和未闭合事项，实时算出来。</div>
+          <div class="sub">数据来自交接单和没关掉的事，实时算出来。</div>
         </div>
         <a class="btn-print" style="text-decoration:none" href="?t=${encodeURIComponent(TOKEN)}&ledger=1">看账本</a>
         <button class="btn-print" style="margin-left:0" onclick="window.print()">打印</button>
       </div>
 
-      ${u.n ? `<div class="urgent">⚠ ${esc(urgentLine)}——已经在「未闭合」最上面标红，关掉时必须写一句怎么处理的。</div>` : ''}
+      ${u.n ? `<div class="urgent">⚠ ${esc(urgentLine)}——已经在「没关掉的事」最上面标红，关掉时必须写一句怎么处理的。</div>` : ''}
 
       <div class="nums">
         <button class="num" type="button" data-card="roster" aria-haspopup="dialog">
@@ -201,7 +201,7 @@ function render() {
         </button>
         <button class="num ${st.open ? 'bad' : 'good'}" type="button" data-card="open" aria-haspopup="dialog">
           <div class="v">${st.open}</div>
-          <div class="l">未闭合<span>${u.n ? '其中 ' + u.n + ' 项有人在等'
+          <div class="l">没关掉的事<span>${u.n ? '其中 ' + u.n + ' 项有人在等'
         : (st.open ? '都是交班遗留' : '今天没有没关掉的事')}</span></div>
           <span class="num-more">看怎么没关的 ›</span>
         </button>
@@ -236,7 +236,7 @@ function render() {
 
       ${coveragePanel()}
 
-      <div class="unc"><h3>⚠ 未闭合 <span>${V.open.length} 项 · 按「谁在等」排序</span></h3>
+      <div class="unc"><h3>⚠ 没关掉的事 <span>${V.open.length} 项 · 按「谁在等」排序</span></h3>
         ${V.open.length ? V.open.map(o => `<div class="it k-${esc(o.kind || 'task')}">
           <div class="main"><span><em class="kind k-${esc(o.kind || 'task')}">${esc(KIND[o.kind] || '事项')}</em>${esc(o.text)} · ${esc(o.reason)} · 由${esc(o.shift)}</span>
           <button class="btn sm ghost" onclick="this.closest('.it').querySelector('.det').classList.toggle('hidden')">查看</button></div>
@@ -343,7 +343,7 @@ function drillOpen() {
     <td>${esc(o.text)}<span class="drill-note">${o.resolution ? '处理结果：' + esc(o.resolution) : '没写处理结果'}</span></td>
     <td style="width:130px">${esc(o.by || '')}${o.at ? ' · ' + esc(o.at) : ''}</td></tr>`).join('');
   return {
-    title: '未闭合', sub: `${list.length} 项还开着${closed.length ? ` · ${closed.length} 项今天已关` : ''}`,
+    title: '没关掉的事', sub: `${list.length} 项还开着${closed.length ? ` · ${closed.length} 项今天已关` : ''}`,
     body: `<div class="drill-lead">只算<b>还没关掉的</b>。关掉时必须写一句怎么处理的，才会移到下面那一节——
       所以「关了」不等于「消失了」，是留痕。排序按「谁最等不起」：呼叫 &gt; 用药 &gt; 九防 &gt; 待核实 &gt; 遗留。</div>
       ${list.length

@@ -642,10 +642,10 @@ def close_open(oid, by, note):
             o["by"] = by
             o["resolution"] = note or "已处理"
             o["closed_at"] = STATE["clock"]
-            add_event("关闭未闭合", "%s · 由 %s 关闭（%s）" % (o["text"], by, o["resolution"]))
-            add_audit(by, "未闭合：" + o["text"], "未关闭", "已关闭：" + o["resolution"], note)
+            add_event("关掉事项", "%s · 由 %s 关闭（%s）" % (o["text"], by, o["resolution"]))
+            add_audit(by, "没关掉的事：" + o["text"], "未关闭", "已关闭：" + o["resolution"], note)
             return
-    raise ValueError("没有这条未闭合事项，或已经关闭了")
+    raise ValueError("没有这条没关掉的事，或已经关掉了")
 
 
 def open_risk(text, reason, shift, kind="risk", pin=True):
