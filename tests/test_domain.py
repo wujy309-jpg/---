@@ -418,6 +418,63 @@ class DomainTest(unittest.TestCase):
         self.assertTrue(any("确认接班" in x for x in by_id["HL-0901"]["acts"]))
         # 两个同名的人分成两行，没有并成一条
         self.assertEqual(len(doers), 2, doers)
+    # ── 9. 院长的四个数字背后得有行 ──
+    def test_coverage_splits_into_three_and_adds_up(self):
+        self.say("三床咳得厉害")
+        self.say("两小时看一次")
+        self.finish()
+        v = state.view_for("admin", "院长")
+        c = v["coverage"]
+        self.assertEqual(c["total"], len(state.residents()))
+        self.assertEqual(c["named"], 1)
+        self.assertEqual(c["namedBeds"], [3])
+        self.assertEqual(c["named"] + c["blanket"] + c["unmentioned"], c["total"])
+        # 「其余几位都正常」是那句承诺，算一句带过；不能算成逐个交过
+        self.assertGreater(c["blanket"], 0)
+        self.assertEqual(c["blanketBeds"], sorted(c["blanketBeds"]))
+        self.assertNotIn(3, c["blanketBeds"])
+        self.assertEqual(c["unmentioned"], 0, c)
+
+    def test_coverage_flags_people_nobody_mentioned(self):
+        """没有交接单时，谁都不能算「已交」：这几位必须露出来。"""
+        c = state.view_for("admin", "院长")["coverage"]
+        self.assertEqual(c["named"], 0)
+        self.assertEqual(c["blanket"], 0)
+        self.assertEqual(c["unmentioned"], c["total"])
+        self.assertEqual(c["unmentionedBeds"], sorted(r["bed"] for r in state.residents()))
+
+    def test_urgent_counts_calls_and_meds(self):
+        self.assertEqual(state.view_for("admin", "院长")["urgent"]["call"], 0)
+        state.apply("elder", "王秀兰", "elder.call", {}, bed=3)
+        self.assertEqual(state.view_for("admin", "院长")["urgent"]["call"], 1)
+
+    def test_closed_items_stay_on_the_ledger_with_how_they_were_closed(self):
+        self.say("三床咳得厉害")
+        self.say("两小时看一次")
+        self.finish()
+        v = state.view_for("admin", "院长")
+        oid = v["open"][0]["id"]
+        state.apply("relief", {"id": "HL-0901", "name": "小周"}, "open.close",
+                    {"id": oid, "note": "已到床边看过，痰吸出来了"})
+        v2 = state.view_for("admin", "院长")
+        self.assertEqual(len(v2["open"]), len(v["open"]) - 1)
+        self.assertTrue(v2["closed"], "关掉的事不能从院长端消失")
+        row = v2["closed"][0]
+        self.assertEqual(row["resolution"], "已到床边看过，痰吸出来了")
+        self.assertEqual(row["by"], "小周")
+        self.assertEqual(row["byId"], "HL-0901")
+        self.assertTrue(row["atLabel"])
+
+    def test_number_cards_have_rows_behind_them(self):
+        self.say("三床咳得厉害")
+        state.apply("nurse", "李秀莲", "nurse.note", {"bed": 3, "text": "早饭吃了一碗粥", "kind": "meal"})
+        v = state.view_for("admin", "院长")
+        self.assertEqual(len(v["changedList"]), v["ward"]["changed"])
+        self.assertEqual(len(v["careList"]), v["ward"]["records"])
+        self.assertEqual(len(v["pendingList"]), v["ward"]["pending"])
+        # 待核实只给冲突点，不给老人原话——原话在隔离区，不在院长端转述
+        for p in v["pendingList"]:
+            self.assertNotIn("text", p)
 
 
 if __name__ == "__main__":

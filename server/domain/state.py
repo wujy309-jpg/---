@@ -1754,28 +1754,76 @@ def view_for(role, who, bed=None, key=None):
     return dict(_admin_view(), role=role, who=who)
 
 
+def coverage():
+    """这一班交全了吗：谁有具名交接、谁只被一句「都正常」带过、谁一次都没提到。
+
+    三种互斥，相加等于在院人数。没提到就写「没提到」——不替护理员保证
+    「她今天正常」，也不把「没交」算成「交了」。旧版还有「只在侧栏提了一句」，
+    这一版的侧栏只剩忌口这类交代，不再算作覆盖，所以这里只留三段。
+    """
+    names = {r["bed"]: (r.get("name") or "") for r in residents()}
+    named = set()
+    blanket = set()
+    for h in STATE["handovers"].values():
+        bed = h.get("bed")
+        if bed:
+            named.add(int(bed))
+        for b in (h.get("okNames") or []):
+            if b:
+                blanket.add(int(b))
+    blanket -= named
+    rest = sorted(b for b in names if b not in named and b not in blanket)
+    total = len(names)
+    return {
+        "total": total,
+        "named": len(named), "namedBeds": sorted(named),
+        "blanket": len(blanket), "blanketBeds": sorted(blanket),
+        "unmentioned": len(rest), "unmentionedBeds": rest,
+        "todoMissing": any(h.get("todoMissing") for h in STATE["handovers"].values()),
+    }
+
+
 def _admin_view():
     """院长端的视图正文。存档快照与实时看板共用这一份，免得两套口径。"""
     opened = [o for o in STATE["open"] if not o["closed"]]
+    closed = [o for o in STATE["open"] if o["closed"]]
     conf = STATE.get("confirmed") or {}
     rows = _handovers_rows()
+    care = care_events()[-60:]
     return {
         "clock": stamp(), "clockAt": stamp_iso(), "date": date_full(),
         "todayKey": day_key(),
         "stats": {"residents": len(residents()), "beds": STATE.get("wardBeds"), "count": handover_count(),
                   "open": len(opened), "confirmed": bool(conf),
                   "confirmedBy": conf.get("by"), "confirmedById": conf.get("byId"),
-                  "confirmedAt": conf.get("at"),
+                  "confirmedAt": conf.get("at"), "seenItems": conf.get("seenItems"),
                   "shiftsTotal": 1, "shiftsConfirmed": 1 if conf else 0},
+        # 有呼叫没人接、用药问题没确认：这是院长唯一需要立刻知道的数。
+        "urgent": {"call": len([o for o in opened if o.get("kind") == "call"]),
+                   "med": len([o for o in opened if o.get("kind") == "med"]),
+                   "risk": len([o for o in opened if o.get("kind") == "risk"])},
         "open": opened,
+        # 已经关掉的也要留在账上：院长要看的不是「关了」，是「怎么关的、谁关的」。
+        "closed": [{"text": o.get("text"), "kind": o.get("kind"), "by": o.get("by"),
+                    "byId": o.get("by_id"), "resolution": o.get("resolution"),
+                    "at": o.get("closed_at"), "atLabel": o.get("closedLabel")}
+                   for o in closed],
         "shifts": _shift_rows(),
         "doers": _doers(),
+        # 覆盖：谁有具名交接、谁只被一句「都正常」带过、谁一次都没提到。
+        "coverage": coverage(),
         "handovers": rows,
         "handover": (rows[-1] if rows else None),
         "ward": {"beds": STATE.get("wardBeds"), "occupied": len(residents()),
                  "changed": len(changed_beds()),
                  "pending": len(STATE["pending"]), "handoverItems": handover_count(),
                  "records": len(care_events()), "shiftResidents": len(residents()), "done": len(rows)},
+        # 四个数字背后的行：院长点开要能看到构成它的每一行。
+        # 待核实只给床号、时刻、冲突点，不给老人原话——那是隔离区的东西。
+        "changedList": [{"bed": b, "name": resident_name(b)} for b in sorted(changed_beds())],
+        "pendingList": [{"bed": p.get("bed"), "at": p.get("t"), "conflict": p.get("conflict"),
+                         "status": p.get("status")} for p in STATE["pending"]],
+        "careList": [{"t": e.get("t"), "bed": e.get("bed"), "text": e.get("text")} for e in care],
         # 按日期倒序的存档：出问题时从最近一天往回翻。snap 里是那天的原账，
         # 前端点开直接渲染它，不重算——查的是当时的记录，不是事后的结论。
         "archive": archive_list(),
@@ -1796,16 +1844,15 @@ def archive_day():
         "date": date_full(),
         "clock": stamp(),
         "stats": v["stats"],
+        "urgent": v["urgent"],
+        "coverage": v["coverage"],
         "shifts": v["shifts"],
         "handovers": v["handovers"],
         "handover": v["handover"],
         "open": v["open"],
         "ward": v["ward"],
         "doers": v.get("doers") or [],
-        "closed": [{"text": o["text"], "kind": o.get("kind"), "by": o.get("by"),
-                    "byId": o.get("by_id"), "resolution": o.get("resolution"),
-                    "at": o.get("closed_at"), "atLabel": o.get("closedLabel")}
-                   for o in STATE["open"] if o["closed"]],
+        "closed": v.get("closed") or [],
     }
 
 
