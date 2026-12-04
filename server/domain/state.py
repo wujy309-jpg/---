@@ -1096,9 +1096,25 @@ def build_handover():
 
 
 def handover_count():
-    """整班交接项总数：所有已生成的交接单加起来。"""
+    """整班交接项总数：所有已生成的交接单加起来（口述条目 + 长期事实）。"""
     return sum(len(h.get("items3") or []) + len(h.get("items5") or [])
                for h in STATE["handovers"].values())
+
+
+def oral_count():
+    """只数「今天说了什么」的条目（观察 / 要跟 / 建议 / 缺项）。
+
+    长期事实（items5）是档案里带下来的，每张单都会挂一遍。把它们算进「今日
+    交接项」，院长会看到「4 项」而护理员今天其实只说了 3 句——数字虚高，
+    而且和「今日交接了什么」对不上。所以院长端说「交接项」时只数口述，
+    事实单独报。
+    """
+    return sum(len(h.get("items3") or []) for h in STATE["handovers"].values())
+
+
+def fact_count():
+    """挂在交接单上的长期事实条数（档案带下来的，不是今天说的）。"""
+    return sum(len(h.get("items5") or []) for h in STATE["handovers"].values())
 
 
 def confirm_shift(who):
@@ -1118,7 +1134,7 @@ def confirm_shift(who):
     seen_by_bed = {str(h.get("bed")): _sheet_count(h)
                    for h in STATE["handovers"].values() if h.get("bed") is not None}
     STATE["confirmed"] = {"at": stamp(), "atISO": stamp_iso(), "by": by_name, "byId": by_id,
-                          "seenItems": handover_count(), "seenBeds": beds,
+                          "seenItems": oral_count(), "seenBeds": beds,
                           "seenByBed": seen_by_bed}
     add_event("确认接班", "%s 已确认接班 · 交接单 %d 张 · %d 项（%s）"
               % (by_name, len(STATE["handovers"]), handover_count(),
@@ -1422,9 +1438,11 @@ def _handovers_rows():
         items += [{"bed": h.get("bed"), "t": item_text(i), "k": "fact", "src": _it(i)["src"]}
                   for i in h["items5"]]
         rows.append({
-            "bed": h.get("bed"), "bedLabel": h.get("bedLabel"), "shift": h.get("shift"),
+            "bed": h.get("bed"), "bedLabel": h.get("bedLabel"),
             "by": h.get("by"), "byId": h.get("byId"), "at": h.get("at"), "atISO": h.get("atISO"),
             "missing": bool(h.get("todoMissing")),
+            # oral = 今天说了几条（不含长期事实）；items 里仍然带着事实，标注为 fact。
+            "oral": len(h.get("items3") or []),
             "items": items,
         })
     return rows
@@ -1464,7 +1482,7 @@ def _doers(start=None, end=None):
             row["last"] = str(at)
 
     for h in STATE["handovers"].values():
-        n = len(h.get("items3") or []) + len(h.get("items5") or [])
+        n = len(h.get("items3") or [])
         add(h.get("by"), h.get("byId"),
             "交班 %s · %s · %d 项" % (h.get("at") or "—", h.get("bedLabel") or "", n),
             h.get("atISO") or "")
@@ -1801,8 +1819,8 @@ def view_for(role, who, bed=None, key=None):
 
 
 def _sheet_count(h):
-    """一张交接单上有几条。回执差额按床算，就是按这个数。"""
-    return len(h.get("items3") or []) + len(h.get("items5") or [])
+    """一张交接单上今天说了几条（只数口述条目，长期事实不算）。"""
+    return len(h.get("items3") or [])
 
 
 def coverage():
@@ -1871,11 +1889,11 @@ def _admin_view():
     return {
         "clock": stamp(), "clockAt": stamp_iso(), "date": date_full(),
         "todayKey": day_key(),
-        "stats": {"residents": len(residents()), "beds": STATE.get("wardBeds"), "count": handover_count(),
+        "stats": {"residents": len(residents()), "beds": STATE.get("wardBeds"), "count": oral_count(),
+                  "facts": fact_count(),
                   "open": len(opened), "confirmed": bool(conf),
                   "confirmedBy": conf.get("by"), "confirmedById": conf.get("byId"),
-                  "confirmedAt": conf.get("at"), "seenItems": conf.get("seenItems"),
-                  "shiftsTotal": 1, "shiftsConfirmed": 1 if conf else 0},
+                  "confirmedAt": conf.get("at"), "seenItems": conf.get("seenItems")},
         # 有呼叫没人接、用药问题没确认：这是院长唯一需要立刻知道的数。
         "urgent": {"call": len([o for o in opened if o.get("kind") == "call"]),
                    "med": len([o for o in opened if o.get("kind") == "med"]),
@@ -1901,11 +1919,10 @@ def _admin_view():
         # 覆盖：谁有具名交接、谁只被一句「都正常」带过、谁一次都没提到。
         "coverage": coverage(),
         "handovers": rows,
-        "handover": (rows[-1] if rows else None),
-        "ward": {"beds": STATE.get("wardBeds"), "occupied": len(residents()),
+        "ward": {"beds": STATE.get("wardBeds"),
                  "changed": len(changed_rows()),
-                 "pending": len(STATE["pending"]), "handoverItems": handover_count(),
-                 "records": len(care_all), "shiftResidents": len(residents()), "done": len(rows)},
+                 "pending": len(STATE["pending"]),
+                 "records": len(care_all), "shiftResidents": len(residents())},
         # 四个数字背后的行：院长点开要能看到构成它的每一行。
         # 待核实只给床号、时刻、冲突点，不给老人原话——那是隔离区的东西。
         "changedList": changed_rows(),
@@ -1932,7 +1949,7 @@ def _confirm_block(conf):
         return {"by": None, "byId": None, "at": None, "seenItems": None, "count": 0,
                 "seenBeds": [], "addedAfter": 0, "newBeds": 0, "legacy": False}
     seen_by_bed = conf.get("seenByBed") or {}
-    count = handover_count()
+    count = oral_count()
     if seen_by_bed:
         added = 0
         for bed, was in seen_by_bed.items():
@@ -1971,7 +1988,6 @@ def archive_day():
         "revisions": v["revisions"],
         "shifts": v["shifts"],
         "handovers": v["handovers"],
-        "handover": v["handover"],
         "open": v["open"],
         "ward": v["ward"],
         "doers": v.get("doers") or [],

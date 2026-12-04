@@ -152,6 +152,38 @@ class AdminViewTest(unittest.TestCase):
         self.assertEqual(snap["coverage"]["total"], len(fixture.ROSTER))
         self.assertTrue(snap["confirm"]["by"])
 
+    # ── 7. 「交接项」只数今天说的，长期事实单列 ──
+    def test_item_count_excludes_long_term_facts(self):
+        """4 项里混着 1 条「她叫王老师」——那是档案里带的，不是今天交的班。"""
+        self.one_shift()
+        v = self.admin()
+        sheet = v["handovers"][0]
+        oral = len([i for i in sheet["items"] if i["k"] != "fact"])
+        facts = len([i for i in sheet["items"] if i["k"] == "fact"])
+        self.assertEqual(v["stats"]["count"], oral, "交接项只数口述")
+        self.assertEqual(v["stats"]["facts"], facts)
+        self.assertEqual(sheet["oral"], oral)
+        self.assertEqual(v["stats"]["count"] + v["stats"]["facts"], len(sheet["items"]))
+
+    def test_confirm_receipt_counts_oral_items_only(self):
+        self.one_shift()
+        self.confirm()
+        c = self.admin()["confirm"]
+        self.assertEqual(c["seenItems"], self.admin()["stats"]["count"])
+        self.assertEqual(c["count"], self.admin()["stats"]["count"])
+
+    def test_dead_fields_are_gone(self):
+        """没人用的字段不留：留着只会让下一个人以为界面在用。"""
+        self.one_shift()
+        v = self.admin()
+        self.assertNotIn("handover", v, "顶层 handover 没人读")
+        self.assertNotIn("shiftsTotal", v["stats"])
+        self.assertNotIn("shiftsConfirmed", v["stats"])
+        self.assertNotIn("handoverItems", v["ward"])
+        self.assertNotIn("done", v["ward"])
+        self.assertNotIn("occupied", v["ward"])
+        self.assertNotIn("shift", v["handovers"][0])
+
 
 if __name__ == "__main__":
     unittest.main()

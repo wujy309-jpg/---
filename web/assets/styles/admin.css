@@ -371,3 +371,25 @@
   .a-detail { break-inside: avoid; }
   .a-detail summary { color: var(--ink); }
 }
+
+/* print header: institution, day, printed at */
+.a-print-head { display: none; }
+.a-footnote { border-top: 0; margin-top: 4px; }
+.a-footnote summary { color: var(--faint); }
+.a-sub-block { margin-top: 12px; }
+.a-sub-block h4 { font-size: 13.5px; margin: 0 0 6px; }
+.a-sub-block h4 .sub { margin-left: 6px; font-weight: 400; color: var(--faint); font-size: 12.5px; }
+/* jump target flash: a card that scrolls into view blinks once */
+.a-flash { animation: a-flash 1.2s ease-out 1; }
+@keyframes a-flash {
+  0% { box-shadow: 0 0 0 3px var(--clay); }
+  100% { box-shadow: 0 0 0 0 transparent; }
+}
+@media print {
+  .a-print-head {
+    display: flex; gap: 14px; align-items: baseline; flex-wrap: wrap;
+    margin-bottom: 10px; padding-bottom: 6px; border-bottom: 1px solid #999;
+    font-size: 12px;
+  }
+  .a-print-head b { font-size: 15px; }
+}
