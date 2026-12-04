@@ -487,13 +487,22 @@ def add_event(etype, text, tag=None, bed=None):
 def person(who):
     """把「谁」统一成 (姓名, 工号)。
 
-    who 可能是身份 dict（登录态：{"id", "role", "name", ...}），也可能只是
+    who 可能是身份 dict（登录态：{"id", "role", "name", "staffNo", ...}），也可能只是
     一个姓名（测试、老接口、payload 里显式给的 by）。姓名会重——一层楼两个
     「李秀莲」不稀奇——所以记录里同时落 by 和 by_id：名字给人看，工号给
     机器认。只有名字时工号留空，不拿姓名去猜一个工号出来。
+
+    工号优先取 staffNo；没填工号时，字符串 id 仍照用（测试和老 token 走这条），
+    但数据库自增的数字 id 不当工号——它只是本系统的行号，写进账本就成了
+    「李秀莲 2」这种没人认得的编号。
     """
     if isinstance(who, dict):
-        return (who.get("name") or "").strip(), (who.get("id") or "")
+        name = (who.get("name") or "").strip()
+        pid = (who.get("staffNo") or "").strip()
+        if not pid:
+            raw = who.get("id")
+            pid = "" if isinstance(raw, int) else str(raw or "").strip()
+        return name, pid
     return (who or "").strip(), ""
 
 
@@ -577,6 +586,10 @@ def resident_name(bed):
 
 
 def resident_label(bed):
+    # 没听出床号时不能拿 None 去格式化：那会在「追问的回答」这一步抛 500，
+    # 护理员看到的是「服务器内部错误」，而她的原话其实已经被记下了一半。
+    if bed is None:
+        return "未指定床位"
     nm = resident_name(bed)
     return ("%d 床 · %s" % (bed, nm)) if nm else ("%d 床" % bed)
 

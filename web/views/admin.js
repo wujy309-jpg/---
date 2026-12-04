@@ -1206,7 +1206,7 @@ function staffTable(staff) {
     '<div class="table-wrap">' +
       '<table class="tbl a-dense">' +
         "<thead><tr>" +
-          "<th>姓名</th><th>账号</th><th>角色</th><th>班组</th><th>电话</th><th>最近登录</th><th class='a-th-actions'>操作</th>" +
+          "<th>姓名</th><th>账号</th><th>工号</th><th>角色</th><th>班组</th><th>电话</th><th>最近登录</th><th class='a-th-actions'>操作</th>" +
         "</tr></thead>" +
         "<tbody>" +
           staff.map((s) => (
@@ -1214,6 +1214,7 @@ function staffTable(staff) {
               "<td><b>" + esc(s.display_name) + "</b>" +
                 (s.title && s.title !== (ROLE_LABEL[s.role] || "") ? '<div class="a-sub">' + esc(s.title) + "</div>" : "") + "</td>" +
               '<td class="a-mono">' + esc(s.username) + "</td>" +
+              (s.staff_no ? '<td class="a-mono">' + esc(s.staff_no) + "</td>" : '<td><span class="muted">没填</span></td>') +
               "<td>" + pill(ROLE_LABEL[s.role] || s.role || "—", ROLE_PILL[s.role] || "") + "</td>" +
               "<td>" + (s.team_name ? esc(s.team_name) : '<span class="muted">未分组</span>') + "</td>" +
               '<td class="num">' + dash(s.phone) + "</td>" +
@@ -1844,9 +1845,16 @@ async function openStaffSheet(staff) {
     "</div>" +
     '<div class="form-row">' +
       textField("职称", "title", staff ? staff.title : "", { optional: true, maxlength: 30, help: "不填就用角色默认" }) +
+      textField("工号", "staff_no", staff ? staff.staff_no : "", {
+        optional: true, maxlength: 20,
+        help: "账本上认人靠它；不填就只写姓名",
+      }) +
+    "</div>" +
+    '<div class="form-row">' +
       selectField("班组", "team_id", [{ value: "", label: "未分组" }].concat(
         teams.map((t) => ({ value: String(t.id), label: t.name }))
       ), staff && staff.team_id ? String(staff.team_id) : "") +
+      '<div></div>' +
     "</div>" +
     '<div class="form-row">' +
       (edit
@@ -1897,6 +1905,7 @@ async function openStaffSheet(staff) {
           password: password,
           role: role,
           title: val(form, "title"),
+          staff_no: val(form, "staff_no"),
           phone: val(form, "phone"),
           team_id: team ? Number(team) : null,
         });
@@ -1907,6 +1916,7 @@ async function openStaffSheet(staff) {
         id: staff.id,
         display_name: name,
         title: val(form, "title"),
+        staff_no: val(form, "staff_no"),
         role: role,
         team_id: team ? Number(team) : null,
         phone: val(form, "phone"),

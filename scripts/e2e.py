@@ -240,12 +240,16 @@ def main():
             "op": "create", "name": "重复的人", "bed_id": bed_ids[3]}, csrf=admin.csrf)
         check("一张床只能住一个人", status == 400, (status, data))
 
-        for username, name, role in (("lixiulian", "李秀莲", "nurse"),
-                                     ("xiaozhou", "小周", "relief")):
+        for username, name, role, staff_no in (("lixiulian", "李秀莲", "nurse", "HL-0731"),
+                                               ("xiaozhou", "小周", "relief", "HL-0812")):
             status, data, _ = admin.post("/api/admin/staff", {
                 "op": "create", "display_name": name, "username": username,
-                "password": "jieban2026", "role": role}, csrf=admin.csrf)
+                "password": "jieban2026", "role": role, "staff_no": staff_no}, csrf=admin.csrf)
             check("建账号：%s" % name, status == 200, data)
+
+        status, data, _ = admin.get("/api/admin/roster")
+        check("员工带工号", any(s.get("staff_no") == "HL-0731" for s in data["roster"]["staff"]),
+              data["roster"].get("staff"))
 
         status, data, _ = admin.get("/api/admin/roster")
         check("名册人数正确", data["roster"]["counts"]["residents"] == 2
@@ -340,6 +344,9 @@ def main():
         check("替班确认接班", status == 200 and data["view"]["confirm"]["by"] == "小周")
         status, data, _ = admin.view()
         check("院长看到已确认", data["view"]["stats"]["confirmed"] is True)
+        sheet = (data["view"].get("handovers") or [{}])[0]
+        check("账本上写的是工号，不是数据库 id", sheet.get("byId") == "HL-0731",
+              sheet.get("byId"))
 
         print("往期与查账")
         view = data["view"]

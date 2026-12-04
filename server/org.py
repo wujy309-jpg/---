@@ -69,6 +69,7 @@ CREATE TABLE IF NOT EXISTS staff (
   title         TEXT,
   username      TEXT NOT NULL UNIQUE,
   phone         TEXT,
+  staff_no      TEXT,
   password_hash TEXT NOT NULL,
   active        INTEGER DEFAULT 1,
   created_at    TEXT NOT NULL,
@@ -177,10 +178,26 @@ class _Tx:
         return False
 
 
+def _migrate(conn):
+    """老库补列。只加不删，跑多少次都安全。
+
+    工号是这一版新加的：账本上「谁做的」要写工号，而自增 id 不是工号，
+    把它当工号显示出去，院长看到的是「李秀莲 2」。
+    """
+    def add(table, columns):
+        cols = {r["name"] for r in conn.execute("PRAGMA table_info(%s)" % table)}
+        for name, ddl in columns:
+            if name not in cols:
+                conn.execute("ALTER TABLE %s ADD COLUMN %s %s" % (table, name, ddl))
+
+    add("staff", (("staff_no", "TEXT"),))
+
+
 def init():
     with _LOCK:
         conn = memory.connect()
         conn.executescript(SCHEMA)
+        _migrate(conn)
         conn.commit()
         conn.close()
 
@@ -429,10 +446,11 @@ def create_staff(org_id, data, password_hash, actor):
             try:
                 cur = conn.execute(
                     "INSERT INTO staff(org_id, team_id, role, display_name, title, username, phone,"
-                    " password_hash, created_at) VALUES(?,?,?,?,?,?,?,?,?)",
+                    " staff_no, password_hash, created_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
                     (org_id, data.get("team_id") or None, role, name,
                      _norm(data.get("title"), 30) or ROLE_TITLE[role], username,
-                     _norm(data.get("phone"), 30), password_hash, _now()))
+                     _norm(data.get("phone"), 30), _norm(data.get("staff_no"), 20),
+                     password_hash, _now()))
             except sqlite3.IntegrityError:
                 raise ValueError("账号 %s 已经被用了" % username)
             conn.execute("INSERT INTO admin_audit(at, actor, action, target, detail) VALUES(?,?,?,?,?)",
@@ -458,11 +476,12 @@ def update_staff(org_id, staff_id, patch, actor, password_hash=None):
                 raise ValueError("这是最后一个院长账号，不能降级或停用")
         with _Tx() as conn:
             conn.execute(
-                "UPDATE staff SET display_name=?, title=?, role=?, team_id=?, phone=?, active=? "
-                "WHERE org_id=? AND id=?",
+                "UPDATE staff SET display_name=?, title=?, role=?, team_id=?, phone=?, staff_no=?,"
+                " active=? WHERE org_id=? AND id=?",
                 (_norm(patch.get("display_name", row["display_name"]), 30),
                  _norm(patch.get("title", row["title"]), 30) or ROLE_TITLE[role], role,
                  patch.get("team_id", row["team_id"]) or None, _norm(patch.get("phone", row["phone"]), 30),
+                 _norm(patch.get("staff_no", row.get("staff_no")), 20),
                  0 if patch.get("active") is False else 1, org_id, staff_id))
             if password_hash:
                 conn.execute("UPDATE staff SET password_hash=? WHERE org_id=? AND id=?",

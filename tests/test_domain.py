@@ -543,6 +543,28 @@ class DomainTest(unittest.TestCase):
         self.assertTrue(any("交班" in a for m in current if m["id"] == "HL-0731" for a in m["acts"]))
         # 下一个班还没开始：它的窗口里不该出现这一班的动作
         self.assertEqual(rows[1]["members"], [], rows[1])
+    # ── 12. 没听出床号也不能崩 ──
+    def test_followup_answer_without_a_bed_does_not_crash(self):
+        """护理员先说了症状但没提床号，接着回答追问——这里以前会 500。"""
+        state.apply("nurse", "李秀莲", "nurse.say", {"text": "痰偏黄，咳得厉害"})
+        state.apply("nurse", "李秀莲", "nurse.say", {"text": "晚上每两小时看一次"})
+        self.assertTrue(state.STATE["nurse"]["slots"]["todo"])
+        self.assertIn("每两小时", state.STATE["nurse"]["slots"]["todo"])
+    # ── 12. 没听出床号也不能崩 ──
+    def test_followup_answer_without_a_bed_does_not_crash(self):
+        """护理员先说了症状但没提床号，接着回答追问——这里以前会 500。"""
+        state.apply("nurse", "李秀莲", "nurse.say", {"text": "痰偏黄，咳得厉害"})
+        state.apply("nurse", "李秀莲", "nurse.say", {"text": "晚上每两小时看一次"})
+        self.assertTrue(state.STATE["nurse"]["slots"]["todo"])
+        self.assertIn("每两小时", state.STATE["nurse"]["slots"]["todo"])
+
+    def test_staff_number_is_used_not_the_database_id(self):
+        """账本上写工号；数据库自增 id 只是行号，不能冒充工号。"""
+        self.assertEqual(state.person({"id": 2, "name": "李秀莲"}), ("李秀莲", ""))
+        self.assertEqual(state.person({"id": 2, "name": "李秀莲", "staffNo": "HL-0731"}),
+                         ("李秀莲", "HL-0731"))
+        self.assertEqual(state.person({"id": "HL-0731", "name": "李秀莲"}),
+                         ("李秀莲", "HL-0731"))
 
 
 if __name__ == "__main__":

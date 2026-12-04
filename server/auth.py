@@ -229,6 +229,8 @@ def principal(row):
             "sid": row["sid"], "csrf": row["csrf"], "kind": "staff",
             "id": person["id"], "orgId": person["org_id"],
             "role": person["role"], "name": person["display_name"],
+            # 工号是给账本用的身份；自增 id 只在本系统内部用，不当工号发出去。
+            "staffNo": (person.get("staff_no") or "").strip(),
             "title": person.get("title") or org.ROLE_TITLE.get(person["role"], ""),
             "bed": None, "residentId": None, "residentName": None,
             "home": "/admin" if person["role"] == "admin" else "/nurse",
