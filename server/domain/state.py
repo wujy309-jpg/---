@@ -1408,16 +1408,31 @@ def _handovers_rows():
     return rows
 
 
-def _doers():
+def _doers(start=None, end=None):
     """这一班谁动过手，以及做了什么。
 
     系统看不见「人到没到岗」——没有排班表就不该编一个在岗人数。所以这里只
     陈述它有证据的那部分：谁交的班、谁签的字、谁补录过、谁关掉了哪件事。
     没有账号的人不会出现在这里，因为系统真的没看见她动过手。
+
+    start/end 给了 ISO 时刻，就只算落在这个班次里的动作——班次行点开看的就是它。
     """
     acts = {}
 
+    def within(ts):
+        if start is None and end is None:
+            return True
+        if not ts:
+            return False
+        if start and ts < start:
+            return False
+        if end and ts >= end:
+            return False
+        return True
+
     def add(name, pid, text, at):
+        if not within(at):
+            return
         key = pid or name or ""
         if not key:
             return
@@ -1623,10 +1638,15 @@ def _shift_rows():
     return [
         {"name": from_shift["name"], "who": (last or {}).get("by") or "",
          "range": "%s–%s" % (from_shift["from"], from_shift["to"]),
-         "state": from_state, "at": (last or {}).get("at")},
+         "state": from_state, "at": (last or {}).get("at"),
+         "startsAt": from_shift["startsAt"], "endsAt": from_shift["endsAt"],
+         # 点开这一行看到的是「这一班里系统看见的动作」，按班次时间窗裁出来的
+         "members": _doers(from_shift["startsAt"], from_shift["endsAt"])},
         {"name": to_shift["name"], "who": conf.get("by") or "",
          "range": "%s–%s" % (to_shift["from"], to_shift["to"]),
-         "state": "已确认" if conf else ("待确认" if sheets else "未开始"), "at": conf.get("at")},
+         "state": "已确认" if conf else ("待确认" if sheets else "未开始"), "at": conf.get("at"),
+         "startsAt": to_shift["startsAt"], "endsAt": to_shift["endsAt"],
+         "members": _doers(to_shift["startsAt"], to_shift["endsAt"])},
     ]
 
 
@@ -1810,6 +1830,18 @@ def _admin_view():
                    for o in closed],
         "shifts": _shift_rows(),
         "doers": _doers(),
+        # 回执：确认那一刻看到几条、现在有几条。差额就是「确认之后又补/删的」——
+        # 这几条不在她签字看到的那份里，账上必须说出来。
+        "confirm": {"by": conf.get("by"), "byId": conf.get("byId"), "at": conf.get("at"),
+                    "seenItems": conf.get("seenItems"), "count": handover_count(),
+                    "seenBeds": conf.get("seenBeds") or [],
+                    "addedAfter": (handover_count() - (conf.get("seenItems") or 0)) if conf else 0},
+        # 改过的条目：谁改的、改前是什么。以前只在审计里，院长端看到的永远是改完的样子。
+        "revisions": [{"t": a.get("t"), "at": a.get("at"), "who": a.get("who"),
+                       "byId": a.get("by_id"), "target": a.get("target"),
+                       "before": a.get("before"), "after": a.get("after")}
+                      for a in STATE["audit"]
+                      if str(a.get("target") or "").startswith("交接单")][-40:],
         # 覆盖：谁有具名交接、谁只被一句「都正常」带过、谁一次都没提到。
         "coverage": coverage(),
         "handovers": rows,
@@ -1846,6 +1878,8 @@ def archive_day():
         "stats": v["stats"],
         "urgent": v["urgent"],
         "coverage": v["coverage"],
+        "confirm": v["confirm"],
+        "revisions": v["revisions"],
         "shifts": v["shifts"],
         "handovers": v["handovers"],
         "handover": v["handover"],

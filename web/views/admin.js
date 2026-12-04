@@ -3,7 +3,7 @@
    所有写操作都走 /api/admin/*，成功后重新读名册和看板，再把结果画回页面。 */
 import { get, post } from "../lib/api.js";
 import { esc, val } from "../lib/dom.js";
-import { confirmBox, toast } from "../lib/ui.js";
+import { confirmBox, modal, toast } from "../lib/ui.js";
 import { store } from "../lib/store.js";
 
 const TABS = [
@@ -82,7 +82,11 @@ export function mount(el) {
   dirty = false;
 
   const hash = String(location.hash || "").replace(/^#/, "");
-  tab = TABS.some((item) => item.id === hash) ? hash : "board";
+  // 深链两种：#tab 和 #archive/2026-12-02（某一天的账可以直接收藏、转发）
+  const parts = hash.split("/");
+  tab = TABS.some((item) => item.id === parts[0]) ? parts[0] : "board";
+  archiveDay = tab === "archive" && parts[1] ? decodeURIComponent(parts[1]) : null;
+  archiveHint = "";
 
   bind();
   offStore = store.on(onStoreChange);
@@ -371,7 +375,7 @@ function boardPanel() {
         numCard(
           confirmed ? num(st.shiftsConfirmed, 0) + "/" + num(st.shiftsTotal, 1) : "待确认",
           "交接确认",
-          confirmed ? [st.confirmedBy, st.confirmedById, st.confirmedAt].filter(Boolean).join(" ") : "接班的人签字",
+          confirmed ? confirmSub(v.confirm, "") : "接班的人签字",
           confirmed ? "ok" : "warn",
           !confirmed
         ) +
@@ -422,12 +426,47 @@ function boardPanel() {
           : '<div class="a-zero">今天还没有生成交接单。<span>护理员在「交班」页说完第一段话，这里就会出现她交代了什么、缺了什么。</span></div>') +
       "</section>" +
 
+      revisionsSection(v.revisions, "今天改过的条目") +
+
       '<p class="a-caliber">' +
         "口径：在院 = 名册里已分床的在院老人（交接和床边都按床位走）；交接项 = 已生成交接单上的条目总数；" +
         "未闭合 = 还没被当班关掉的事项，不是今天的全部记录；确认 = 接班的人签过字，显示谁、几点。" +
         (beds == null ? "" : "全院在用床位 " + beds + " 张。") +
       "</p>" +
     "</div>"
+  );
+}
+
+/* 回执那一行的说明：确认后又补/删的条目不在她签字看到的那份里。 */
+function confirmSub(c, fallback) {
+  if (!c || !c.by) return fallback || "接班的人签字";
+  const who = [c.by, c.byId, c.at].filter(Boolean).join(" ");
+  const diff = num(c.addedAfter, 0);
+  if (diff > 0) return who + " · 确认后又补了 " + diff + " 条（不在她签字看到的那份里）";
+  if (diff < 0) return who + " · 确认后又删了 " + (-diff) + " 条";
+  return who;
+}
+
+/* 改过的条目：谁改的、改前是什么。以前只在审计里，院长看到的永远是改完的样子。 */
+function revisionsSection(rows, title) {
+  const list = rows || [];
+  return (
+    '<section class="card pad a-block">' +
+      "<h3>" + esc(title || "改过的条目") + '<span class="sub">' + list.length + " 处 · 谁改的、改前是什么都在</span></h3>" +
+      (list.length
+        ? '<div class="table-wrap"><table class="tbl a-dense">' +
+            "<thead><tr><th>时间</th><th>谁</th><th>改前</th><th>改后</th></tr></thead><tbody>" +
+            list.map((r) => (
+              "<tr>" +
+                '<td class="num">' + esc(when(r.at) || r.t || "—") + "</td>" +
+                "<td>" + byText(r.who, r.byId) + "</td>" +
+                "<td>" + esc(r.before || "—") + "</td>" +
+                "<td>" + esc(r.after || "—") + "</td>" +
+              "</tr>"
+            )).join("") +
+          "</tbody></table></div>"
+        : '<div class="a-zero">这一班还没有人改过交接单。</div>') +
+    "</section>"
   );
 }
 
@@ -526,19 +565,54 @@ function miniCell(value, label, hint) {
   );
 }
 
-function shiftRow(s) {
+function shiftRow(s, i) {
   return (
-    '<div class="a-shift">' +
-      '<div class="a-shift-l">' +
+    '<button type="button" class="a-shift a-shift-btn" data-act="shift-members" data-i="' + num(i, 0) + '"' +
+      ' title="看这一班系统看见谁动过手">' +
+      '<span class="a-shift-l">' +
         "<b>" + esc(s.name || "班次") + "</b>" +
         "<span>" + [s.who, s.range].filter(Boolean).map(esc).join(" · ") + "</span>" +
-      "</div>" +
-      '<div class="a-shift-r">' +
+      "</span>" +
+      '<span class="a-shift-r">' +
         pill(s.state || "—", shiftTone(s.state)) +
         (s.at ? '<span class="a-shift-t">' + esc(s.at) + "</span>" : "") +
-      "</div>" +
-    "</div>"
+        '<span class="a-shift-more">看这一班 ›</span>' +
+      "</span>" +
+    "</button>"
   );
+}
+
+/* 点班次行：这一班（按班次时间窗）系统看见谁动过手。不写「在岗几人」。 */
+async function showShiftMembers(i) {
+  const v = store.view || {};
+  const shifts = v.shifts || [];
+  const s = shifts[i];
+  if (!s) return undefined;
+  const rows = s.members || [];
+  const body = rows.length
+    ? '<div class="table-wrap"><table class="tbl a-dense">' +
+        "<thead><tr><th>谁</th><th>这一班做了什么</th><th>最后动作</th></tr></thead><tbody>" +
+        rows.map((m) => (
+          "<tr>" +
+            "<td>" + byText(m.name, m.id) + "</td>" +
+            "<td>" + (m.acts && m.acts.length
+              ? m.acts.map((a) => esc(a)).join("<br>")
+              : '<span class="muted">没有动作记录</span>') + "</td>" +
+            '<td class="num">' + esc(when(m.last) || "—") + "</td>" +
+          "</tr>"
+        )).join("") +
+        "</tbody></table></div>" +
+        '<p class="a-caliber">系统看不见「人到没到岗」，只看得见谁交的班、谁签的字、谁补录过、谁关掉了哪件事。' +
+        "没有账号的人不会出现在这里——不是她不干活，是系统真的没看见。</p>"
+    : '<div class="a-zero">这一班里，系统没有看到任何动作记录。</div>';
+  await modal({
+    title: s.name + " · " + (s.range || ""),
+    sub: s.state + (s.at ? " · " + s.at : "") + " · 系统看见 " + rows.length + " 位动过手",
+    body,
+    wide: true,
+    actions: [{ label: "知道了", primary: true }],
+  });
+  return undefined;
 }
 
 function shiftTone(state) {
@@ -737,7 +811,7 @@ function archiveDayPanel(dayKey) {
         numCard(num(st.open), "当时没关掉", open.length ? "翻回来才看得到当时的样子" : "当时已全部关闭", open.length ? "bad" : "ok") +
         numCard(num(st.residents), "在院", "那天的名册人数", "") +
         numCard(st.confirmed ? "已确认" : "未确认", "交接确认",
-          st.confirmed ? [st.confirmedBy, st.confirmedById, st.confirmedAt].filter(Boolean).join(" ") : "当时还没人签",
+          st.confirmed ? confirmSub(d.confirm, [st.confirmedBy, st.confirmedById, st.confirmedAt].filter(Boolean).join(" ")) : "当时还没人签",
           st.confirmed ? "ok" : "warn", !st.confirmed) +
       "</div>" +
     "</section>" +
@@ -768,6 +842,8 @@ function archiveDayPanel(dayKey) {
     "</section>" +
 
     closedSection(closed, "那天关掉的事") +
+
+    revisionsSection(d.revisions, "那天改过的条目") +
 
     '<p class="a-caliber a-print-only">' +
       "本页含：" + num(st.count) + " 条交接项 · " + open.length + " 条未闭合 · " +
@@ -807,6 +883,9 @@ async function lookupDay() {
   } else {
     archiveDay = got.dateKey;
     archiveHint = "";
+    try {
+      history.replaceState(null, "", "/admin#archive/" + encodeURIComponent(got.dateKey));
+    } catch (exc) { /* noop */ }
     paint({ keepScroll: false });
     return;
   }
@@ -1345,20 +1424,29 @@ function handleAct(act, el) {
     tab = "archive";
     archiveDay = today;
     archiveHint = "";
-    try { history.replaceState(null, "", "/admin#archive"); } catch (exc) { /* noop */ }
+    try {
+      history.replaceState(null, "", "/admin#archive/" + encodeURIComponent(today));
+    } catch (exc) { /* noop */ }
     paint({ keepScroll: false });
     return undefined;
   }
   if (act === "archive-open") {
     archiveDay = el.dataset.day || null;
     archiveHint = "";
+    try {
+      history.replaceState(null, "", "/admin#archive/" + encodeURIComponent(archiveDay || ""));
+    } catch (exc) { /* noop */ }
     paint({ keepScroll: false });
     return undefined;
   }
   if (act === "archive-back") {
     archiveDay = null;
+    try { history.replaceState(null, "", "/admin#archive"); } catch (exc) { /* noop */ }
     paint({ keepScroll: false });
     return undefined;
+  }
+  if (act === "shift-members") {
+    return showShiftMembers(Number(el.dataset.i) || 0);
   }
   if (act === "bed-new") return openBedSheet(null);
   if (act === "bed-edit") {

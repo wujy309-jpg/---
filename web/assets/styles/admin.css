@@ -342,3 +342,15 @@
   .card { border-color: #bbb; box-shadow: none; break-inside: avoid; }
   .a-print-only { display: block; }
 }
+
+/* shift row is a button now: same look, plus a hint that it opens */
+.a-shift-btn {
+  width: 100%;
+  background: none;
+  border-left: 0; border-right: 0; border-bottom: 0;
+  font: inherit; color: inherit; text-align: left;
+  cursor: pointer;
+}
+.a-shift-btn:hover { background: var(--paper); }
+.a-shift-btn:focus-visible { outline: 2px solid var(--clay); outline-offset: -2px; }
+.a-shift-more { font-size: 12px; color: var(--clay); white-space: nowrap; }
