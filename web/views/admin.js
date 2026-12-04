@@ -377,7 +377,8 @@ function boardPanel() {
           "交接确认",
           confirmed ? confirmSub(v.confirm, "") : "接班的人签字",
           confirmed ? "ok" : "warn",
-          !confirmed
+          !confirmed,
+          confirmed ? "confirm-receipt" : ""
         ) +
       "</div>" +
 
@@ -445,6 +446,42 @@ function confirmSub(c, fallback) {
   if (diff > 0) return who + " · 确认后又补了 " + diff + " 条（不在她签字看到的那份里）";
   if (diff < 0) return who + " · 确认后又删了 " + (-diff) + " 条";
   return who;
+}
+
+/* 回执：签字那一刻她看到了几张单、几条，现在账上是几条。
+   差额就是「确认之后又补/删的」——这几条不在她签字看到的那份里。 */
+async function showReceipt() {
+  const v = store.view || {};
+  const c = v.confirm || {};
+  if (!c.by) return undefined;
+  const beds = (c.seenBeds || []).map((b) => b + " 床").join("、");
+  const diff = num(c.addedAfter, 0);
+  const diffLine = diff > 0
+    ? '<p class="a-warn">确认之后又补了 ' + diff + " 条：本页现在 " + num(c.count) +
+      " 条，她签字那一刻是 " + num(c.seenItems) + " 条——多出来的这几条不在她签字看到的那份里。"
+    : diff < 0
+      ? '<p class="a-warn">确认之后删掉了 ' + (-diff) + " 条：本页现在 " + num(c.count) +
+        " 条，签字那一刻是 " + num(c.seenItems) + " 条。</p>"
+      : "";
+  const body =
+    '<table class="tbl a-dense"><tbody>' +
+      "<tr><th>谁签的</th><td>" + byText(c.by, c.byId) + "</td></tr>" +
+      "<tr><th>什么时候</th><td>" + esc(c.at || "—") + "</td></tr>" +
+      "<tr><th>看到的单</th><td>" + (beds || "—") + "</td></tr>" +
+      "<tr><th>看到几条</th><td>" + num(c.seenItems) + " 条</td></tr>" +
+      "<tr><th>账上现在</th><td>" + num(c.count) + " 条</td></tr>" +
+    "</tbody></table>" +
+    diffLine +
+    '<p class="a-caliber">回执证明的是「她签字时看到了这份」，不是「这份后来没变」。' +
+    "变了就写在差额里，不替任何人圆。</p>";
+  await modal({
+    title: "交接确认回执",
+    sub: "确认由接班的人做，交班的人不能替对方签字",
+    body,
+    wide: false,
+    actions: [{ label: "知道了", primary: true }],
+  });
+  return undefined;
 }
 
 /* 改过的条目：谁改的、改前是什么。以前只在审计里，院长看到的永远是改完的样子。 */
@@ -548,12 +585,18 @@ function detailBlock(title, empty, rows) {
   );
 }
 
-function numCard(value, label, sub, tone, small) {
+function numCard(value, label, sub, tone, small, act) {
+  const inner =
+    '<div class="a-num-v' + (small ? " a-text" : "") + '">' + esc(value) + "</div>" +
+    '<div class="a-num-l">' + esc(label) + (sub ? "<span>" + esc(sub) + "</span>" : "") + "</div>";
+  if (!act) return '<div class="a-num' + (tone ? " " + tone : "") + '">' + inner + "</div>";
+  // 能点开的数字：回执这类「数字后面有凭据」的，让它像卡片一样可点。
   return (
-    '<div class="a-num' + (tone ? " " + tone : "") + '">' +
-      '<div class="a-num-v' + (small ? " a-text" : "") + '">' + esc(value) + "</div>" +
-      '<div class="a-num-l">' + esc(label) + (sub ? "<span>" + esc(sub) + "</span>" : "") + "</div>" +
-    "</div>"
+    '<button type="button" class="a-num a-num-btn' + (tone ? " " + tone : "") + '"' +
+      ' data-act="' + esc(act) + '" title="点开看凭据">' +
+      inner +
+      '<span class="a-num-more">看回执 ›</span>' +
+    "</button>"
   );
 }
 
@@ -1447,6 +1490,9 @@ function handleAct(act, el) {
   }
   if (act === "shift-members") {
     return showShiftMembers(Number(el.dataset.i) || 0);
+  }
+  if (act === "confirm-receipt") {
+    return showReceipt();
   }
   if (act === "bed-new") return openBedSheet(null);
   if (act === "bed-edit") {
