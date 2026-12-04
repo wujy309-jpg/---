@@ -69,6 +69,7 @@ let loadedAt = null;
 let dialogSeq = 0;
 let offStore = null;
 let listeners = [];
+let modalOpen = false;      // 同一时间只允许一个弹层：双击卡片不会叠两层
 
 /* ─────────────────────────── 挂载 ─────────────────────────── */
 
@@ -138,6 +139,13 @@ function bind() {
     lookupDay();
   };
 
+  // 打印前把明细全部展开：纸上不该只有「有变化的是哪几位 2」这一行标题。
+  const onBeforePrint = () => {
+    if (!root) return;
+    root.querySelectorAll("details").forEach((el) => { el.open = true; });
+  };
+  window.addEventListener("beforeprint", onBeforePrint);
+
   root.addEventListener("click", onClick);
   root.addEventListener("submit", onSubmit);
   root.addEventListener("input", onDirty);
@@ -148,7 +156,8 @@ function bind() {
     () => root.removeEventListener("submit", onSubmit),
     () => root.removeEventListener("input", onDirty),
     () => root.removeEventListener("change", onDirty),
-    () => root.removeEventListener("keydown", onKey)
+    () => root.removeEventListener("keydown", onKey),
+    () => window.removeEventListener("beforeprint", onBeforePrint)
   );
 }
 
@@ -222,16 +231,37 @@ async function switchTab(id) {
     archiveDay = null;
     archiveHint = "";
   }
-  try { history.replaceState(null, "", "/admin#" + id); } catch (exc) { /* noop */ }
+  // pushState 而不是 replace：按浏览器后退能回到上一个页签，而不是直接离开院长端。
+  try { history.pushState(null, "", "/admin#" + id); } catch (exc) { /* noop */ }
   paint({ keepScroll: false });
 }
 
 /* ─────────────────────────── 骨架 ─────────────────────────── */
 
+/* 明细是 <details>，整块重绘会把展开状态清掉。重绘前后各记一次，
+   院长点开「有变化的是哪几位」看一半，来一条新记录不会把它合上。 */
+function openDetailKeys() {
+  const keep = [];
+  if (!root) return keep;
+  root.querySelectorAll("details[data-dk]").forEach((el) => {
+    if (el.open) keep.push(el.getAttribute("data-dk"));
+  });
+  return keep;
+}
+
+function restoreDetailKeys(keys) {
+  if (!root || !keys || !keys.length) return;
+  const want = new Set(keys);
+  root.querySelectorAll("details[data-dk]").forEach((el) => {
+    if (want.has(el.getAttribute("data-dk"))) el.open = true;
+  });
+}
+
 function paint(opts) {
   if (!root || !alive) return;
   const o = opts || {};
   const y = window.scrollY || 0;
+  const opened = openDetailKeys();
   root.innerHTML =
     '<div class="wrap a-wrap">' +
       pageHead() +
@@ -239,6 +269,7 @@ function paint(opts) {
       banners() +
       panelHtml() +
     "</div>";
+  restoreDetailKeys(opened);
   if (o.keepScroll) {
     window.scrollTo(0, y);
     requestAnimationFrame(() => { if (alive) window.scrollTo(0, y); });
@@ -400,12 +431,14 @@ function boardPanel() {
             miniCell(num(ward.shiftResidents), "本班在院", "当前班次名册人数") +
           "</div>" +
           detailBlock("有变化的是哪几位", "这一班还没有人报变化。", (v.changedList || []).map(
-            (r) => byText(r.name, null) + " · " + esc(bedLabel(r.bed)) + " 床")) +
+            (r) => byText(r.name, null) + " · " + esc(bedLabel(r.bed)) + " 床"), "changed") +
           detailBlock("待核实的是哪几条", "没有待核实的事。", (v.pendingList || []).map(
             (p) => esc((p.bed ? p.bed + " 床 · " : "") + (p.conflict || "") +
-                       (p.at ? " · " + when(p.at) : "") + (p.status ? " · " + p.status : "")))) +
-          detailBlock("护理记录记了什么", "今天还没有护理记录。", (v.careList || []).map(
-            (e) => esc((e.bed ? e.bed + " 床 · " : "") + (e.text || "") + (e.t ? " · " + e.t : "")))) +
+                       (p.at ? " · " + when(p.at) : "") + (p.status ? " · " + p.status : ""))),
+            "pending") +
+          detailBlock(careTitle(v), "今天还没有护理记录。", (v.careList || []).map(
+            (e) => esc((e.bed ? e.bed + " 床 · " : "") + (e.text || "") + (e.t ? " · " + e.t : ""))),
+            "care") +
         "</section>" +
       "</div>" +
 
@@ -438,49 +471,60 @@ function boardPanel() {
   );
 }
 
-/* 回执那一行的说明：确认后又补/删的条目不在她签字看到的那份里。 */
+/* 回执那一行的说明：确认之后又补进她看过的单里的条目、或者又交了一位，是两件事。 */
 function confirmSub(c, fallback) {
   if (!c || !c.by) return fallback || "接班的人签字";
   const who = [c.by, c.byId, c.at].filter(Boolean).join(" ");
   const diff = num(c.addedAfter, 0);
-  if (diff > 0) return who + " · 确认后又补了 " + diff + " 条（不在她签字看到的那份里）";
-  if (diff < 0) return who + " · 确认后又删了 " + (-diff) + " 条";
-  return who;
+  const fresh = num(c.newBeds, 0);
+  const bits = [];
+  if (diff > 0) bits.push("确认后又补了 " + diff + " 条");
+  else if (diff < 0) bits.push("确认后又删了 " + (-diff) + " 条");
+  if (fresh > 0) bits.push("之后又交了 " + fresh + " 位");
+  if (!bits.length) return who;
+  const tail = diff !== 0 && !c.legacy ? "（不在她签字看到的那份里）" : "";
+  return who + " · " + bits.join("、") + tail;
 }
 
 /* 回执：签字那一刻她看到了几张单、几条，现在账上是几条。
-   差额就是「确认之后又补/删的」——这几条不在她签字看到的那份里。 */
+   差额只算她看过的那几张单；确认之后又交的下一位，另起一行说。 */
 async function showReceipt() {
   const v = store.view || {};
   const c = v.confirm || {};
   if (!c.by) return undefined;
   const beds = (c.seenBeds || []).map((b) => b + " 床").join("、");
   const diff = num(c.addedAfter, 0);
+  const fresh = num(c.newBeds, 0);
   const diffLine = diff > 0
-    ? '<p class="a-warn">确认之后又补了 ' + diff + " 条：本页现在 " + num(c.count) +
-      " 条，她签字那一刻是 " + num(c.seenItems) + " 条——多出来的这几条不在她签字看到的那份里。"
+    ? '<p class="a-warn">确认之后又补了 ' + diff + " 条：这几条补进的是她签字看过的那几张单，" +
+      "不在她签字时看到的那一份里。"
     : diff < 0
-      ? '<p class="a-warn">确认之后删掉了 ' + (-diff) + " 条：本页现在 " + num(c.count) +
-        " 条，签字那一刻是 " + num(c.seenItems) + " 条。</p>"
+      ? '<p class="a-warn">确认之后删掉了 ' + (-diff) + " 条：她签字时看到的是 " +
+        num(c.seenItems) + " 条，现在少了几条。</p>"
       : "";
+  const freshLine = fresh > 0
+    ? '<p class="a-caliber">确认之后又交了 ' + fresh + " 位：那是新的单，不算进她签字看过的那几张。"
+    : "";
   const body =
     '<table class="tbl a-dense"><tbody>' +
       "<tr><th>谁签的</th><td>" + byText(c.by, c.byId) + "</td></tr>" +
       "<tr><th>什么时候</th><td>" + esc(c.at || "—") + "</td></tr>" +
       "<tr><th>看到的单</th><td>" + (beds || "—") + "</td></tr>" +
       "<tr><th>看到几条</th><td>" + num(c.seenItems) + " 条</td></tr>" +
-      "<tr><th>账上现在</th><td>" + num(c.count) + " 条</td></tr>" +
+      "<tr><th>这几张单现在</th><td>" + num(num(c.seenItems) + diff) + " 条</td></tr>" +
+      "<tr><th>全科账上</th><td>" + num(c.count) + " 条" +
+        (fresh > 0 ? "（含之后新交的 " + fresh + " 位）" : "") + "</td></tr>" +
     "</tbody></table>" +
-    diffLine +
+    diffLine + freshLine +
     '<p class="a-caliber">回执证明的是「她签字时看到了这份」，不是「这份后来没变」。' +
     "变了就写在差额里，不替任何人圆。</p>";
-  await modal({
+  await guardModal(() => modal({
     title: "交接确认回执",
     sub: "确认由接班的人做，交班的人不能替对方签字",
     body,
     wide: false,
     actions: [{ label: "知道了", primary: true }],
-  });
+  }));
   return undefined;
 }
 
@@ -540,6 +584,7 @@ function coveragePanel(c) {
         (c.unmentioned
           ? '<span class="bad"><i class="a-dot miss"></i><b>' + c.unmentioned + "</b> 位一次都没提到" + esc(beds(c.unmentionedBeds)) + "</span>"
           : '<span class="ok"><i class="a-dot named"></i>每一位都有结论</span>') +
+        (c.gone ? '<span class="muted">另有 ' + c.gone + " 位已不在名册（有交接单）" + esc(beds(c.goneBeds)) + "</span>" : "") +
       "</div>" +
       '<p class="a-caliber">「都正常」是一句话，「有一张单」才是一次交接。没提到的那几位不替护理员保证正常——' +
         "摆在这里，谁看见谁去补。" +
@@ -572,17 +617,38 @@ function closedSection(closed, title) {
   );
 }
 
-/* 数字背后的行。用原生 details：不点不占地方，点开就是那几位。 */
-function detailBlock(title, empty, rows) {
+/* 护理记录标题带上「最近 N 条 / 共 M 条」：卡片上的数字是总数，
+   明细只有最近 60 条——不写清楚，就是「卡片 80、点开 60」。 */
+function careTitle(v) {
+  const total = num((v && v.careTotal) || 0, 0);
+  const shown = num((v && v.careShown) || 0, 0);
+  if (!total || shown >= total) return "护理记录记了什么";
+  return "护理记录记了什么（最近 " + shown + " 条，共 " + total + " 条）";
+}
+
+/* 数字背后的行。用原生 details：不点不占地方，点开就是那几位。
+   data-dk 是它的稳定名字，整块重绘时按这个名字恢复展开状态。 */
+function detailBlock(title, empty, rows, dk) {
   const list = rows || [];
   return (
-    '<details class="a-detail">' +
+    '<details class="a-detail" data-dk="' + esc(dk || title) + '">' +
       "<summary>" + esc(title) + ' <span>' + list.length + "</span></summary>" +
       (list.length
         ? '<ul class="a-detail-list">' + list.map((r) => "<li>" + r + "</li>").join("") + "</ul>"
         : '<div class="a-zero">' + esc(empty) + "</div>") +
     "</details>"
   );
+}
+
+/* 一次只开一个弹层：双击卡片 / 连点两下按钮不会叠出两个。 */
+async function guardModal(fn) {
+  if (modalOpen) return undefined;
+  modalOpen = true;
+  try {
+    return await fn();
+  } finally {
+    modalOpen = false;
+  }
 }
 
 function numCard(value, label, sub, tone, small, act) {
@@ -648,13 +714,13 @@ async function showShiftMembers(i) {
         '<p class="a-caliber">系统看不见「人到没到岗」，只看得见谁交的班、谁签的字、谁补录过、谁关掉了哪件事。' +
         "没有账号的人不会出现在这里——不是她不干活，是系统真的没看见。</p>"
     : '<div class="a-zero">这一班里，系统没有看到任何动作记录。</div>';
-  await modal({
+  await guardModal(() => modal({
     title: s.name + " · " + (s.range || ""),
     sub: s.state + (s.at ? " · " + s.at : "") + " · 系统看见 " + rows.length + " 位动过手",
     body,
     wide: true,
     actions: [{ label: "知道了", primary: true }],
-  });
+  }));
   return undefined;
 }
 
@@ -927,7 +993,7 @@ async function lookupDay() {
     archiveDay = got.dateKey;
     archiveHint = "";
     try {
-      history.replaceState(null, "", "/admin#archive/" + encodeURIComponent(got.dateKey));
+      history.pushState(null, "", "/admin#archive/" + encodeURIComponent(got.dateKey));
     } catch (exc) { /* noop */ }
     paint({ keepScroll: false });
     return;
@@ -1469,7 +1535,7 @@ function handleAct(act, el) {
     archiveDay = today;
     archiveHint = "";
     try {
-      history.replaceState(null, "", "/admin#archive/" + encodeURIComponent(today));
+      history.pushState(null, "", "/admin#archive/" + encodeURIComponent(today));
     } catch (exc) { /* noop */ }
     paint({ keepScroll: false });
     return undefined;
@@ -1478,7 +1544,7 @@ function handleAct(act, el) {
     archiveDay = el.dataset.day || null;
     archiveHint = "";
     try {
-      history.replaceState(null, "", "/admin#archive/" + encodeURIComponent(archiveDay || ""));
+      history.pushState(null, "", "/admin#archive/" + encodeURIComponent(archiveDay || ""));
     } catch (exc) { /* noop */ }
     paint({ keepScroll: false });
     return undefined;

@@ -395,6 +395,7 @@ def fresh(roster=None, ward_beds=None):
         "archive": {},
         "notify": [],
         "notifySeq": 0,
+        "closeSeq": 0,
         "outbox": [],
         "outboxSeq": 0,
     }
@@ -1112,8 +1113,13 @@ def confirm_shift(who):
         raise ValueError("还没有交接单，不能确认")
     by_name, by_id = person(who)
     beds = sorted(h.get("bed") for h in STATE["handovers"].values() if h.get("bed"))
+    # 每张单当时几条，按床记下来：确认之后「补进她看过的单里」和「又交了一位」
+    # 是两件事，只有记到床才分得开。
+    seen_by_bed = {str(h.get("bed")): _sheet_count(h)
+                   for h in STATE["handovers"].values() if h.get("bed") is not None}
     STATE["confirmed"] = {"at": stamp(), "atISO": stamp_iso(), "by": by_name, "byId": by_id,
-                          "seenItems": handover_count(), "seenBeds": beds}
+                          "seenItems": handover_count(), "seenBeds": beds,
+                          "seenByBed": seen_by_bed}
     add_event("确认接班", "%s 已确认接班 · 交接单 %d 张 · %d 项（%s）"
               % (by_name, len(STATE["handovers"]), handover_count(),
                  "、".join("%d 床" % b for b in beds)), "回执")
@@ -1155,6 +1161,9 @@ def close_open(oid, by, note):
             o["closed"] = True
             o["by"] = by_name
             o["by_id"] = by_id
+            # 关闭序号：同一秒里关掉两件时，靠它分得出先后（ISO 只到秒）。
+            STATE["closeSeq"] = int(STATE.get("closeSeq") or 0) + 1
+            o["closed_seq"] = STATE["closeSeq"]
             o["resolution"] = note or "已处理"
             o["closed_at"] = stamp_iso()
             o["closedLabel"] = clock.hhmm(clock.parse(o["closed_at"]))
@@ -1470,9 +1479,13 @@ def _doers(start=None, end=None):
                 "关掉「%s」（%s）" % (o.get("text") or "", o.get("resolution") or "已处理"),
                 o.get("closed_at") or "")
     for a in STATE["audit"]:
-        if str(a.get("target") or "").startswith("交接单"):
+        target = str(a.get("target") or "")
+        if target.startswith("交接单："):
             add(a.get("who"), a.get("by_id"),
-                "改了交接单：%s" % (a.get("target") or ""), a.get("at") or "")
+                "改了交接单：%s" % target.replace("交接单：", "", 1), a.get("at") or "")
+        elif target.startswith("交接单补充："):
+            add(a.get("who"), a.get("by_id"),
+                "补录了交接单：%s" % target.replace("交接单补充：", "", 1), a.get("at") or "")
     return sorted(acts.values(), key=lambda x: x["last"], reverse=True)
 
 
@@ -1787,24 +1800,35 @@ def view_for(role, who, bed=None, key=None):
     return dict(_admin_view(), role=role, who=who)
 
 
+def _sheet_count(h):
+    """一张交接单上有几条。回执差额按床算，就是按这个数。"""
+    return len(h.get("items3") or []) + len(h.get("items5") or [])
+
+
 def coverage():
     """这一班交全了吗：谁有具名交接、谁只被一句「都正常」带过、谁一次都没提到。
 
-    三种互斥，相加等于在院人数。没提到就写「没提到」——不替护理员保证
-    「她今天正常」，也不把「没交」算成「交了」。旧版还有「只在侧栏提了一句」，
-    这一版的侧栏只剩忌口这类交代，不再算作覆盖，所以这里只留三段。
+    三段互斥，相加**等于名册在院人数**。于是所有不属于名册的床——已经转出的、
+    或者交接单比名册老的——都不能算进这三段里，要单列成 `gone`（有单但人已不在
+    名册）。否则色带会画到 100% 以外、数字加起来比「在院」还多。
+    没提到就写「没提到」——不替护理员保证「她今天正常」。
     """
-    names = {r["bed"]: (r.get("name") or "") for r in residents()}
+    names = {int(r["bed"]): (r.get("name") or "") for r in residents() if r.get("bed") is not None}
     named = set()
     blanket = set()
+    gone = set()
     for h in STATE["handovers"].values():
         bed = h.get("bed")
-        if bed:
-            named.add(int(bed))
+        if bed is not None:
+            bed = int(bed)
+            (named if bed in names else gone).add(bed)
         for b in (h.get("okNames") or []):
-            if b:
-                blanket.add(int(b))
+            if b is not None:
+                b = int(b)
+                if b in names:
+                    blanket.add(b)
     blanket -= named
+    named &= set(names)
     rest = sorted(b for b in names if b not in named and b not in blanket)
     total = len(names)
     return {
@@ -1812,17 +1836,38 @@ def coverage():
         "named": len(named), "namedBeds": sorted(named),
         "blanket": len(blanket), "blanketBeds": sorted(blanket),
         "unmentioned": len(rest), "unmentionedBeds": rest,
+        # 有交接单、但人已经不在名册（转出/换床）。它们不进上面三段，单列出来。
+        "gone": len(gone), "goneBeds": sorted(gone),
         "todoMissing": any(h.get("todoMissing") for h in STATE["handovers"].values()),
     }
 
 
+def changed_rows():
+    """「有变化的人」的明细。已经不在名册的床不算——否则会出现「3 床 · 空名字」。"""
+    out = []
+    for bed in sorted(changed_beds()):
+        name = resident_name(bed)
+        if name:
+            out.append({"bed": bed, "name": name})
+    return out
+
+
 def _admin_view():
     """院长端的视图正文。存档快照与实时看板共用这一份，免得两套口径。"""
-    opened = [o for o in STATE["open"] if not o["closed"]]
-    closed = [o for o in STATE["open"] if o["closed"]]
+    # 未闭合按最近更新排在前面：新的呼叫铃在最下面，等于让人往下找。
+    # 同一秒里的多条用「后进来的在前」当次级键——ISO 只到秒，光比时间会退化成
+    # 插入顺序（最先按的那条排最前），那正是要修的样子。
+    opened_seq = [(i, o) for i, o in enumerate(STATE["open"]) if not o["closed"]]
+    opened = [o for _, o in sorted(
+        opened_seq, key=lambda pair: (pair[1].get("lastAt") or "", pair[0]), reverse=True)]
+    closed_seq = [(i, o) for i, o in enumerate(STATE["open"]) if o["closed"]]
+    closed = [o for _, o in sorted(
+        closed_seq, key=lambda pair: (pair[1].get("closed_at") or "",
+                                      pair[1].get("closed_seq") or 0, pair[0]), reverse=True)]
     conf = STATE.get("confirmed") or {}
     rows = _handovers_rows()
-    care = care_events()[-60:]
+    care_all = care_events()
+    care = care_all[-60:]
     return {
         "clock": stamp(), "clockAt": stamp_iso(), "date": date_full(),
         "todayKey": day_key(),
@@ -1843,36 +1888,67 @@ def _admin_view():
                    for o in closed],
         "shifts": _shift_rows(),
         "doers": _doers(),
-        # 回执：确认那一刻看到几条、现在有几条。差额就是「确认之后又补/删的」——
-        # 这几条不在她签字看到的那份里，账上必须说出来。
-        "confirm": {"by": conf.get("by"), "byId": conf.get("byId"), "at": conf.get("at"),
-                    "seenItems": conf.get("seenItems"), "count": handover_count(),
-                    "seenBeds": conf.get("seenBeds") or [],
-                    "addedAfter": (handover_count() - (conf.get("seenItems") or 0)) if conf else 0},
+        # 回执：确认那一刻看到几条、现在几条。差额只算**当时那几张单**上多出来/少掉的
+        # 条目；确认之后又交了下一位，那是新的一张单，不能算成「补进她看过的单里」。
+        "confirm": _confirm_block(conf),
         # 改过的条目：谁改的、改前是什么。以前只在审计里，院长端看到的永远是改完的样子。
+        # 只认「交接单：」这一种（真正的逐条修改）；「交接单补充：」是补录，另有出处。
         "revisions": [{"t": a.get("t"), "at": a.get("at"), "who": a.get("who"),
                        "byId": a.get("by_id"), "target": a.get("target"),
                        "before": a.get("before"), "after": a.get("after")}
                       for a in STATE["audit"]
-                      if str(a.get("target") or "").startswith("交接单")][-40:],
+                      if str(a.get("target") or "").startswith("交接单：")][-40:],
         # 覆盖：谁有具名交接、谁只被一句「都正常」带过、谁一次都没提到。
         "coverage": coverage(),
         "handovers": rows,
         "handover": (rows[-1] if rows else None),
         "ward": {"beds": STATE.get("wardBeds"), "occupied": len(residents()),
-                 "changed": len(changed_beds()),
+                 "changed": len(changed_rows()),
                  "pending": len(STATE["pending"]), "handoverItems": handover_count(),
-                 "records": len(care_events()), "shiftResidents": len(residents()), "done": len(rows)},
+                 "records": len(care_all), "shiftResidents": len(residents()), "done": len(rows)},
         # 四个数字背后的行：院长点开要能看到构成它的每一行。
         # 待核实只给床号、时刻、冲突点，不给老人原话——那是隔离区的东西。
-        "changedList": [{"bed": b, "name": resident_name(b)} for b in sorted(changed_beds())],
+        "changedList": changed_rows(),
         "pendingList": [{"bed": p.get("bed"), "at": p.get("t"), "conflict": p.get("conflict"),
                          "status": p.get("status")} for p in STATE["pending"]],
         "careList": [{"t": e.get("t"), "bed": e.get("bed"), "text": e.get("text")} for e in care],
+        # 明细只发最近 60 条，但数字是总数：界面要写「最近 60 条，共 N 条」，
+        # 不能让卡片写 80、点开只有 60。
+        "careTotal": len(care_all),
+        "careShown": len(care),
         # 按日期倒序的存档：出问题时从最近一天往回翻。snap 里是那天的原账，
         # 前端点开直接渲染它，不重算——查的是当时的记录，不是事后的结论。
         "archive": archive_list(),
     }
+
+
+def _confirm_block(conf):
+    """回执那一块：谁签的、看到几张单几条、现在多了什么。
+
+    老数据没有 seenByBed（那时只记了总数），退回按总数算差额——这条兼容路径
+    会分不清「补录」和「新交一位」，所以只用于老库。
+    """
+    if not conf:
+        return {"by": None, "byId": None, "at": None, "seenItems": None, "count": 0,
+                "seenBeds": [], "addedAfter": 0, "newBeds": 0, "legacy": False}
+    seen_by_bed = conf.get("seenByBed") or {}
+    count = handover_count()
+    if seen_by_bed:
+        added = 0
+        for bed, was in seen_by_bed.items():
+            h = STATE["handovers"].get(str(bed))
+            added += (_sheet_count(h) if h else 0) - int(was or 0)
+        new_beds = len([1 for key, h in STATE["handovers"].items()
+                        if h.get("bed") is not None and str(key) not in seen_by_bed])
+        legacy = False
+    else:
+        added = count - (conf.get("seenItems") or 0)
+        new_beds = 0
+        legacy = True
+    return {"by": conf.get("by"), "byId": conf.get("byId"), "at": conf.get("at"),
+            "seenItems": conf.get("seenItems"), "count": count,
+            "seenBeds": conf.get("seenBeds") or [],
+            "addedAfter": added, "newBeds": new_beds, "legacy": legacy}
 
 
 def archive_day():

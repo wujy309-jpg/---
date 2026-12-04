@@ -1,0 +1,157 @@
+"""
+院长端视图的回归测试。
+
+这一套盯的是「院长看到的数字必须对得上」：
+    覆盖三段相加等于在院人数、回执差额只算她签过的那几张单、
+    改过的条目里不混补录、明细条数和数字同源、列表按时间排。
+
+    cd repo
+    python -m unittest discover -s tests -v
+"""
+import os
+import sys
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+sys.path.insert(0, os.path.join(ROOT, "server"))
+
+import fixture                                  # noqa: E402
+from domain import memory, state                # noqa: E402
+
+NURSE = {"id": 2, "role": "nurse", "name": "李秀莲", "staffNo": "HL-0731"}
+RELIEF = {"id": 3, "role": "relief", "name": "小周", "staffNo": "HL-0812"}
+
+
+class AdminViewTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        fixture.isolated_db(cls)
+        fixture.boot()
+
+    def setUp(self):
+        state.reset()
+
+    # ── 小工具 ──
+    def say(self, text, who=None):
+        state.apply("nurse", who or NURSE, "nurse.say", {"text": text})
+
+    def one_shift(self, bed_text="三床咳得厉害", todo="两小时看一次"):
+        self.say(bed_text)
+        self.say(todo)
+        self.say("都正常")
+
+    def confirm(self):
+        state.apply("relief", RELIEF, "nurse.confirm", {})
+
+    def admin(self):
+        return state.view_for("admin", "院长")
+
+    # ── 1. 覆盖三段相加必须等于在院人数 ──
+    def test_coverage_adds_up_to_headcount(self):
+        self.one_shift()
+        c = self.admin()["coverage"]
+        self.assertEqual(c["named"] + c["blanket"] + c["unmentioned"], c["total"], c)
+
+    def test_coverage_stays_balanced_after_a_resident_leaves(self):
+        """3 床交完班就转出：`named` 不能还把它算进去，数字要加得平。"""
+        self.one_shift()
+        state.sync_roster([r for r in fixture.ROSTER if r["bed"] != 3], fixture.WARD, {})
+        c = self.admin()["coverage"]
+        self.assertEqual(c["total"], len(fixture.ROSTER) - 1, c)
+        self.assertEqual(c["named"] + c["blanket"] + c["unmentioned"], c["total"], c)
+        self.assertEqual(c["namedBeds"], [], "转出的床不算具名交接")
+        self.assertEqual(c["goneBeds"], [3], "有单但已不在名册，要单列出来")
+        self.assertEqual(c["gone"], 1)
+
+    def test_changed_list_drops_people_who_left(self):
+        """「有变化的人」不能出现「3 床 · 空名字」。"""
+        self.say("三床咳得厉害")
+        self.assertEqual([r["bed"] for r in self.admin()["changedList"]], [3])
+        state.sync_roster([r for r in fixture.ROSTER if r["bed"] != 3], fixture.WARD, {})
+        v = self.admin()
+        self.assertEqual(v["changedList"], [])
+        self.assertEqual(v["ward"]["changed"], 0)
+
+    # ── 2. 回执差额：只算她签过的那几张单 ──
+    def test_receipt_diff_ignores_sheets_made_after_signing(self):
+        self.one_shift()
+        self.confirm()
+        first = self.admin()["confirm"]
+        self.assertEqual(first["addedAfter"], 0)
+        self.assertEqual(first["newBeds"], 0)
+
+        # 确认之后又交了下一位：这是新的一张单，不是「补进她看过的单里」
+        state.apply("nurse", NURSE, "nurse.next", {})
+        self.one_shift("四床血压高，头有点晕", "每四小时量一次血压")
+        after = self.admin()["confirm"]
+        self.assertEqual(after["newBeds"], 1, after)
+        self.assertEqual(after["addedAfter"], 0, after)
+
+    def test_receipt_diff_counts_items_added_to_seen_sheets(self):
+        self.one_shift()
+        self.confirm()
+        self.say("三床还咳，痰更黄了")          # 补进她看过的那张单
+        c = self.admin()["confirm"]
+        self.assertEqual(c["addedAfter"], 1, c)
+        self.assertEqual(c["newBeds"], 0)
+
+    # ── 3. 改过的条目里不许混进补录 ──
+    def test_revisions_exclude_amendments(self):
+        self.one_shift()
+        self.say("三床还咳，痰更黄了")                    # 补录 → 审计 target 是「交接单补充：…」
+        state.apply("nurse", NURSE, "nurse.edit", {"index": 0, "text": "咳嗽比昨天多"})
+        revs = self.admin()["revisions"]
+        self.assertEqual(len(revs), 1, [r["target"] for r in revs])
+        self.assertTrue(revs[0]["target"].startswith("交接单："), revs[0]["target"])
+        self.assertEqual(revs[0]["after"], "咳嗽比昨天多")
+
+    def test_doers_call_amendment_what_it_is(self):
+        self.one_shift()
+        self.say("三床还咳，痰更黄了")
+        acts = [a for d in self.admin()["doers"] for a in d["acts"]]
+        self.assertTrue(any(a.startswith("补录了交接单") for a in acts), acts)
+
+    # ── 4. 明细条数与数字同源 ──
+    def test_care_list_and_counter_come_from_the_same_source(self):
+        for i in range(80):
+            state.apply("nurse", NURSE, "nurse.note",
+                        {"bed": 3, "text": "第 %d 条" % i, "kind": "meal"})
+        v = self.admin()
+        self.assertEqual(v["ward"]["records"], 80)
+        self.assertEqual(v["careTotal"], 80)
+        self.assertEqual(v["careShown"], len(v["careList"]))
+        self.assertEqual(v["careShown"], 60, "只发最近 60 条，但数字要说清总数")
+
+    # ── 5. 列表顺序 ──
+    def test_open_items_newest_first(self):
+        state.apply("elder", "王秀兰", "elder.call", {}, bed=3)
+        state.apply("elder", "陈桂兰", "elder.call", {}, bed=4)
+        state.apply("elder", "刘秀英", "elder.call", {}, bed=5)
+        beds = [o["text"].split(" 床")[0] for o in self.admin()["open"]]
+        self.assertEqual(beds, ["5", "4", "3"], beds)
+
+    def test_closed_items_newest_first(self):
+        for bed in (3, 4, 5):
+            state.apply("elder", "王秀兰", "elder.call", {}, bed=bed)
+        opened = self.admin()["open"]
+        # opened 是新的在前：[5, 4, 3]；按 3 → 5 → 4 的次序关闭
+        for o in (opened[2], opened[0], opened[1]):
+            state.apply("relief", RELIEF, "open.close", {"id": o["id"], "note": "已处理"})
+        texts = [c["text"].split(" 床")[0] for c in self.admin()["closed"]]
+        self.assertEqual(texts, ["4", "5", "3"], texts)
+        self.assertEqual(self.admin()["open"], [])
+
+    # ── 6. 存档带着回执与覆盖 ──
+    def test_archive_snapshot_carries_receipt_and_coverage(self):
+        self.one_shift()
+        self.confirm()
+        snap = self.admin()["archive"][0]
+        for key in ("stats", "coverage", "confirm", "closed", "doers", "shifts", "handovers"):
+            self.assertIn(key, snap, key)
+        self.assertEqual(snap["coverage"]["total"], len(fixture.ROSTER))
+        self.assertTrue(snap["confirm"]["by"])
+
+
+if __name__ == "__main__":
+    unittest.main()

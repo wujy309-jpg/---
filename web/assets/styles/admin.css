@@ -364,3 +364,10 @@
 .a-num-btn:hover { border-color: var(--clay); }
 .a-num-btn:focus-visible { outline: 2px solid var(--clay); outline-offset: 2px; }
 .a-num-more { display: block; margin-top: 4px; font-size: 12px; color: var(--clay); }
+
+/* print: screen-only hints do not belong on paper */
+@media print {
+  .a-num-more, .a-shift-more { display: none !important; }
+  .a-detail { break-inside: avoid; }
+  .a-detail summary { color: var(--ink); }
+}
