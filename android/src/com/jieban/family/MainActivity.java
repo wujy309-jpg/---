@@ -2,10 +2,8 @@ package com.jieban.family;
 
 import android.app.Activity;
 import android.app.AlertDialog;
-import android.Manifest;
 import android.content.Intent;
 import android.content.SharedPreferences;
-import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.net.Uri;
@@ -45,10 +43,9 @@ public class MainActivity extends Activity {
 
     private static final String PREFS = "jieban";
     private static final String KEY_SERVER = "server";
-    private static final String KEY_TOKEN = "device_token";
-    // 演示用的家属设备凭证。生产里应该是每台手机一个、可撤销（见 README 安全模型）。
-    private static final String DEVICE_TOKEN = "fam-daughter";
-    private static final String FAMILY_PATH = "/family/?t=" + DEVICE_TOKEN;
+    // 家属的入口是「用邀请码进」，不是员工登录页：打开就是填码那一屏。
+    // 以前这里还拼过设备凭证，服务端在「凭证不再走 URL」那轮删掉了，别再加回来。
+    private static final String FAMILY_PATH = "/join";
 
     private WebView web;
     private String server = "";
@@ -119,7 +116,7 @@ public class MainActivity extends Activity {
         root.addView(hint);
 
         final EditText input = new EditText(this);
-        input.setHint("http://192.168.1.20:8430");
+        input.setHint("https://jieban.saidao.asia");
         input.setText(server);
         input.setSingleLine(true);
         input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
@@ -127,7 +124,7 @@ public class MainActivity extends Activity {
         root.addView(input);
 
         TextView tip = new TextView(this);
-        tip.setText("模拟器里填 http://10.0.2.2:8430\n端口默认 8430（用 start.sh 起服务时）");
+        tip.setText("线上填 https://jieban.saidao.asia（走 HTTPS，推荐）\n本机联调：模拟器填 http://10.0.2.2:8430，真机填 http://<这台电脑的局域网 IP>:8430");
         tip.setTextSize(13);
         tip.setTextColor(Color.parseColor("#998E7D"));
         tip.setPadding(0, dp(10), 0, dp(20));
@@ -141,7 +138,7 @@ public class MainActivity extends Activity {
             public void onClick(View v) {
                 String got = normalize(input.getText().toString());
                 if (!got.startsWith("http")) {
-                    Toast.makeText(MainActivity.this, "地址要以 http:// 开头", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(MainActivity.this, "地址要以 http:// 或 https:// 开头", Toast.LENGTH_SHORT).show();
                     return;
                 }
                 server = got;
@@ -209,32 +206,6 @@ public class MainActivity extends Activity {
 
         setContentView(web);
         web.loadUrl(server + FAMILY_PATH);
-        startPush();
-    }
-
-    /**
-     * 起常驻连接：App 在后台也能收到交接单、待确认、呼叫处理结果。
-     *
-     * 这是自建推送的代价：Android 要求这种前台服务必须有一条常驻通知。
-     * 不这样做就只能靠 FCM / 厂商通道，而它们在国内机型上不可用。
-     */
-    private void startPush() {
-        prefs.edit().putString(KEY_TOKEN, DEVICE_TOKEN).apply();
-
-        if (Build.VERSION.SDK_INT >= 33
-                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
-                != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 4101);
-        }
-
-        Intent service = new Intent(this, PushService.class);
-        // 换了服务器就把旧连接停掉，否则它还在对着上一台机器轮询
-        stopService(service);
-        if (Build.VERSION.SDK_INT >= 26) {
-            startForegroundService(service);
-        } else {
-            startService(service);
-        }
     }
 
     @Override
