@@ -317,6 +317,11 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         self._begin()
         path = urlparse(self.path).path
+        if len(path) > 1 and path.endswith("/"):
+            # 末尾多一个斜杠不该变成 404：家属端 APK 加载的就是
+            # /family/ 后面再挂查询串这种地址，浏览器也常把
+            # /join/ 带查询串的写法原样贴出来。
+            path = path.rstrip("/")
         try:
             if path.startswith("/api/"):
                 return self._api_get(path)
@@ -422,6 +427,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         self._begin()
         path = urlparse(self.path).path
+        if len(path) > 1 and path.endswith("/"):
+            path = path.rstrip("/")
         try:
             self._check_origin()
             who = self._principal()
