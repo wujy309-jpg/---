@@ -41,6 +41,13 @@ export function mountLogin(root) {
       '<div class="demo-list" id="demoList"></div>' +
       '<p class="demo-note">点一下直接进入对应的端。正式部署请关闭 DEMO_MODE。</p>' +
     "</div>" +
+    '<div class="auth-qr" id="qrBox" hidden>' +
+      '<img src="/assets/family-app-qr.svg" alt="家属端安装包二维码" width="104" height="104">' +
+      '<div class="auth-qr-copy">' +
+        '<b>家属端 · 装到手机上</b>' +
+        '<p>安卓手机扫码下载安装包；iPhone 不用装，直接用下面的「家属入口」在浏览器里看。</p>' +
+      "</div>" +
+    "</div>" +
     '<div class="auth-alt">' +
       '<a href="#" data-open="family">家属入口 · 用邀请码</a>' +
       '<a href="#" data-open="kiosk">床边平板 · 用配对码</a>' +
@@ -85,6 +92,22 @@ export function mountLogin(root) {
   });
 
   loadDemo(root);
+  showAppQr(root);
+}
+
+/* 家属端安装包二维码：只在真实域名下露出来。
+   图里写死的是线上地址（/assets/family-app-qr.svg 是构建时按
+   https://jieban.saidao.asia/dl/jieban-family.apk 生成的），
+   本机或局域网 IP 打开时把它显示出来只会扫到一个连不上的地址，
+   所以这里直接不渲染。换域名部署时重跑 scripts/make_qr.py 重生成。 */
+function showAppQr(root) {
+  const host = location.hostname;
+  const isIp = /^\d{1,3}(\.\d{1,3}){3}$/.test(host) || host.includes(":");
+  const looksPublic = host && host !== "localhost" && !isIp && !/\.local$/i.test(host)
+    && host.includes(".");
+  if (!looksPublic) return;
+  const box = root.querySelector("#qrBox");
+  if (box) box.hidden = false;
 }
 
 /* 演示账号：只有服务端开了 DEMO_MODE 且 seed_demo.py 跑过才会出现。
