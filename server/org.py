@@ -101,7 +101,11 @@ CREATE TABLE IF NOT EXISTS family_links (
   invite_expires_at TEXT,
   joined_at         TEXT,
   active            INTEGER DEFAULT 1,
-  created_at        TEXT NOT NULL
+  created_at        TEXT NOT NULL,
+  viewed_at         TEXT,
+  viewed_items      INTEGER DEFAULT 0,
+  confirmed_at      TEXT,
+  confirmed_items   INTEGER DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS kiosks (
   id              INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -191,6 +195,14 @@ def _migrate(conn):
                 conn.execute("ALTER TABLE %s ADD COLUMN %s %s" % (table, name, ddl))
 
     add("staff", (("staff_no", "TEXT"),))
+    # 家属回执：她什么时候看过、看到几条、确认过几条。
+    # 院长端要能回答「这条通知她到底看了没有」。
+    add("family_links", (
+        ("viewed_at", "TEXT"),
+        ("viewed_items", "INTEGER DEFAULT 0"),
+        ("confirmed_at", "TEXT"),
+        ("confirmed_items", "INTEGER DEFAULT 0"),
+    ))
 
 
 def init():
@@ -660,6 +672,24 @@ def mark_family_joined(link_id):
         with _Tx() as conn:
             conn.execute("UPDATE family_links SET joined_at=?, invite_code=NULL WHERE id=?",
                          (_now(), link_id))
+
+
+def mark_family_viewed(link_id, items, at=None):
+    """家属打开了页面：记下时间与她这次看到的条数（不覆盖「已确认」）。"""
+    with _LOCK:
+        with _Tx() as conn:
+            conn.execute("UPDATE family_links SET viewed_at=?, viewed_items=? WHERE id=?",
+                         (at or _now(), int(items or 0), link_id))
+
+
+def mark_family_confirmed(link_id, items, at=None):
+    """家属点「我看到了」：记确认时间与条数。查看也顺带算一次。"""
+    stamp = at or _now()
+    with _LOCK:
+        with _Tx() as conn:
+            conn.execute("UPDATE family_links SET confirmed_at=?, confirmed_items=?, "
+                         "viewed_at=COALESCE(viewed_at, ?), viewed_items=MAX(COALESCE(viewed_items,0), ?) "
+                         "WHERE id=?", (stamp, int(items or 0), stamp, int(items or 0), link_id))
 
 
 def revoke_family(org_id, link_id, actor):

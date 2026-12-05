@@ -1377,6 +1377,15 @@ function famLinkRow(f, canInvite) {
       '<div class="a-link-state">' +
         (joined ? pill("已加入", "green") : pill("待加入", "amber")) +
         "<span>" + (joined ? "加入于 " + esc(when(f.joined_at)) : "邀请有效至 " + esc(when(f.invite_expires_at))) + "</span>" +
+        (joined
+          ? '<span class="a-receipt ' + (f.confirmed_at ? "ok" : f.viewed_at ? "seen" : "none") + '">' +
+              (f.confirmed_at
+                ? "已确认 · " + esc(when(f.confirmed_at)) + "（" + num(f.confirmed_items) + " 条）"
+                : f.viewed_at
+                  ? "看过 · " + esc(when(f.viewed_at)) + " · 未确认"
+                  : "还没打开过") +
+            "</span>"
+          : "") +
       "</div>" +
       '<div class="a-link-act">' +
         (canInvite
@@ -1445,13 +1454,24 @@ function auditPanel() {
     '<section class="section">' +
       '<div class="a-toolbar">' +
         "<h2>发件箱</h2>" +
-        '<span class="a-hint">待发 ' + queued + " · 已送达 " + sent + " · 失败 " + failed + "</span>" +
+        '<span class="a-hint">待发 ' + queued + " · 已送达 " + sent + " · 失败 " + failed +
+          " · 通道 " + esc(outboxChannel()) + "</span>" +
+        '<div class="a-toolbar-right">' +
+          '<button type="button" class="btn sm ghost" data-act="outbox-test">发一条测试通知</button>' +
+        "</div>" +
       "</div>" +
       (outbox.length ? outboxTable(outbox) : emptyBox("发件箱是空的", "家属通知生成后，每一条的收件人、状态、失败原因都记在这里。", "")) +
       '<p class="a-caliber">发件箱是异步投递：交班不等待短信网关。失败会按退避重试，重试次数和原因都留在这一行；' +
       "点「重发」会把状态重置为待发、次数清零。</p>" +
     "</section>"
   );
+}
+
+function outboxChannel() {
+  const d = roster && roster.outboxDescribe;
+  if (!d || !d.channel) return "console（只记录，不外出）";
+  if (d.channel === "console") return "console（只记录，不外出）";
+  return d.channel + (d.target ? " → " + d.target : "");
 }
 
 function auditTable(rows) {
@@ -1587,6 +1607,7 @@ function handleAct(act, el) {
   if (act === "kiosk-new") return issuePairCode(null);
   if (act === "kiosk-del") return removeKiosk(el);
   if (act === "outbox-retry") return retryOutbox(el);
+  if (act === "outbox-test") return testOutbox(el);
   return undefined;
 }
 
@@ -2106,14 +2127,22 @@ function showLink(title, note, code) {
     sub: note,
     body:
       '<div class="a-secret">' +
-        '<div><div class="a-secret-label">邀请链接</div>' +
-          '<div class="a-linkbox">' +
-            '<span class="code a-url">' + esc(link) + "</span>" +
-            '<button type="button" class="btn sm ghost" data-copy="' + esc(link) + '">复制链接</button>' +
+        '<div class="a-invite">' +
+          '<div class="a-invite-main">' +
+            '<div class="a-secret-label">邀请链接</div>' +
+            '<div class="a-linkbox">' +
+              '<span class="code a-url">' + esc(link) + "</span>" +
+              '<button type="button" class="btn sm ghost" data-copy="' + esc(link) + '">复制链接</button>' +
+            "</div>" +
+            '<div class="a-secret-note">邀请码 <span class="code">' + esc(code) + "</span></div>" +
           "</div>" +
+          '<figure class="a-invite-qr">' +
+            '<img alt="家属扫码进入" width="132" height="132" src="/api/admin/families/qr?code=' +
+              encodeURIComponent(code) + '">' +
+            '<figcaption>让家属扫这个</figcaption>' +
+          "</figure>" +
         "</div>" +
-        '<div class="a-secret-note">邀请码 <span class="code">' + esc(code) + "</span></div>" +
-        '<div class="a-secret-note">链接里的邀请码只绑这一位老人。家属打开就进入家属端，不用账号密码。</div>' +
+        '<div class="a-secret-note">链接里的邀请码只绑这一位老人。家属扫一下或点开链接就进入家属端，不用账号密码。</div>' +
       "</div>",
     okLabel: "关闭",
   });
@@ -2206,6 +2235,17 @@ async function removeKiosk(el) {
 }
 
 /* ─────────────────────────── 交互：发件箱 ─────────────────────────── */
+
+async function testOutbox(el) {
+  try {
+    const got = await withBtn(el, "发送中", () => store.act("outbox.test", {}));
+    toast("测试通知已进队列，几秒后看下面这张表的状态。", "ok");
+    if (got && got.outbox) afterWrite("测试通知已排队");
+    else refreshRoster();
+  } catch (exc) {
+    toast((exc && exc.message) || "发不出去", "err");
+  }
+}
 
 async function retryOutbox(el) {
   const id = Number(el.dataset.id);

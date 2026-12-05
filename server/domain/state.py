@@ -153,6 +153,35 @@ def notify(kind, bed, title, body):
     })
 
 
+def notify_test(to="运维", title="测试通知",
+                 body="这是一条测试：家属端能看到它，说明发件箱到外部通道是通的。"):
+    """发一条测试通知。不走 notify()，因为它按床位过滤，测试没有床位。"""
+    out_id = int(STATE.get("outboxSeq") or 0) + 1
+    STATE["outboxSeq"] = out_id
+    row = {
+        "id": out_id, "bed": None, "kind": "test", "title": title, "body": body,
+        "to": to, "channel": config.OUTBOX_CHANNEL,
+        "status": "queued", "attempts": 0, "error": None,
+        "at": stamp(), "atISO": stamp_iso(), "sentAt": None, "sentLabel": None,
+    }
+    STATE.setdefault("outbox", []).append(row)
+    return dict(row)
+
+
+def handover_items(bed):
+    """这位老人当前交接单上有几条（家属回执按这个数记）。"""
+    h = handover_for(bed)
+    return len(h.get("items3") or []) if h else 0
+
+
+def family_confirm(bed, who_name, items):
+    """家属点了「我看到了」。只记回执，不改任何内容。"""
+    add_event("家属回执", "%s 的家属已确认看到交接（%d 条）" % (resident_label(bed), items),
+              "回执", bed=bed)
+    add_audit(who_name, "%s 交接回执" % resident_label(bed), "",
+              "已确认看到 %d 条" % items, "")
+
+
 def notify_for(bed, after=0):
     """这台设备该收到的通知。游标之后、属于这一位的，才算。"""
     return [n for n in (STATE.get("notify") or [])

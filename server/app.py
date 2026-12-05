@@ -17,6 +17,8 @@
 """
 import json
 import os
+import re
+from datetime import datetime
 import secrets
 import sys
 import threading
@@ -30,6 +32,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import auth                                      # noqa: E402
 import config                                    # noqa: E402
 import org                                       # noqa: E402
+import qr                                        # noqa: E402
 import outbox                                    # noqa: E402
 import roles                                     # noqa: E402
 from obs import log                              # noqa: E402
@@ -367,7 +370,15 @@ class Handler(BaseHTTPRequestHandler):
             who = self._require()
             with state.LOCK:
                 view = state.view_for(who["role"], who["name"], bed=who["bed"], key=who["id"])
-            return self._json(200, {"ok": True, "view": view})
+                count = state.handover_items(who["bed"]) if who["role"] == "family" else None
+            # 写库放在 state 锁之外：org 有自己的锁，别把两把锁叠在一起。
+            if count is not None and who.get("bed"):
+                link = org.family_link(int(who["id"])) or {}
+                # 每刷新一次都写库没必要：条数变了，或者隔了 10 分钟，才记一次。
+                if int(link.get("viewed_items") or 0) != count \
+                        or self._stale(link.get("viewed_at"), 600):
+                    org.mark_family_viewed(int(who["id"]), count)
+            return self._json(200, {"ok": True, "view": self._decorate(who, view)})
         if path == "/api/wait":
             who = self._require()
             try:
@@ -404,6 +415,19 @@ class Handler(BaseHTTPRequestHandler):
                 days = [d["dateKey"] for d in state.archive_list()]
             return self._json(200, {"ok": True, "dateKey": key,
                                     "found": bool(key) and key in days, "days": days})
+        if path == "/api/admin/families/qr":
+            # 邀请链接的二维码：院长端生成邀请后直接显示，家属扫一下就能进。
+            # 只有管理员能取；码里只有「链接里那一段」，没有额外信息。
+            self._require_admin()
+            code = (q.get("code") or [""])[0].strip()
+            if not re.match(r"^[A-Za-z0-9_-]{1,40}$", code):
+                raise ApiError(400, "邀请码格式不对")
+            proto = (self.headers.get("X-Forwarded-Proto") or "").lower()
+            scheme = "https" if (proto == "https" or config.COOKIE_SECURE) else "http"
+            host = (self.headers.get("Host") or "127.0.0.1").strip()
+            body = qr.svg("%s://%s/join?code=%s" % (scheme, host, code))[0]
+            return self._send(200, body, "image/svg+xml; charset=utf-8")
+
         if path == "/api/admin/roster":
             who = self._require_admin()
             inst = org.current()
@@ -419,6 +443,8 @@ class Handler(BaseHTTPRequestHandler):
                 "kiosks": org.kiosks(inst["id"]),
                 "audit": org.audit(inst["id"], 80),
                 "outbox": list(reversed((state.STATE.get("outbox") or [])[-60:])),
+                # 院长端要看到「现在挂的是哪个通道」——console 等于只记录不外出
+                "outboxDescribe": outbox.describe(),
             }
             return self._json(200, {"ok": True, "roster": data})
         raise ApiError(404, "没有这个接口")
@@ -579,6 +605,57 @@ class Handler(BaseHTTPRequestHandler):
                                      "org": {"name": name}}, got["sid"], config.SESSION_TTL)
 
     # ── 临床动作 ──
+    # ── 家属回执：她看过没有、确认没有 ──
+    @staticmethod
+    def _stale(stamp, seconds):
+        if not stamp:
+            return True
+        try:
+            then = datetime.fromisoformat(stamp)
+        except (TypeError, ValueError):
+            return True
+        return (datetime.now(then.tzinfo) - then).total_seconds() > seconds
+
+    def _family_receipt(self, who):
+        link = org.family_link(int(who["id"])) or {}
+        current = state.handover_items(who["bed"])
+        confirmed = int(link.get("confirmed_items") or 0)
+        return {
+            "viewedAt": link.get("viewed_at"),
+            "viewedItems": int(link.get("viewed_items") or 0),
+            "confirmedAt": link.get("confirmed_at"),
+            "confirmedItems": confirmed,
+            "currentItems": current,
+            # 还没确认过，就是把整张单都算「待她确认」
+            "pendingItems": max(0, current - confirmed) if link.get("confirmed_at") else current,
+        }
+
+    def _family_receipts(self):
+        inst = org.current()
+        if not inst:
+            return []
+        out = []
+        for row in org.family_links(inst["id"]):
+            if not row.get("active") or not row.get("joined_at"):
+                continue
+            out.append({
+                "bed": row.get("bed_code"), "name": row.get("name"),
+                "relation": row.get("relation"), "resident": row.get("resident_name"),
+                "viewedAt": row.get("viewed_at"), "confirmedAt": row.get("confirmed_at"),
+                "confirmedItems": int(row.get("confirmed_items") or 0),
+            })
+        return out
+
+    def _decorate(self, who, view):
+        """把「画面之外但该让人看见」的信息补进视图，四个端各自只补自己的。"""
+        if who["role"] == "family":
+            view = dict(view)
+            view["receipt"] = self._family_receipt(who)
+        elif who["role"] in ("nurse", "relief"):
+            view = dict(view)
+            view["familyReceipts"] = self._family_receipts()
+        return view
+
     def _act(self, who):
         data = self._body()
         action = (data.get("action") or "").strip()
@@ -589,6 +666,20 @@ class Handler(BaseHTTPRequestHandler):
         if action == "outbox.retry":
             outbox.retry(int(data.get("id", -1)))
             return self._json(200, {"ok": True, "outbox": outbox.describe()})
+        if action == "outbox.test":
+            with state.LOCK:
+                row = state.notify_test()
+                memory.save(state.STATE)
+            return self._json(200, {"ok": True, "outbox": outbox.describe(), "row": row})
+        if action == "family.confirm":
+            count = state.handover_items(who["bed"])
+            org.mark_family_confirmed(int(who["id"]), count)
+            with state.LOCK:
+                state.family_confirm(who["bed"], who["name"], count)
+                memory.save(state.STATE)
+                state.bump_rev()
+                view = state.view_for(who["role"], who["name"], bed=who["bed"], key=who["id"])
+            return self._json(200, {"ok": True, "view": self._decorate(who, view)})
         pre = None
         if action == "nurse.say":
             pre = state.prepare((data.get("text") or "").strip())
@@ -597,7 +688,7 @@ class Handler(BaseHTTPRequestHandler):
             state.apply(who["role"], who, action, data, pre=pre,
                         bed=who["bed"], key=who["id"])
             view = state.view_for(who["role"], who["name"], bed=who["bed"], key=who["id"])
-        return self._json(200, {"ok": True, "view": view})
+        return self._json(200, {"ok": True, "view": self._decorate(who, view)})
 
     # ── 名册维护 ──
     def _admin(self, entity, who):

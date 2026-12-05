@@ -463,3 +463,7 @@
   .f-scrim,
   .f-sheet { animation: none; }
 }
+
+/* 家属回执：确认过之后这里变成一句「已确认看过」 */
+.f-receipt { border-left: 3px solid var(--clay, #A45B33); }
+.f-receipt .f-btn { margin-top: 10px; }

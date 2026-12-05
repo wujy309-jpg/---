@@ -24,7 +24,7 @@
 
 1. **名册**：加楼层、班组、床位（床位号就是交接班时说的「3 床」）。
 2. **老人档案**：把在院老人放到床位上，填标签和长期注意点。
-3. **员工与家属**：给护理员/替班建账号；给家属生成邀请码；给床边平板生成配对码。
+3. **员工与家属**：给护理员/替班建账号；给家属生成邀请码（**弹窗里直接出二维码，让家属扫**）；给床边平板生成配对码。家属打开过、确认过，都会回到护理端与院长端。
 
 ```bash
 # 领域、身份、名册、架构测试，不需要起服务、不需要 key
@@ -80,7 +80,8 @@ DEMO_MODE=1 ./start.sh          # 登录页出现「演示账号」，点一下�
 | `/family` | 家属 | 家属邀请码，绑定到自己那一位老人 |
 | `/admin` | 院长 | 账号密码；名册与配置只有这里能改 |
 
-同一个服务端状态、同一份视图裁剪。护理端改了探视，家属端与老人端 1 秒内跟着变
+同一个服务端状态、同一份视图裁剪。护理端改了探视，家属端与老人端 1 秒内跟着变。
+家属看没看、确认没确认，会回到护理端顶部的「家属回执」和院长端的家属列表里。
 （`/api/wait` 长轮询，不需要 WebSocket）。
 
 院长端还有一块**往期**：账按日期存一份，今天这份还在长、换天才定稿；说一句
@@ -192,6 +193,8 @@ web/
 | `COOKIE_SECURE` | `0` | HTTPS 部署必须设 `1` |
 | `SESSION_TTL` | `28800` | 员工会话（秒） |
 | `KIOSK_TTL` / `FAMILY_TTL` | 1 年 / 30 天 | 床边设备 / 家属会话 |
+| `OUTBOX_CHANNEL` | `console` | 家属通知怎么送出去：`console` 只记录，`webhook` POST 给短信/服务号中转 |
+| `OUTBOX_WEBHOOK` / `OUTBOX_WEBHOOK_TOKEN` | 空 | webhook 中转地址与 Bearer 令牌 |
 | `SETUP_CODE` | 空 | 首次初始化口令；不设则只允许本机初始化 |
 | `SETUP_ALLOW_REMOTE` | `0` | 容器/内网部署时允许远程初始化 |
 | `DEMO_MODE` | `0` | 开发/演示模式：登录页显示「演示账号」；**正式部署必须为 0** |
@@ -200,8 +203,6 @@ web/
 | `ASR_PROVIDER` | `auto` | `auto / local / openai / off` |
 | `ASR_BASE_URL` / `ASR_API_KEY` / `ASR_MODEL` | 空 | 云转写 |
 | `WHISPER_BIN` / `WHISPER_MODEL` / `WHISPER_FW_DIR` | 见 `setup-voice.sh` | 本地转写 |
-| `OUTBOX_CHANNEL` | `console` | `console`（只记录）/ `webhook` |
-| `OUTBOX_WEBHOOK` / `OUTBOX_WEBHOOK_TOKEN` | 空 | 短信/服务号中转 |
 | `JB_LOG` | 按是否 TTY | `json / text / off` |
 
 ---

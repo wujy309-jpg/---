@@ -20,6 +20,7 @@
 import json
 import threading
 import urllib.error
+import urllib.parse
 import urllib.request
 
 import config
@@ -190,8 +191,16 @@ def retry(item_id):
 
 def describe():
     rows = state.STATE.get("outbox") or []
+    target = ""
+    if config.OUTBOX_CHANNEL == "webhook" and config.OUTBOX_WEBHOOK:
+        # 只显示主机名：院长端要能核对「挂的是哪个中转」，但别把带令牌的完整地址摊在页面上
+        try:
+            target = urllib.parse.urlparse(config.OUTBOX_WEBHOOK).netloc
+        except Exception:
+            target = ""
     return {
         "channel": (_CHANNEL.name if _CHANNEL else config.OUTBOX_CHANNEL),
+        "target": target,
         "queued": sum(1 for r in rows if r.get("status") == "queued"),
         "sent": sum(1 for r in rows if r.get("status") == "sent"),
         "failed": sum(1 for r in rows if r.get("status") == "failed"),

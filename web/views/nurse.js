@@ -106,6 +106,21 @@ function noteKindLabel(kind) {
 
 /* ───────────────────────── 班次条 / 紧急项 ───────────────────────── */
 
+function receiptStrip(view) {
+  const rows = asList(view && view.familyReceipts)
+    .filter((r) => r && (r.confirmedAt || r.viewedAt));
+  if (!rows.length) return "";
+  const items = rows.map((r) => {
+    const who = [r.bed ? r.bed + " 床" : "", r.name || r.relation || "家属"].filter(Boolean).join(" ");
+    const at = (r.confirmedAt || r.viewedAt || "").slice(11, 16);
+    const state = r.confirmedAt ? "已确认看到" : "看过还没确认";
+    return '<span class="n-receipt' + (r.confirmedAt ? " ok" : "") + '">' +
+      esc(who + " · " + state + (at ? " " + at : "")) + "</span>";
+  }).join("");
+  return '<div class="n-receipts" title="家属端的回执：她打开过、确认过，都会记在这里">' +
+    '<span class="n-receipts-label">家属回执</span>' + items + "</div>";
+}
+
 function shiftBar(view) {
   const shift = (view && view.shift) || {};
   const summary = (view && view.summary) || {};
@@ -910,7 +925,7 @@ export function mount(root) {
 
   function nurseView(view) {
     return '<div class="n-view">' +
-      shiftBar(view) + alertStrip(view) +
+      shiftBar(view) + receiptStrip(view) + alertStrip(view) +
       '<div class="n-grid">' +
         '<div class="n-col n-col-main">' + currentPanel(view) + "</div>" +
         '<div class="n-col n-col-right">' + dialogPanel(view, ui) + "</div>" +
