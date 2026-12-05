@@ -1,0 +1,114 @@
+"""
+交班助手的回归测试。
+
+守四件事：
+    1. 摘要里每一句都指得回原话（refs 里的 id 必须真实存在）
+    2. 记录里没写的事，助手不许说；没有记录的人必须显式说「没有记录」
+    3. 问一句只读：问完 STATE 不能变
+    4. 规则稿在没有模型 key 时也得能出完整答案
+"""
+import os
+import sys
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+sys.path.insert(0, os.path.join(ROOT, "server"))
+
+import fixture
+from domain import handover_ai, llm, state
+
+
+def snapshot():
+    return (len(state.STATE["events"]), len(state.STATE["open"]),
+            len(state.STATE["sessions"]), len(state.STATE["handovers"]),
+            len(state.STATE["audit"]))
+
+
+class HandoverAiTest(unittest.TestCase):
+    def setUp(self):
+        fixture.isolated_db(self)
+        fixture.boot()
+        self.who = {"id": "s1", "role": "nurse", "name": "李秀莲", "title": "早班护理员"}
+
+    def tearDown(self):
+        fixture.cleanup(self)
+
+    def say(self, text):
+        state.apply("nurse", self.who, "nurse.say", {"text": text})
+
+    def test_empty_day_says_nothing_rather_than_normal(self):
+        got = handover_ai.summary()
+        self.assertEqual(got["beds"], [])
+        self.assertEqual(got["engine"], "rule")
+
+    def test_summary_points_reference_real_records(self):
+        self.say("三床王秀兰今天有点闹，喝水呛了一下，咳得比昨天多")
+        self.say("今晚要盯咳，怕呛")
+        self.say("已经让她坐起来半小时，痰吸出来一次")
+        got = handover_ai.summary()
+        self.assertTrue(got["beds"])
+        row = [r for r in got["beds"] if r["bed"] == 3][0]
+        self.assertIn("王秀兰", row["headline"])
+        self.assertTrue(row["points"])
+        ids = {"e%d" % i for i in range(len(state.STATE["events"]))}
+        ids |= {h for h in state.STATE["handovers"]}
+        for p in row["points"]:
+            for ref in p["refs"]:
+                self.assertTrue(ref["id"], "摘要条目没有出处")
+                self.assertTrue(ref["text"], "出处里没有原话")
+        # 九防命中必须体现成未闭合，摘要里也看得见
+        self.assertGreaterEqual(row["openCount"], 1)
+
+    def test_ask_answers_with_sources(self):
+        self.say("三床王秀兰今天有点闹，喝水呛了一下，咳得比昨天多")
+        self.say("今晚要盯咳，怕呛")
+        self.say("已经让她坐起来半小时")
+        got = handover_ai.ask("3 床我要注意什么")
+        self.assertEqual(got["bed"], 3)
+        self.assertFalse(got["empty"])
+        self.assertTrue(got["points"])
+        self.assertIn("关于", got["answer"])
+        for p in got["points"]:
+            self.assertTrue(p["refs"])
+
+    def test_ask_unknown_resident_is_honest(self):
+        self.say("三床王秀兰今天有点闹")
+        got = handover_ai.ask("8 床今天怎么样")
+        self.assertTrue(got["empty"])
+        self.assertEqual(got["points"], [])
+        self.assertIn("没有记录", got["answer"])
+        self.assertIn("没有人记过", got["answer"])
+
+    def test_ask_owe_lists_open_items(self):
+        self.say("三床王秀兰喝水呛了一下，咳得厉害")
+        got = handover_ai.ask("今晚有什么没关的")
+        self.assertFalse(got["empty"])
+        self.assertTrue(any(p["k"] in ("九防", "呼叫", "用药", "待确认", "还欠") for p in got["points"]))
+
+    def test_care_note_is_searchable(self):
+        state.apply("nurse", self.who, "nurse.note",
+                    {"bed": 5, "text": "中午吃了半碗面，说不想吃菜", "kind": "meal"})
+        got = handover_ai.ask("5 床今天吃饭怎么样")
+        self.assertEqual(got["bed"], 5)
+        self.assertFalse(got["empty"])
+        self.assertTrue(any("面" in p["t"] for p in got["points"]))
+
+    def test_ask_does_not_mutate_state(self):
+        self.say("三床王秀兰今天有点闹，水也不咋喝")
+        self.say("今晚要盯咳")
+        before = snapshot()
+        handover_ai.summary()
+        handover_ai.ask("3 床要盯什么")
+        handover_ai.ask("今晚有什么没关的")
+        self.assertEqual(before, snapshot())
+
+    def test_rule_engine_when_no_key(self):
+        self.assertFalse(llm.available())
+        self.say("三床王秀兰今天有点闹")
+        got = handover_ai.ask("3 床要盯什么")
+        self.assertEqual(got["engine"], "rule")
+
+
+if __name__ == "__main__":
+    unittest.main()

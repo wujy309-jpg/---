@@ -924,3 +924,91 @@
   .n-pop, .n-mic.n-rec { animation: none; }
   .n-loading::before { animation: none; }
 }
+
+/* ── 交接助手：摘要 + 出处 + 问一句 ──
+   摘要只复述记录，所以每条下面都挂一个「出处」抽屉；没有记录的人显示空态，
+   不写「一切正常」。 */
+.n-ai-note {
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--ink-3);
+  padding: 0 0 8px;
+}
+.n-ai-beds { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); }
+.n-ai-bed {
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--paper);
+  padding: 9px 11px;
+}
+.n-ai-bed-h {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 700;
+  font-size: 14px;
+  margin-bottom: 4px;
+  flex-wrap: wrap;
+}
+.n-ai-points { list-style: none; margin: 0; padding: 0; display: grid; gap: 3px; }
+.n-ai-points li {
+  font-size: 13.5px;
+  line-height: 1.6;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: baseline;
+}
+.n-ai-points li > b {
+  flex: none;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--clay-deep);
+  background: var(--clay-soft);
+  border-radius: 4px;
+  padding: 1px 6px;
+}
+.n-refs { flex: 1 1 100%; margin: 2px 0 4px; }
+.n-refs summary {
+  cursor: pointer;
+  font-size: 11.5px;
+  color: var(--ink-3);
+  padding: 2px 0;
+  list-style: none;
+}
+.n-refs summary::-webkit-details-marker { display: none; }
+.n-refs summary::before { content: "出处 · "; }
+.n-refs ul { list-style: none; margin: 2px 0 0; padding: 0 0 0 8px; border-left: 2px solid var(--line-2); }
+.n-refs li { font-size: 12px; line-height: 1.55; color: var(--ink-2); padding: 1px 0; }
+.n-ref-meta { color: var(--ink-3); margin-right: 6px; font-variant-numeric: tabular-nums; }
+.n-ai-answer {
+  margin-top: 10px;
+  border-top: 1px dashed var(--line-2);
+  padding-top: 8px;
+}
+.n-ai-answer small { display: block; font-size: 11.5px; color: var(--ink-3); margin-bottom: 3px; }
+.n-ai-answer-t { font-size: 14px; line-height: 1.7; }
+.n-ai-answer-t.n-ai-empty { color: var(--ink-3); }
+.n-ai-form {
+  display: flex;
+  gap: 7px;
+  margin-top: 10px;
+}
+.n-ai-form input { flex: 1 1 auto; min-width: 0; }
+.n-ai-form .btn { flex: none; }
+.n-b-ai { background: var(--paper); border-color: var(--clay-soft); }
+.n-b-ai small { color: var(--clay-deep); opacity: .85; }
+/* 不同来源的点给不同底色：红的先看，土黄的是要做的事，蓝的是长期档案。 */
+.n-ai-points li.n-ai-hot > b { background: var(--red-s); color: var(--red); }
+.n-ai-points li.n-ai-todo > b { background: var(--clay-soft); color: var(--clay-deep); }
+.n-ai-points li.n-ai-fact > b { background: var(--blue-s); color: var(--blue); }
+
+/* 小屏上头 + 说明 + 按钮挤在一行会把标题折成两行；
+   让说明独占第二行，标题和按钮留在第一行。 */
+@media (max-width: 560px) {
+  .n-sec-h { flex-wrap: wrap; row-gap: 3px; padding: 9px 13px; }
+  .n-sec-h h2 { white-space: nowrap; flex: none; }
+  .n-sec-h .n-sub { margin-left: 0; flex: 1 1 100%; text-align: left; order: 3; font-size: 12px; }
+  .n-sec-h .btn { margin-left: auto; flex: none; padding: 5px 10px; font-size: 12.5px; white-space: nowrap; }
+}

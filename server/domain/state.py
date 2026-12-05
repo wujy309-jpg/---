@@ -21,6 +21,7 @@ from . import clock
 from . import engine
 from . import memory
 from . import agent
+from . import handover_ai
 
 DAY = {"一": "周一", "二": "周二", "三": "周三", "四": "周四", "五": "周五", "六": "周六", "日": "周日", "天": "周日"}
 PERIOD = re.compile(r"(上午|下午|晚上)$")
@@ -1295,12 +1296,20 @@ def relief_ask(text, who_name, key):
                                        % (resident_label(bed), res["before"], res["after"], note)})
     else:
         bed = bed_of(text) or r.get("lastBed")
-        if bed and resident_name(bed):
-            r["lastBed"] = bed
-            r["chat"].append({"who": "sys", "profile": bed})
-        else:
-            r["chat"].append({"who": "sys",
-                              "text": "问哪一位？说个床号，比如「3 床晚上怎么盯」。"})
+        real_bed = bed if (bed and resident_name(bed)) else None
+        if real_bed:
+            r["lastBed"] = real_bed
+            r["chat"].append({"who": "sys", "profile": real_bed})
+        # 画像之上再给一句真话：这个问题今天到底有没有记录可答。
+        # 交班助手只读记录、不改状态；它答不出来时也必须明说答不出来。
+        try:
+            ans = handover_ai.ask(text, real_bed)
+        except Exception as exc:          # 助手挂了不能把替班端也拖挂
+            r["chat"].append({"who": "sys", "text": "交接助手这次没答上来（%s）。先按交接单看。" % exc})
+            return
+        if ans.get("answer"):
+            r["chat"].append({"who": "sys", "text": ans["answer"], "ai": True,
+                              "engine": ans.get("engine"), "refs": ans.get("points") or []})
 
 
 # ─────────────────────────── 4 家属 ───────────────────────────

@@ -4,6 +4,7 @@
    数据只读 store.view，动作只走 store.act；语音只上传 /api/asr。
    页面整体重渲染，但用户正在输入框里打字时跳过；自己发起的动作例外（否则回包不显示）。 */
 import { store } from "../lib/store.js";
+import { get, post } from "../lib/api.js";
 import { esc } from "../lib/dom.js";
 import { toast, confirmBox, ask as askBox } from "../lib/ui.js";
 import { Rec } from "../lib/recorder.js";
@@ -528,6 +529,65 @@ function handoverSection(view, ui) {
   "</section>";
 }
 
+function aiKindClass(kind) {
+  const k = textOf(kind);
+  if (k === "九防" || k === "还欠" || k === "呼救" || k === "呼叫") return "n-ai-hot";
+  if (k === "要你跟" || k === "待确认") return "n-ai-todo";
+  if (k === "长期" || k === "档案") return "n-ai-fact";
+  return "";
+}
+
+function aiSection(view, ui) {
+  const ai = (ui && ui.ai) || {};
+  const data = ai.data || null;
+  const beds = asList(data && data.beds);
+  const totals = (data && data.totals) || {};
+  const asked = ai.ask || null;
+
+  const sub = data
+    ? [(data.engine === "model" ? "模型润色" : "规则总结"),
+       num(totals.said) + " 条口述",
+       (num(totals.records) ? num(totals.records) + " 条护理记录" : ""),
+       num(totals.open) + " 项未闭合"].filter(Boolean).join(" · ")
+    : (ai.error ? "没取到摘要" : "正在读今天的记录…");
+
+  const body = beds.length
+    ? '<ul class="n-ai-beds">' + beds.map((row) => {
+        const points = asList(row.points);
+        return '<li class="n-ai-bed">' +
+          '<div class="n-ai-bed-h">' + esc(row.headline) +
+            (num(row.openCount) ? pill("还欠 " + num(row.openCount) + " 项", "amber") : "") +
+          "</div>" +
+          '<ul class="n-ai-points">' + points.map((point) =>
+            '<li class="' + aiKindClass(textOf(point.k)) + '"><b>' + esc(textOf(point.k) || "记录") + "</b>" +
+              esc(textOf(point.t)) + aiRefs(asList(point.refs)) + "</li>").join("") +
+          "</ul>" +
+        "</li>";
+      }).join("") + "</ul>"
+    : '<div class="n-emptyline">' + (ai.loading ? "正在读…" : "今天还没有可总结的记录。先说一句，助手才有东西可读。") + "</div>";
+
+  const answer = asked
+    ? '<div class="n-ai-answer"><small>问：' + esc(asked.q) + "</small>" +
+      '<div class="n-ai-answer-t' + (asked.empty ? " n-ai-empty" : "") + '">' + esc(asked.answer) + "</div>" +
+      (asList(asked.points).length ? aiRefs(asked.points) : "") + "</div>"
+    : "";
+
+  return '<section class="n-sec" id="nAi" aria-label="交接助手">' +
+    '<header class="n-sec-h"><h2>交接助手</h2><span class="n-sub">' + esc(sub) + "</span>" +
+      '<button type="button" class="btn ghost sm" data-n-act="ai-refresh"' + (ai.loading ? " disabled" : "") + ">" +
+      (ai.loading ? "读取中" : "重新总结") + "</button></header>" +
+    '<div class="n-sec-body">' +
+      '<div class="n-ai-note">这些句子全部来自今天的记录，每条都能点开看出处；记录里没有的，助手会说没有。</div>' +
+      body + answer +
+      '<form class="n-ai-form" data-n-form="ai" autocomplete="off">' +
+        '<input name="q" data-n-focus="ai" placeholder="问一句，比如「3 床今晚要注意什么」" ' +
+          'autocomplete="off" spellcheck="false" enterkeyhint="send" aria-label="问交接助手">' +
+        '<button class="btn" type="submit"' + (ai.loading ? " disabled" : "") + ">问</button>" +
+      "</form>" +
+    "</div>" +
+  "</section>";
+}
+
 function openSection(view) {
   const all = asList(view && view.open).filter((item) => item && typeof item === "object");
   const list = all.filter((item) => !item.closed);
@@ -743,9 +803,28 @@ function reliefChat(view, ui) {
     if (message.who === "user") {
       return '<div class="n-b n-b-nurse"><small>' + esc(ui.meName) + "</small>" + esc(message.text) + "</div>";
     }
-    return '<div class="n-b n-b-sys"><small>' + esc(message.sub || "替班问询") + "</small>" +
-      esc(message.text) + "</div>";
+    const refs = asList(message.refs);
+    return '<div class="n-b n-b-sys' + (message.ai ? " n-b-ai" : "") + '">' +
+      "<small>" + esc(message.sub || (message.ai ? "交接助手" : "替班问询")) + "</small>" +
+      esc(message.text) +
+      (refs.length ? aiRefs(refs) : "") + "</div>";
   }).join("");
+}
+
+// 出处：几点、谁说的、原话。助手说的话点得回记录，才算数。
+function aiRefs(points) {
+  const rows = [];
+  points.forEach((point) => {
+    asList(point && point.refs).forEach((ref) => {
+      if (!ref || !textOf(ref.text)) return;
+      const meta = [textOf(ref.at), textOf(ref.who)].filter(Boolean).join(" · ");
+      rows.push('<li><span class="n-ref-meta">' + esc(meta || "记录") + "</span>" +
+        esc(textOf(ref.text)) + "</li>");
+    });
+  });
+  if (!rows.length) return "";
+  return '<details class="n-refs"><summary>' + rows.length + " 条出处</summary><ul>" +
+    rows.join("") + "</ul></details>";
 }
 
 function reliefAskBar(view) {
@@ -826,7 +905,45 @@ export function mount(root) {
     asrOff: false,
     asrNote: "",
     holding: false,
+    ai: { loading: false, data: null, error: "", ask: null },
   };
+
+  /* 交接助手：只读摘要 + 提问。它不改状态，所以不放进 store，单独拉。 */
+  async function loadAi(force) {
+    if (ui.ai.loading) return;
+    if (ui.ai.data && !force) return;
+    ui.ai.loading = true;
+    ui.ai.error = "";
+    render();
+    try {
+      const data = await get("/api/ai/summary");
+      ui.ai.data = data.ai || null;
+    } catch (err) {
+      ui.ai.error = (err && err.message) || "摘要没取到";
+    } finally {
+      ui.ai.loading = false;
+      render();
+    }
+  }
+
+  async function askAi(question) {
+    const q = textOf(question).trim();
+    if (!q) return;
+    const bed = activeBedOf(store.view);
+    ui.ai.loading = true;
+    render();
+    try {
+      const data = await post("/api/ai/ask", { q, bed: bed || null });
+      const reply = (data && data.reply) || {};
+      ui.ai.ask = { q, answer: textOf(reply.answer), points: asList(reply.points),
+                    empty: !!reply.empty, engine: textOf(reply.engine) };
+    } catch (err) {
+      ui.ai.ask = { q, answer: (err && err.message) || "助手没答上来", points: [], empty: true };
+    } finally {
+      ui.ai.loading = false;
+      render();
+    }
+  }
 
   function roleIsRelief() {
     const view = store.view;
@@ -882,6 +999,7 @@ export function mount(root) {
       ui.noteBed = bed && rows.some((row) => num(row.bed) === bed) ? bed : "";
     }
     if (!ui.meName && store.me) ui.meName = store.me.name || "我";
+    if (!roleIsRelief() && !ui.ai.data && !ui.ai.loading && !ui.ai.error) loadAi();
 
     const active = typeof document !== "undefined" ? document.activeElement : null;
     const textFocus = !!(active && (active.tagName === "INPUT" || active.tagName === "TEXTAREA" || active.isContentEditable));
@@ -916,6 +1034,7 @@ export function mount(root) {
         '<div class="n-col n-col-right">' + dialogPanel(view, ui) + "</div>" +
         '<div class="n-col n-col-lower">' + queuePanel(view) + rosterPanel(view) + "</div>" +
       "</div>" +
+      aiSection(view, ui) +
       handoverSection(view, ui) +
       openSection(view) +
       noteSection(view, ui) +
@@ -952,6 +1071,8 @@ export function mount(root) {
       busy = false;
       render();
     }
+    // 又记了一句，摘要就旧了。规则重算很便宜，重取一次；模型只在有 key 时才会跑。
+    if (ok && action === "nurse.say" && ui.ai.data) loadAi(true);
     return ok;
   }
 
@@ -1332,6 +1453,8 @@ export function mount(root) {
       confirmShift();
     } else if (action === "ask-chip") {
       askChip(hit.getAttribute("data-n-text"));
+    } else if (action === "ai-refresh") {
+      loadAi(true);
     } else if (action === "reload") {
       load();
     }
@@ -1348,6 +1471,18 @@ export function mount(root) {
     else if (kind === "edit") submitEdit(form);
     else if (kind === "note") submitNote(form);
     else if (kind === "relief") submitRelief(form);
+    else if (kind === "ai") submitAi(form);
+  }
+
+  function submitAi(form) {
+    const input = form.querySelector('input[name="q"]');
+    const question = input ? input.value : "";
+    if (!textOf(question).trim()) {
+      toast("先写一句要问的", "err");
+      return;
+    }
+    if (input) input.value = "";
+    askAi(question);
   }
 
   function onKeyDown(ev) {

@@ -37,6 +37,7 @@ import roles                                     # noqa: E402
 from obs import log                              # noqa: E402
 from domain import memory                        # noqa: E402
 from domain import state                         # noqa: E402
+from domain import handover_ai                   # noqa: E402
 from domain import asr                            # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -369,6 +370,16 @@ class Handler(BaseHTTPRequestHandler):
             with state.LOCK:
                 view = state.view_for(who["role"], who["name"], bed=who["bed"], key=who["id"])
             return self._json(200, {"ok": True, "view": view})
+        if path == "/api/ai/summary":
+            # 交接摘要：只读，不改状态。模型那一步在锁外，慢也不挡别人的班。
+            who = self._require(("nurse", "relief", "admin"))
+            try:
+                beds = [int(b) for b in (q.get("beds") or [""])[0].split(",") if b.strip().isdigit()]
+            except (TypeError, ValueError):
+                beds = []
+            data = handover_ai.summary(beds=beds or None)
+            return self._json(200, {"ok": True, "ai": data,
+                                    "role": who["role"], "name": who["name"]})
         if path == "/api/wait":
             who = self._require()
             try:
@@ -496,6 +507,24 @@ class Handler(BaseHTTPRequestHandler):
 
         if path == "/api/act":
             return self._act(who)
+        if path == "/api/ai/ask":
+            # 追问也是只读：问完不改任何状态，不落交接单，不建未闭合。
+            if who["role"] not in ("nurse", "relief", "admin"):
+                raise ApiError(403, "这个身份不能问交接记录")
+            data = self._body()
+            q = (data.get("q") or "").strip()
+            try:
+                bed = int(data.get("bed")) if data.get("bed") not in (None, "", 0) else None
+            except (TypeError, ValueError):
+                bed = None
+            if not q:
+                raise ApiError(400, "问一句再说")
+            if len(q) > 120:
+                raise ApiError(400, "一句话太长，分开问")
+            got = handover_ai.ask(q, bed)
+            log.info("ai.ask", actor="%s/%s" % (who["role"], who["name"]),
+                     bed=got.get("bed"), empty=got.get("empty"), engine=got.get("engine"))
+            return self._json(200, {"ok": True, "reply": got})
         if path.startswith("/api/admin/"):
             return self._admin(path[len("/api/admin/"):], who)
         if path == "/api/asr":
