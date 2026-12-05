@@ -239,6 +239,21 @@ python server/app.py
 
 ---
 
+## 顶部的工作区说明
+
+护士端和替班端班次条的第二行，写着今天在哪个范围上班：
+
+```
+工作区  A1 号楼 2 楼 · A12001–A12015（一层 15 间）
+```
+
+- 数据在 `floors` 表的 `building / floor_no / room_from / room_to` 四列，
+  由 `org.set_floor_area()` 写入，`org.staff_area()` 顺着「员工 → 班组 → 楼层」取出来，
+  挂在 `/api/view` 的 `view.area` 上（见 `server/app.py:_with_area`）。
+- 房间数由首末房间号算出来（`A12001`、`A12015` → 15 间），不写死在文案里。
+- 没配过工作区就整行不显示——不猜、不填一个看着像真的数字。
+- 演示数据默认配成 A1 号楼 2 楼、A12001–A12015（`scripts/seed_demo.py:ensure_floor_team`）。
+
 ## AI 交接助手（`/api/ai/*`）
 
 上一班走完，下一班最常问的是「3 床今晚要注意什么」「有什么没关的」。助手只做两件事：

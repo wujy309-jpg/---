@@ -65,6 +65,28 @@
   color: var(--muted);
 }
 
+/* 工作区：班次条里的第二行，说明今天在哪个范围上班 */
+.n-area {
+  flex-basis: 100%;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-top: 1px;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--ink-2);
+}
+.n-area-k {
+  flex: none;
+  font-size: 11.5px;
+  letter-spacing: .08em;
+  color: var(--muted);
+}
+.n-area-v {
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+
 /* ── 置顶紧急项 ── */
 .n-alert {
   display: flex;

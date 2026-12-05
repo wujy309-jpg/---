@@ -1026,8 +1026,10 @@ def nurse_next():
     else:
         n["step"] = 0
         n["askSlot"] = None
-        n["dialog"].append({"who": "sys", "text": "下一位：%s。说说她今天的情况。" % resident_label(nxt["bed"]),
-                            "sub": "① 几号床"})
+        line = "下一位：%s。说说她今天的情况。" % resident_label(nxt["bed"])
+        # 连点「交下一位」时队列可能还停在同一张床上：同一句提示不重复堆进对话
+        if not (n["dialog"] and n["dialog"][-1].get("text") == line):
+            n["dialog"].append({"who": "sys", "text": line, "sub": "① 几号床"})
 
 
 def build_handover():

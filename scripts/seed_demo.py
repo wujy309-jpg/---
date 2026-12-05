@@ -59,9 +59,13 @@ def ensure_org():
 
 def ensure_floor_team(org_id):
     floors = {f["name"]: f["id"] for f in org.floors(org_id)}
-    floor_id = floors.get("一楼")
+    floor_id = floors.get("2 楼") or floors.get("一楼")
     if not floor_id:
-        floor_id = org.create_floor(org_id, "一楼", "演示数据")
+        floor_id = org.create_floor(org_id, "2 楼", "演示数据")
+    if floors.get("一楼") and not floors.get("2 楼"):
+        org.rename_floor(org_id, floor_id, "2 楼", "演示数据")
+    # 工作区：A1 号楼 2 楼，A12001–A12015，一层 15 间
+    org.set_floor_area(org_id, floor_id, "A1", 2, "A12001", "A12015", "演示数据")
     teams = {t["name"]: t["id"] for t in org.teams(org_id)}
     team_id = teams.get("甲班")
     if not team_id:
@@ -77,7 +81,7 @@ def ensure_beds(org_id, floor_id, team_id):
         code = r["bed"]
         if code in out:
             continue
-        out[code] = org.create_bed(org_id, code, "10%d" % code, floor_id, team_id, "演示数据")
+        out[code] = org.create_bed(org_id, code, "A120%02d" % (code - 2), floor_id, team_id, "演示数据")
     return out
 
 

@@ -181,8 +181,80 @@ def init():
     with _LOCK:
         conn = memory.connect()
         conn.executescript(SCHEMA)
+        _ensure_area_columns(conn)
         conn.commit()
         conn.close()
+
+
+# 工作区：哪栋楼、第几层、房间号从哪到哪。老库没有这些列，启动时补上。
+AREA_COLUMNS = (("building", "TEXT"), ("floor_no", "INTEGER"),
+                ("room_from", "TEXT"), ("room_to", "TEXT"))
+
+
+def _ensure_area_columns(conn):
+    have = {row[1] for row in conn.execute("PRAGMA table_info(floors)")}
+    for name, kind in AREA_COLUMNS:
+        if name not in have:
+            conn.execute("ALTER TABLE floors ADD COLUMN %s %s" % (name, kind))
+
+
+def _room_no(text):
+    """A12015 → 2015；只看末尾的数字串，认不出来就返回 None。"""
+    match = re.search(r"(\d+)\s*$", str(text or ""))
+    return int(match.group(1)) if match else None
+
+
+def floor_area(floor):
+    """一层楼的工作区描述。没配过就返回 None，页面不硬编。"""
+    if not floor:
+        return None
+    building = _norm(floor.get("building"), 20)
+    room_from = _norm(floor.get("room_from"), 20)
+    room_to = _norm(floor.get("room_to"), 20)
+    if not (building or room_from or room_to):
+        return None
+    a, b = _room_no(room_from), _room_no(room_to)
+    rooms = (b - a + 1) if (a is not None and b is not None and b >= a) else None
+    floor_no = floor.get("floor_no")
+    floor_no = int(floor_no) if str(floor_no or "").isdigit() else None
+    label = ""
+    if building:
+        label += building + " 号楼"
+    if floor_no:
+        label += (" " if label else "") + "%d 楼" % floor_no
+    if room_from and room_to:
+        label += (" · " if label else "") + "%s–%s" % (room_from, room_to)
+    if rooms:
+        label += "（一层 %d 间）" % rooms
+    return {"building": building, "floorNo": floor_no, "floor": floor_no,
+            "roomFrom": room_from, "roomTo": room_to, "rooms": rooms,
+            "label": label, "floorName": _norm(floor.get("name"), 20)}
+
+
+def set_floor_area(org_id, floor_id, building="", floor_no=None, room_from="", room_to="", actor="系统"):
+    """给一层楼配工作区。演示和初始化向导都用它。"""
+    with _LOCK:
+        with _Tx() as conn:
+            conn.execute(
+                "UPDATE floors SET building=?, floor_no=?, room_from=?, room_to=? WHERE id=? AND org_id=?",
+                (_norm(building, 20), floor_no, _norm(room_from, 20), _norm(room_to, 20),
+                 floor_id, org_id))
+    return floor_area(next((f for f in floors(org_id) if f["id"] == floor_id), None))
+
+
+def staff_area(org_id, staff_id):
+    """这个人今天在哪个工作区：员工 → 班组 → 楼层 → 描述。"""
+    conn = memory.connect()
+    row = conn.execute(
+        "SELECT f.* FROM staff s JOIN teams t ON t.id = s.team_id JOIN floors f ON f.id = t.floor_id "
+        "WHERE s.id = ? AND s.org_id = ?", (staff_id, org_id)).fetchone()
+    if not row:
+        row = conn.execute(
+            "SELECT f.* FROM staff s JOIN floors f ON f.org_id = s.org_id "
+            "WHERE s.id = ? AND s.org_id = ? ORDER BY f.sort, f.id LIMIT 1",
+            (staff_id, org_id)).fetchone()
+    conn.close()
+    return floor_area(dict(row) if row else None)
 
 
 # ─────────────────────────── 机构 ───────────────────────────
@@ -262,6 +334,20 @@ def create_floor(org_id, name, actor):
             conn.execute("INSERT INTO admin_audit(at, actor, action, target, detail) VALUES(?,?,?,?,?)",
                          (_now(), actor, "floor.create", name, "新增楼层"))
             return cur.lastrowid
+
+
+def rename_floor(org_id, floor_id, name, actor):
+    name = _norm(name, 20)
+    if not name:
+        raise ValueError("楼层名称不能为空")
+    with _LOCK:
+        with _Tx() as conn:
+            try:
+                conn.execute("UPDATE floors SET name=? WHERE org_id=? AND id=?", (name, org_id, floor_id))
+            except sqlite3.IntegrityError:
+                raise ValueError("这个楼层已经有了")
+            conn.execute("INSERT INTO admin_audit(at, actor, action, target, detail) VALUES(?,?,?,?,?)",
+                         (_now(), actor, "floor.rename", name, "改名"))
 
 
 def delete_floor(org_id, floor_id, actor):

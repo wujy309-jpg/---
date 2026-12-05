@@ -68,6 +68,34 @@ class OrgTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             org.delete_floor(self.org_id, floor, "张院长")
 
+    # ── 工作区（顶部栏那行说明）──
+    def test_floor_area_counts_rooms(self):
+        floor = org.create_floor(self.org_id, "2 楼", "张院长")
+        area = org.set_floor_area(self.org_id, floor, "A1", 2, "A12001", "A12015", "张院长")
+        self.assertEqual(area["building"], "A1")
+        self.assertEqual(area["floorNo"], 2)
+        self.assertEqual(area["rooms"], 15)
+        self.assertIn("A12001–A12015", area["label"])
+        self.assertIn("一层 15 间", area["label"])
+
+    def test_floor_without_area_has_none(self):
+        org.create_floor(self.org_id, "2 楼", "张院长")
+        self.assertIsNone(org.floor_area(org.floors(self.org_id)[0]))
+
+    def test_staff_area_follows_team(self):
+        floor = org.create_floor(self.org_id, "2 楼", "张院长")
+        team = org.create_team(self.org_id, "甲班", floor, "张院长")
+        org.set_floor_area(self.org_id, floor, "A1", 2, "A12001", "A12015", "张院长")
+        staff = org.create_staff(
+            self.org_id, {"display_name": "李秀莲", "role": "nurse", "username": "lixiulian",
+                          "team_id": team}, auth.hash_password("jieban2026"), actor="张院长")
+        area = org.staff_area(self.org_id, staff)
+        self.assertEqual(area["label"], "A1 号楼 2 楼 · A12001–A12015（一层 15 间）")
+        stranger = org.create_staff(
+            self.org_id, {"display_name": "小周", "role": "relief", "username": "xiaozhou"},
+            auth.hash_password("jieban2026"), actor="张院长")
+        self.assertEqual(org.staff_area(self.org_id, stranger)["building"], "A1")
+
     def test_cannot_delete_bed_with_resident(self):
         bed = org.create_bed(self.org_id, 3, "103", None, None, "张院长")
         org.create_resident(self.org_id, {"name": "王秀兰", "bed_id": bed}, "张院长")

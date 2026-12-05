@@ -369,7 +369,7 @@ class Handler(BaseHTTPRequestHandler):
             who = self._require()
             with state.LOCK:
                 view = state.view_for(who["role"], who["name"], bed=who["bed"], key=who["id"])
-            return self._json(200, {"ok": True, "view": view})
+            return self._json(200, {"ok": True, "view": self._with_area(who, view)})
         if path == "/api/ai/summary":
             # 交接摘要：只读，不改状态。模型那一步在锁外，慢也不挡别人的班。
             who = self._require(("nurse", "relief", "admin"))
@@ -625,7 +625,20 @@ class Handler(BaseHTTPRequestHandler):
             state.apply(who["role"], who, action, data, pre=pre,
                         bed=who["bed"], key=who["id"])
             view = state.view_for(who["role"], who["name"], bed=who["bed"], key=who["id"])
-        return self._json(200, {"ok": True, "view": view})
+        return self._json(200, {"ok": True, "view": self._with_area(who, view)})
+
+    def _with_area(self, who, view):
+        """工作区（哪栋楼、几层、房间号段）挂在视图上，前端只负责显示。"""
+        if not isinstance(view, dict):
+            return view
+        try:
+            inst = org.current()
+            area = org.staff_area(inst["id"], who["id"]) if inst else None
+        except Exception:
+            traceback.print_exc()
+            area = None
+        view["area"] = area
+        return view
 
     # ── 名册维护 ──
     def _admin(self, entity, who):

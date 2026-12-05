@@ -133,6 +133,7 @@ function shiftBar(view) {
       ? "确认后记录谁、几点、看到几张单、几条"
       : "接班确认由替班在替班端完成，交班的人不能代签");
 
+  const areaLine = areaText(view && view.area);
   return '<section class="n-shift" aria-label="班次">' +
     '<div class="n-shift-main">' +
       '<div class="n-si"><span class="n-k">班次</span><b>' + esc(dash(shift.name)) + " " +
@@ -145,8 +146,28 @@ function shiftBar(view) {
       '<span class="n-clock" title="服务端时间">' + esc(dash(view && view.clock)) + "</span>" +
       state +
     "</div>" +
+    (areaLine
+      ? '<div class="n-area" title="今天的在岗范围"><span class="n-area-k">工作区</span>' +
+        '<span class="n-area-v">' + esc(areaLine) + "</span></div>"
+      : "") +
     '<div class="n-shift-note">' + esc(confirmedLine) + "</div>" +
   "</section>";
+}
+
+/* 工作区：A1 号楼 2 楼 · A12001–A12015（一层 15 间）。
+   服务端算好给什么就显示什么；没配楼层就不显示，绝不硬编。 */
+function areaText(area) {
+  if (!area) return "";
+  if (area.label) return area.label;
+  const parts = [];
+  if (area.building) parts.push(area.building + " 号楼");
+  if (area.floorNo) parts.push(area.floorNo + " 楼");
+  let line = parts.join(" ");
+  if (area.roomFrom && area.roomTo) {
+    line += (line ? " · " : "") + area.roomFrom + "–" + area.roomTo;
+  }
+  if (area.rooms) line += "（一层 " + area.rooms + " 间）";
+  return line;
 }
 
 function alertStrip(view) {
