@@ -581,7 +581,7 @@ function aiSection(view, ui) {
           "</div>" +
           '<ul class="n-ai-points">' + points.map((point) =>
             '<li class="' + aiKindClass(textOf(point.k)) + '"><b>' + esc(textOf(point.k) || "记录") + "</b>" +
-              esc(textOf(point.t)) + aiRefs(asList(point.refs)) + "</li>").join("") +
+              '<span class="n-ai-t">' + esc(textOf(point.t)) + "</span>" + aiRefs(asList(point.refs)) + "</li>").join("") +
           "</ul>" +
         "</li>";
       }).join("") + "</ul>"
@@ -927,9 +927,16 @@ export function mount(root) {
     asrNote: "",
     holding: false,
     ai: { loading: false, data: null, error: "", ask: null },
+    // 左侧三块：日历 / 花名册 / 主界面。tab 决定右边显示哪一块。
+    tab: "home",
+    pick: null,
+    recordDraft: "",
+    collectBusy: false,
+    roster: { q: "" },
+    cal: { month: "", days: {}, loading: false, open: false },
+    day: null,
   };
 
-  /* 交接助手：只读摘要 + 提问。它不改状态，所以不放进 store，单独拉。 */
   async function loadAi(force) {
     if (ui.ai.loading) return;
     if (ui.ai.data && !force) return;
@@ -962,6 +969,94 @@ export function mount(root) {
       ui.ai.ask = { q, answer: (err && err.message) || "助手没答上来", points: [], empty: true };
     } finally {
       ui.ai.loading = false;
+      render();
+    }
+  }
+
+  /* 日历：一个月有记录的日子先在左边标点，点进去再拉那天。 */
+  async function loadCal(month) {
+    const target = month || ui.cal.month || monthOf(todayIso());
+    if (ui.cal.loading && ui.cal.month === target) return;
+    ui.cal.month = target;
+    ui.cal.loading = true;
+    render();
+    try {
+      const data = await get("/api/calendar?month=" + encodeURIComponent(target));
+      if (ui.cal.month === target) ui.cal.days = (data && data.days) || {};
+    } catch (err) {
+      toast((err && err.message) || "日历没读出来", "err");
+    } finally {
+      ui.cal.loading = false;
+      render();
+    }
+  }
+
+  /* 点某一天：右边整页换成那天的记录 + 助手整理。 */
+  async function loadDay(date) {
+    const day = date || todayIso();
+    ui.tab = "day";
+    ui.cal.open = true;
+    ui.day = { date: day, loading: true, records: {}, ai: null, error: "" };
+    render();
+    try {
+      const data = await get("/api/day?date=" + encodeURIComponent(day));
+      if (!ui.day || ui.day.date !== day) return;
+      ui.day = { date: day, loading: false, error: "",
+                 records: (data && data.records) || {}, ai: (data && data.ai) || null };
+      const m = monthOf(day);
+      if (ui.cal.month !== m) { ui.cal.month = m; loadCal(m); }
+      else if (!(ui.cal.days || {})[day]) loadCal(m);
+    } catch (err) {
+      if (ui.day && ui.day.date === day) {
+        ui.day.loading = false;
+        ui.day.error = (err && err.message) || "那天的记录没读出来";
+      }
+    } finally {
+      render();
+    }
+  }
+
+  /* 在花名册里点一个人：带回主界面，输入栏直接对着她。 */
+  function pickPerson(bed) {
+    const n = num(bed);
+    if (!n) return;
+    ui.pick = n;
+    ui.tab = "home";
+    pendingFocus = "record";
+    render();
+  }
+
+  /* 主界面输入栏：只做「收进来 + 拆成条目」，不改交接单、不建风险。 */
+  async function submitRecord(form) {
+    const ta = form.querySelector('textarea[name="text"]');
+    const text = textOf(ta ? ta.value : "").trim();
+    const bed = num(form.querySelector("[data-n-record-bed]") && form.querySelector("[data-n-record-bed]").getAttribute("data-n-record-bed"));
+    if (!bed) {
+      toast("先在左栏点一个人", "err");
+      return;
+    }
+    if (!text) {
+      toast("说一句再记", "err");
+      if (ta) ta.focus();
+      return;
+    }
+    if (ui.collectBusy) return;
+    ui.collectBusy = true;
+    render();
+    try {
+      const data = await post("/api/act", { action: "nurse.record", bed, text });
+      ui.recordDraft = "";
+      ui.pick = bed;
+      if (store.setView && data && data.view) store.setView(data.view);
+      toast("记下了", "ok");
+      if (data && data.view && data.view.collect) {
+        ui.ai.data = null;
+        loadAi(true);
+      }
+    } catch (err) {
+      toast((err && err.message) || "没记上", "err");
+    } finally {
+      ui.collectBusy = false;
       render();
     }
   }
@@ -1021,6 +1116,7 @@ export function mount(root) {
     }
     if (!ui.meName && store.me) ui.meName = store.me.name || "我";
     if (!roleIsRelief() && !ui.ai.data && !ui.ai.loading && !ui.ai.error) loadAi();
+    if (!roleIsRelief() && !ui.cal.month && !ui.cal.loading) loadCal();
 
     const active = typeof document !== "undefined" ? document.activeElement : null;
     const textFocus = !!(active && (active.tagName === "INPUT" || active.tagName === "TEXTAREA" || active.isContentEditable));
@@ -1047,18 +1143,249 @@ export function mount(root) {
     pendingFocus = "";
   }
 
-  function nurseView(view) {
-    return '<div class="n-view">' +
-      shiftBar(view) + alertStrip(view) +
-      '<div class="n-grid">' +
-        '<div class="n-col n-col-main">' + currentPanel(view) + "</div>" +
-        '<div class="n-col n-col-right">' + dialogPanel(view, ui) + "</div>" +
-        '<div class="n-col n-col-lower">' + queuePanel(view) + rosterPanel(view) + "</div>" +
+  /* ───────── 新布局：左侧日历 / 花名册 / 主界面，右侧放选中模块 ───────── */
+
+  function p2(n) { return (n < 10 ? "0" : "") + n; }
+  function isoOf(d) { return d.getFullYear() + "-" + p2(d.getMonth() + 1) + "-" + p2(d.getDate()); }
+  function monthOf(iso) { return (iso || "").slice(0, 7); }
+  function todayIso() {
+    const v = store.view || {};
+    const raw = v.clockAt || (v.shift && v.shift.startsAt) || "";
+    const d = raw ? new Date(raw) : new Date();
+    return isNaN(d.getTime()) ? isoOf(new Date()) : isoOf(d);
+  }
+  function monthShift(month, delta) {
+    let y = +month.slice(0, 4);
+    let m = +month.slice(5, 7) + delta;
+    if (m < 1) { m = 12; y -= 1; }
+    if (m > 12) { m = 1; y += 1; }
+    return y + "-" + p2(m);
+  }
+  function dayText(iso) {
+    if (!iso) return "";
+    const d = new Date(iso + "T00:00:00");
+    const week = "日一二三四五六";
+    return (d.getMonth() + 1) + " 月 " + d.getDate() + " 日 · 周" + week.charAt(d.getDay());
+  }
+
+  function calCard(view, ui) {
+    const month = ui.cal.month || monthOf(todayIso());
+    const y = +month.slice(0, 4);
+    const m = +month.slice(5, 7);
+    const first = new Date(y, m - 1, 1);
+    const start = new Date(y, m - 1, 1 - first.getDay());
+    const today = todayIso();
+    const selected = (ui.day && ui.day.date) || "";
+    const days = ui.cal.days || {};
+    let cells = "";
+    for (let i = 0; i < 42; i += 1) {
+      const d = new Date(start.getFullYear(), start.getMonth(), start.getDate() + i);
+      const iso = isoOf(d);
+      const own = d.getMonth() === m - 1;
+      if (!own && (i > 34 || i < 7)) continue; // 只留能凑满六行的边角
+      const has = !!days[iso];
+      cells += '<button type="button" class="n-cal-d' + (own ? "" : " n-cal-out") +
+        (iso === today ? " n-cal-today" : "") + (iso === selected ? " n-cal-on" : "") +
+        '" data-n-act="day" data-n-day="' + iso + '"' + (own ? "" : ' tabindex="-1"') + ">" +
+        "<span>" + d.getDate() + "</span>" +
+        (has ? '<i class="n-cal-dot" aria-hidden="true"></i>' : "") + "</button>";
+    }
+    return '<section class="n-card n-cal' + (ui.cal.open ? " n-cal-open" : "") + '" aria-label="日历">' +
+      '<div class="n-card-h">' +
+        '<button type="button" class="n-cal-nav" data-n-act="cal-prev" aria-label="上个月">‹</button>' +
+        "<b>" + m + " 月 · " + y + "</b>" +
+        '<button type="button" class="n-cal-nav" data-n-act="cal-next" aria-label="下个月">›</button>' +
+        '<button type="button" class="n-cal-toggle" data-n-act="cal-toggle">' +
+          (ui.cal.open ? "收起" : "展开") + "</button>" +
       "</div>" +
+      '<div class="n-cal-week"><span>日</span><span>一</span><span>二</span><span>三</span>' +
+        "<span>四</span><span>五</span><span>六</span></div>" +
+      '<div class="n-cal-grid">' + cells + "</div>" +
+      '<div class="n-cal-foot">有记录的日子带一个点</div>' +
+    "</section>";
+  }
+
+  function rosterCard(view, ui) {
+    const people = asList(view.residents).length;
+    const q = textOf(ui.roster.q).trim();
+    return '<button type="button" class="n-card n-card-btn' + (ui.tab === "roster" ? " n-card-on" : "") +
+      '" data-n-act="tab" data-n-tab="roster">' +
+      '<span class="n-card-t">花名册</span>' +
+      '<span class="n-card-s">' + people + " 位" + (q ? " · 在搜「" + esc(q) + "」" : " · 搜床号或名字") + "</span>" +
+    "</button>";
+  }
+
+  function homeCard(view, ui) {
+    const picked = ui.pick || activeBedOf(view);
+    const who = picked ? residentOf(view, picked) : null;
+    return '<button type="button" class="n-card n-card-btn' + (ui.tab === "home" ? " n-card-on" : "") +
+      '" data-n-act="tab" data-n-tab="home">' +
+      '<span class="n-card-t">主界面</span>' +
+      '<span class="n-card-s">' + (who ? "记 " + esc(who.name) : "说一句，记下来") + "</span>" +
+    "</button>";
+  }
+
+  function sidebar(view, ui) {
+    return '<aside class="n-side" aria-label="模块">' +
+      calCard(view, ui) + rosterCard(view, ui) + homeCard(view, ui) +
+    "</aside>";
+  }
+
+  function statRow(view) {
+    const s = (view && view.summary) || {};
+    const openCount = asList(view && view.open).filter((o) => !o.closed).length;
+    return '<div class="n-stats">' +
+      '<div class="n-stat"><b>' + num(s.total) + "</b><span>在院</span></div>" +
+      '<div class="n-stat"><b>' + num(s.remaining) + "</b><span>待交</span></div>" +
+      '<div class="n-stat"><b>' + num(openCount) + "</b><span>未闭合</span></div>" +
+    "</div>";
+  }
+
+  function queueRow(view, ui) {
+    const rows = asList(view && view.queue);
+    if (!rows.length) return "";
+    const chips = rows.map((row) =>
+      '<button type="button" class="n-chip" data-n-act="pick" data-n-bed="' + num(row.bed) + '">' +
+        "<b>" + num(row.bed) + " 床</b>" + esc(row.name || "") +
+        (row.draft ? '<i class="n-chip-i">待补录</i>' : "") + "</button>").join("");
+    return '<div class="n-queue"><span class="n-queue-t">还没交</span><div class="n-chips">' + chips + "</div></div>";
+  }
+
+  function collectCard(view, ui) {
+    const c = view && view.collect;
+    if (!c) return "";
+    const items = asList(c.items).map((it) =>
+      '<li><b class="n-collect-k">' + esc(it.k) + "</b>" + esc(it.t) + "</li>").join("");
+    return '<section class="n-card n-collect-card">' +
+      '<div class="n-card-h"><b>助手整理</b><span class="n-sub">' + esc(c.at) + " · " + num(c.bed) + " 床 · " + esc(c.name || "") + "</span></div>" +
+      '<div class="n-card-body">' +
+        '<ul class="n-collect">' + items + "</ul>" +
+        '<p class="n-collect-note">原话已经记进她的护理记录。这张只是把认出来的条目摆给你看一眼，不对就直接改原话再记一条。</p>' +
+      "</div>" +
+    "</section>";
+  }
+
+  function recordDock(view, ui) {
+    const rows = asList(view.residents);
+    const picked = ui.pick || activeBedOf(view);
+    const who = picked ? residentOf(view, picked) : null;
+    const chips = rows.map((row) =>
+      '<button type="button" class="n-rpick' + (num(row.bed) === num(picked) ? " n-on" : "") +
+        '" data-n-act="pick" data-n-bed="' + num(row.bed) + '" aria-pressed="' +
+        (num(row.bed) === num(picked) ? "true" : "false") + '">' +
+        num(row.bed) + " 床" + "</button>").join("");
+    return '<form class="n-rdock" data-n-form="record" data-n-collect="' + (ui.collectBusy ? "1" : "") + '">' +
+      '<div class="n-rdock-pick">' + chips + "</div>" +
+      '<div class="n-rdock-row">' +
+        '<textarea name="text" rows="2" data-n-focus="record" data-n-record-bed="' + num(picked || "") +
+          '" placeholder="' + esc(who ? "说 " + who.name + " 今天的情况…" : "先在左栏点一个人，再说她今天的情况…") + '">' +
+          esc(ui.recordDraft || "") + "</textarea>" +
+        '<button class="n-rsend" type="submit"' + (ui.collectBusy ? " disabled" : "") + ">记下来</button>" +
+      "</div>" +
+    "</form>";
+  }
+
+  function homePane(view, ui) {
+    return '<div class="n-pane n-pane-home">' +
+      statRow(view) +
+      queueRow(view, ui) +
+      '<div class="n-rdock-wrap">' + recordDock(view, ui) + "</div>" +
+      collectCard(view, ui) +
       aiSection(view, ui) +
       handoverSection(view, ui) +
-      openSection(view) +
-      noteSection(view, ui) +
+    "</div>";
+  }
+
+  function rosterList(view, q) {
+    const rows = asList(view.residents);
+    const needle = textOf(q).trim();
+    const hit = rows.filter((row) => {
+      if (!needle) return true;
+      return String(num(row.bed)).indexOf(needle) >= 0 || textOf(row.name).indexOf(needle) >= 0;
+    });
+    if (!hit.length) {
+      return '<p class="n-empty">没找到「' + esc(needle) + "」。床号和名字都能搜。</p>";
+    }
+    return '<ul class="n-people">' + hit.map((row) => {
+      const done = asList(view.handovers).some((h) => num(h.bed) === num(row.bed));
+      return '<li><button type="button" class="n-person" data-n-act="pick" data-n-bed="' + num(row.bed) + '">' +
+        '<span class="n-person-bed">' + num(row.bed) + " 床</span>" +
+        '<span class="n-person-name">' + esc(row.name || "") + "</span>" +
+        '<span class="n-person-meta">' + esc(row.tag || "") + (row.age ? " · " + num(row.age) + " 岁" : "") + "</span>" +
+        '<span class="n-person-st' + (done ? " n-st-ok" : "") + '">' + (done ? "已交" : "待交") + "</span>" +
+      "</button></li>";
+    }).join("") + "</ul>";
+  }
+
+  function rosterPane(view, ui) {
+    return '<div class="n-pane n-pane-roster">' +
+      '<div class="n-pane-h"><h2>花名册</h2><span class="n-sub">' + asList(view.residents).length + " 位 · 本工作区</span></div>" +
+      '<div class="n-search">' +
+        '<input name="q" value="' + esc(ui.roster.q) + '" data-n-focus="roster" ' +
+          'placeholder="搜床号（3）或名字（王秀兰）" inputmode="search" autocomplete="off">' +
+        (ui.roster.q ? '<button type="button" class="n-search-x" data-n-act="roster-clear">清空</button>' : "") +
+      "</div>" +
+      '<div class="n-roster-list" data-n-roster-list>' + rosterList(view, ui.roster.q) + "</div>" +
+    "</div>";
+  }
+
+  function dayPane(view, ui) {
+    const day = ui.day || {};
+    const ai = day.ai || null;
+    if (day.loading) {
+      return '<div class="n-pane n-pane-day"><div class="n-pane-h"><h2>' + esc(dayText(day.date)) +
+        '</h2></div><p class="n-empty">正在读那天的记录…</p></div>';
+    }
+    if (day.error) {
+      return '<div class="n-pane n-pane-day"><div class="n-pane-h"><h2>' + esc(dayText(day.date)) +
+        "</h2></div><p class=\"n-empty\">" + esc(day.error) + "</p></div>";
+    }
+    const records = day.records || {};
+    const beds = Object.keys(records).map((k) => +k).sort((a, b) => a - b);
+    const aiBeds = asList(ai && ai.beds);
+    const cards = aiBeds.map((row) => {
+      const pts = asList(row.points).map((p) =>
+        '<li><b class="n-ai-k ' + aiKindClass(p.k) + '">' + esc(p.k) + "</b>" + '<span class="n-ai-t">' + esc(p.t) + "</span></li>").join("");
+      return '<section class="n-card n-day-bed">' +
+        '<div class="n-card-h"><b>' + num(row.bed) + " 床 · " + esc(row.name || "") +
+          (row.openCount ? ' <i class="n-badge-hot">还欠 ' + num(row.openCount) + " 项</i>" : "") +
+        "</b></div>" +
+        '<ul class="n-ai-points">' + pts + "</ul>" +
+      "</section>";
+    }).join("");
+    const list = beds.map((bed) => {
+      const row = residentOf(view, bed);
+      const items = asList(records[bed]).map((it) =>
+        "<li><span class=\"n-rec-t\">" + esc(it.at || "") + "</span>" +
+        '<span class="n-rec-k">' + esc(it.kind || "") + "</span>" +
+        '<span class="n-rec-x">' + esc(it.text || "") + "</span>" +
+        (it.who ? '<span class="n-rec-w">' + esc(it.who) + "</span>" : "") + "</li>").join("");
+      return '<section class="n-card n-day-rec">' +
+        '<div class="n-card-h"><b>' + num(bed) + " 床 · " + esc((row && row.name) || "") + "</b>" +
+          '<span class="n-sub">' + asList(records[bed]).length + " 条</span></div>" +
+        '<ul class="n-recs">' + items + "</ul>" +
+      "</section>";
+    }).join("");
+    const empty = !beds.length && !aiBeds.length;
+    return '<div class="n-pane n-pane-day">' +
+      '<div class="n-pane-h"><h2>' + esc(dayText(day.date)) + "</h2>" +
+        '<button type="button" class="n-link" data-n-act="day-today">回到今天</button></div>' +
+      (empty
+        ? '<p class="n-empty">这一天没有记录。不是「没事」，是没人记过。</p>'
+        : '<div class="n-day-ai">' +
+            '<div class="n-day-ai-h"><b>助手整理</b><span class="n-sub">' +
+              (ai && ai.engine === "model" ? "模型润色" : "按记录整理") + " · " + num(aiBeds.length) + " 位</span></div>" +
+            cards +
+          "</div>" + list) +
+    "</div>";
+  }
+
+  function nurseView(view) {
+    const tab = ui.tab || "home";
+    const pane = tab === "roster" ? rosterPane(view, ui) : (tab === "day" ? dayPane(view, ui) : homePane(view, ui));
+    return '<div class="n-view n-view-v2">' +
+      shiftBar(view) + alertStrip(view) +
+      '<div class="n-shell">' + sidebar(view, ui) + '<div class="n-main">' + pane + "</div>" + "</div>" +
     "</div>";
   }
 
@@ -1476,6 +1803,27 @@ export function mount(root) {
       askChip(hit.getAttribute("data-n-text"));
     } else if (action === "ai-refresh") {
       loadAi(true);
+    } else if (action === "tab") {
+      const next = hit.getAttribute("data-n-tab") || "home";
+      if (next !== ui.tab) { ui.tab = next; render(); }
+      else render();
+    } else if (action === "day") {
+      loadDay(hit.getAttribute("data-n-day"));
+    } else if (action === "cal-prev") {
+      loadCal(monthShift(ui.cal.month || monthOf(todayIso()), -1));
+    } else if (action === "cal-next") {
+      loadCal(monthShift(ui.cal.month || monthOf(todayIso()), 1));
+    } else if (action === "cal-toggle") {
+      ui.cal.open = !ui.cal.open;
+      render();
+    } else if (action === "day-today") {
+      loadDay(todayIso());
+    } else if (action === "pick") {
+      pickPerson(hit.getAttribute("data-n-bed"));
+    } else if (action === "roster-clear") {
+      ui.roster.q = "";
+      pendingFocus = "roster";
+      render();
     } else if (action === "reload") {
       load();
     }
@@ -1488,6 +1836,7 @@ export function mount(root) {
     if (!kind) return;
     ev.preventDefault();
     if (kind === "say") submitSay(form);
+    else if (kind === "record") submitRecord(form);
     else if (kind === "draft") submitDraft(form);
     else if (kind === "edit") submitEdit(form);
     else if (kind === "note") submitNote(form);
@@ -1563,7 +1912,27 @@ export function mount(root) {
   function onInput(ev) {
     const target = ev.target;
     if (!target || !target.getAttribute) return;
-    if (target.getAttribute("data-n-focus") === "note-text") ui.noteDraft = target.value;
+    const key = target.getAttribute("data-n-focus");
+    if (key === "note-text") { ui.noteDraft = target.value; return; }
+    if (key === "record") { ui.recordDraft = target.value; return; }
+    if (key === "roster") {
+      // 搜索只重画名单，不动整页：输入框不会因为重绘丢焦点
+      ui.roster.q = target.value;
+      const list = root.querySelector("[data-n-roster-list]");
+      if (list && store.view) list.innerHTML = rosterList(store.view, ui.roster.q);
+      const bar = root.querySelector(".n-search");
+      const has = !!(bar && bar.querySelector(".n-search-x"));
+      if (bar && ui.roster.q && !has) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "n-search-x";
+        btn.setAttribute("data-n-act", "roster-clear");
+        btn.textContent = "清空";
+        bar.appendChild(btn);
+      } else if (bar && !ui.roster.q && has) {
+        bar.querySelector(".n-search-x").remove();
+      }
+    }
   }
 
   root.addEventListener("click", onClick);

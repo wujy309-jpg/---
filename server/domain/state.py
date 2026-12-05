@@ -632,6 +632,75 @@ def care_kind(e):
     return tag.split(":", 1)[1] if tag.startswith("care:") else "act"
 
 
+# ───────────────────── 某一天的账：日历点进去看的那一页 ─────────────────────
+def day_key_of(at):
+    """事件时间戳 → 日期。老数据没有 at 时返回空串。"""
+    return (at or "")[:10]
+
+
+def day_records(day):
+    """某一天、这一层楼每个人的记录。只读。
+
+    返回 {bed: [记录…]}，记录里带时间、类型、原话、谁说的。
+    护理权限 = 本班名册：这里只按名册收，不越层。
+    """
+    day = (day or "").strip()[:10]
+    if not day:
+        return {}
+    names = {r.get("bed"): r.get("name") or "" for r in residents()}
+    out = {}
+    who_of = {}
+    for a in STATE.get("audit") or []:
+        target = a.get("target") or ""
+        after = (a.get("after") or "").strip()
+        m = re.match(r"护理记录 · (\d+) 床", target)
+        if m and after:
+            who_of[(int(m.group(1)), after)] = a.get("who") or a.get("actor") or ""
+    for e in STATE.get("events") or []:
+        if day_key_of(e.get("at")) != day:
+            continue
+        bed = e.get("bed")
+        if bed not in names:
+            continue
+        text = (e.get("text") or "").strip()
+        if not text:
+            continue
+        kind = e.get("type") or ""
+        tag = e.get("tag") or ""
+        label = kind
+        if kind == "护理记录":
+            k = tag.split(":", 1)[1] if ":" in tag else ""
+            label = {"meal": "吃饭", "vital": "体征", "rest": "休息",
+                     "act": "活动", "talk": "说话", "observe": "观察"}.get(k, "护理记录")
+        out.setdefault(bed, []).append({
+            "at": e.get("t") or "",
+            "type": kind,
+            "kind": label,
+            "text": text,
+            "who": who_of.get((bed, text), ""),
+            "tag": tag.split(":", 1)[1] if ":" in tag else "",
+        })
+    for rows in out.values():
+        rows.sort(key=lambda r: r.get("at") or "")
+    return out
+
+
+def calendar_counts(month):
+    """一个月里哪几天有记录：{「2026-12-05」: 12}。前端日历上点小圆点用。"""
+    month = (month or "").strip()[:7]
+    if not len(month) == 7:
+        return {}
+    out = {}
+    for e in STATE.get("events") or []:
+        if (e.get("at") or "")[:7] != month:
+            continue
+        if not e.get("bed"):
+            continue
+        key = (e.get("at") or "")[:10]
+        out[key] = out.get(key, 0) + 1
+    return out
+
+
 def family_today(bed=3):
     """家属端「今天怎么样」：从今天的护理记录里拼，不写字板文案。"""
     ev = care_events(bed)
@@ -1676,6 +1745,8 @@ def view_for(role, who, bed=None, key=None):
                       "trace": n.get("trace") or [], "ask": n.get("ask"), "askWhy": n.get("askWhy"),
                       "multi": n.get("multi") or []},
             "handover": STATE["handover"], "handovers": _handovers_rows(), "count": handover_count(),
+            # 主界面输入栏刚整理完的那一条：只给护士端看自己刚才记的什么
+            "collect": STATE.get("collect"),
             "open": STATE["open"],
             "alert": sorted([o for o in opened if o["pin"]],
                             key=lambda o: o.get("atISO") or o.get("at") or "", reverse=True),
@@ -1834,13 +1905,61 @@ def note_care(bed, text, kind, who):
         raise ValueError("记录不能为空")
     if not resident_name(bed):
         raise ValueError("没有这位老人")
-    kind = kind if kind in ("meal", "vital", "rest", "act", "talk") else "act"
+    kind = kind if kind in ("meal", "vital", "rest", "act", "talk", "observe") else "act"
     who_name, who_id = person(who)
     add_event("护理记录", text, "care:" + kind, bed=bed)
     add_audit(who_name, "护理记录 · %s" % resident_label(bed), "", text, "", by_id=who_id)
 
 
 # ─────────────────────────── 动作分发 ───────────────────────────
+def nurse_collect(bed, text, who):
+    """主界面那条输入栏：护理员说一段，助手只做「收进来 + 拆成条目」。
+
+    它不改交接单、不建风险、不替人下结论——只把原话落成一条护理记录，
+    再把规则认出来的条目摆给护理员看一眼。不认识的部分原样留着，不猜。
+    """
+    text = (text or "").strip()
+    if not text:
+        raise ValueError("说一句再记")
+    if len(text) > 200:
+        text = text[:200]
+    bed = bed or None
+    if not bed:
+        raise ValueError("先选是谁")
+    if not resident_name(bed):
+        raise ValueError("名册里没有 %d 床" % bed)
+    who_name, who_id = person(who)
+    got = engine.rule_extract(text) or {}
+    items = []
+    for a in got.get("anomalies") or []:
+        items.append({"k": "异常", "t": a})
+    if got.get("done"):
+        items.append({"k": "已做", "t": got["done"]})
+    if got.get("todo"):
+        items.append({"k": "要你跟", "t": got["todo"]})
+    tag = got.get("tag") or ""
+    if tag:
+        items.append({"k": "九防", "t": tag})
+    if not items:
+        items.append({"k": "原话", "t": text})
+    kind = "observe" if tag else "act"
+    note_care(bed, text, kind, who_name)
+    # 正在交这一位时，顺手把条目放进四格，交接单能带上；没在交就不硬开一个会话。
+    s = STATE["sessions"].get(str(bed))
+    if s and s.get("draft"):
+        sl = s.get("slots") or {}
+        sl.setdefault("anomaly", [])
+        for it in items:
+            if it["k"] == "异常" and it["t"] not in sl["anomaly"]:
+                sl["anomaly"].append(it["t"])
+            if it["k"] == "要你跟" and not (sl.get("todo") or "").strip():
+                sl["todo"] = it["t"]
+    picked = {"bed": bed, "name": resident_name(bed), "at": clock.hhmm(tick()),
+              "text": text, "items": items, "tag": tag}
+    STATE["collect"] = picked
+    return picked
+
+
 def apply(role, who, action, payload, pre=None, bed=None, key=None):
     """who 可能是登录态里的身份 dict，也可能只是一个姓名。
 
@@ -1861,6 +1980,8 @@ def apply(role, who, action, payload, pre=None, bed=None, key=None):
         edit_handover(int(payload.get("index", -1)), payload.get("text"), who=who)
     elif action == "nurse.note":
         note_care(payload.get("bed") or bed, payload.get("text"), payload.get("kind"), who)
+    elif action == "nurse.record":
+        nurse_collect(payload.get("bed") or bed, payload.get("text"), who)
     elif action == "elder.say":
         elder_say(payload.get("text"), bed=bed)
     elif action == "elder.call":

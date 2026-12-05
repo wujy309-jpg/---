@@ -71,10 +71,13 @@ def _audit_who():
     return out
 
 
-def _material():
-    """把当天的记录按床位收拢。只读，不改 STATE。"""
+def _material(day=None):
+    """把某一天（默认今天）的记录按床位收拢。只读，不改 STATE。"""
     st = _st()
     S = st.STATE
+    today = st.day_key()
+    day = day or today
+    past = day != today
     with st.LOCK:
         names = {r.get("bed"): r.get("name") or "" for r in st.residents()}
         tags = {r.get("bed"): r.get("tag") or "" for r in st.residents()}
@@ -88,9 +91,14 @@ def _material():
                             "handover": None, "asked": 0}
             return box[bed]
 
+        def on_day(value):
+            return (value or "")[:10] == day
+
         for i, e in enumerate(S.get("events") or []):
             bed = e.get("bed")
             if not bed:
+                continue
+            if not on_day(e.get("at")):
                 continue
             kind = e.get("type") or ""
             tag = e.get("tag") or ""
@@ -111,6 +119,8 @@ def _material():
             bed = h.get("bed") or st.bed_num(h.get("bedLabel"))
             if not bed:
                 continue
+            if not on_day(h.get("atISO")) and not on_day(h.get("dateKey")):
+                continue
             b = at(bed)
             b["handover"] = h
             by = h.get("by") or ""
@@ -125,6 +135,9 @@ def _material():
             bed = st.bed_num(o.get("text"))
             if not bed:
                 continue
+            o_at = o.get("lastAt") or o.get("closed_at") or ""
+            if not on_day(o_at):
+                continue
             b = at(bed)
             b["open"].append({"id": o.get("id") or "", "at": o.get("last") or "",
                               "kind": KIND_LABEL.get(o.get("kind") or "", "事项"),
@@ -137,24 +150,27 @@ def _material():
             bed = f.get("bed")
             if not bed:
                 continue
-            if _clean(f.get("text")):
-                at(bed)["facts"].append({"id": "f:%s" % (f.get("id") if f.get("id") is not None else ""),
-                                         "at": _clean(f.get("when")), "kind": "档案",
-                                         "text": _clean(f.get("text")),
-                                         "who": _clean(f.get("src"))})
-
-        for key, s in (S.get("sessions") or {}).items():
-            bed = st.bed_num((s.get("slots") or {}).get("bed")) or (int(key) if str(key).isdigit() else None)
-            if not bed or not s.get("draft"):
+            if not _clean(f.get("text")):
                 continue
-            b = at(bed)
-            sl = s.get("slots") or {}
-            for a in sl.get("anomaly") or []:
-                b["said"].append({"id": "d%d-a%d" % (bed, len(b["said"])), "at": "",
-                                  "kind": "在交", "text": _clean(a), "who": s.get("by") or ""})
-            if _clean(sl.get("todo")):
-                b["said"].append({"id": "d%d-t" % bed, "at": "", "kind": "要你跟",
-                                  "text": _clean(sl.get("todo")), "who": s.get("by") or ""})
+            # 长期档案不按天归档：它一直在，哪个白天都该看得到
+            at(bed)["facts"].append({"id": "f:%s" % (f.get("id") if f.get("id") is not None else ""),
+                                     "at": _clean(f.get("when")), "kind": "档案",
+                                     "text": _clean(f.get("text")),
+                                     "who": _clean(f.get("src"))})
+
+        if not past:
+            for key, s in (S.get("sessions") or {}).items():
+                bed = st.bed_num((s.get("slots") or {}).get("bed")) or (int(key) if str(key).isdigit() else None)
+                if not bed or not s.get("draft"):
+                    continue
+                b = at(bed)
+                sl = s.get("slots") or {}
+                for a in sl.get("anomaly") or []:
+                    b["said"].append({"id": "d%d-a%d" % (bed, len(b["said"])), "at": "",
+                                      "kind": "在交", "text": _clean(a), "who": s.get("by") or ""})
+                if _clean(sl.get("todo")):
+                    b["said"].append({"id": "d%d-t" % bed, "at": "", "kind": "要你跟",
+                                      "text": _clean(sl.get("todo")), "who": s.get("by") or ""})
 
         del names, tags
         return box
@@ -180,6 +196,12 @@ def _rule_bed(m):
     for n in hot[:1]:
         if len(points) < 7:
             points.append({"k": n["kind"], "t": n["text"], "refs": [_ref(n)]})
+    # 平常的护理记录（吃饭、体征、观察）也要露出来：
+    # 只说「呼救」会把「今天只吃了半个馒头」这种最该交接的话丢掉。
+    plain = [n for n in m["notes"] if n not in hot]
+    for n in plain[:2]:
+        if len(points) < 7:
+            points.append({"k": n["kind"], "t": n["text"], "refs": [_ref(n)]})
     for f in m["facts"][:1]:
         if len(points) < 7:
             points.append({"k": "长期", "t": f["text"], "refs": [_ref(f)]})
@@ -198,15 +220,28 @@ def _rule_bed(m):
             "empty": not (m["said"] or m["notes"] or m["open"] or m["handover"])}
 
 
-def summary(beds=None):
-    """交接摘要。规则稿为主；有模型时只让它把句子顺一遍，结论仍是同一批。"""
+def summary(beds=None, day=None):
+    """交接摘要。规则稿为主；有模型时只让它把句子顺一遍，结论仍是同一批。
+
+    day 传 ISO 日期就总结那一天（日历点进去用）；不传就是今天。
+    """
     st = _st()
-    mat = _material()
+    day = day or st.day_key()
+    mat = _material(day)
     order = sorted(beds if beds else [b for b in mat if mat[b]["said"] or mat[b]["notes"]
                                       or mat[b]["open"] or mat[b]["handover"]])
     rows = [_rule_bed(mat[b]) for b in order]
-    shift = st.shift_info()
-    out = {"day": st.day_key(), "shift": {"name": shift.get("name"), "handoverTo": shift.get("handoverTo")},
+    if day == st.day_key():
+        shift = st.shift_info()
+        shift_bits = {"name": shift.get("name"), "handoverTo": shift.get("handoverTo")}
+    else:
+        # 过去的日子没有「当前班次」可借，能用的只有那天交接单上写着的班次
+        names = {r.get("bed"): r.get("name") for r in st.residents()}
+        first = next((mat[b]["handover"] for b in order if mat[b]["handover"]), None)
+        shift_bits = {"name": ((first or {}).get("shift") or {}).get("name") or "",
+                      "handoverTo": ((first or {}).get("shift") or {}).get("handoverTo") or ""}
+        del names
+    out = {"day": day, "shift": shift_bits,
            "engine": "rule", "beds": rows,
            "totals": {"beds": len(rows), "open": sum(r["openCount"] for r in rows),
                       "said": sum(len(mat[b]["said"]) for b in order),

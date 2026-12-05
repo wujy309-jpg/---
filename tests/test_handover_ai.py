@@ -109,6 +109,21 @@ class HandoverAiTest(unittest.TestCase):
         got = handover_ai.ask("3 床要盯什么")
         self.assertEqual(got["engine"], "rule")
 
+    def test_plain_care_note_shows_up_in_summary(self):
+        """护理员随手记的一条（吃饭、体征）不能被摘要吞掉。
+
+        这是真出过的问题：只把呼救类记录搬进摘要，「今天只吃了半个馒头」
+        这种最该交接的话反而看不到。
+        """
+        state.apply("nurse", self.who, "nurse.record",
+                    {"bed": 5, "text": "五床刘秀英今天早饭只吃了半个馒头，问她说不饿"})
+        got = handover_ai.summary()
+        row = [r for r in got["beds"] if r["bed"] == 5]
+        self.assertTrue(row, "记了护理记录，摘要里就该有这个人")
+        texts = " ".join(p["t"] for p in row[0]["points"])
+        self.assertIn("半个馒头", texts)
+        self.assertNotEqual(row[0]["points"][0]["k"], "空")
+
 
 if __name__ == "__main__":
     unittest.main()

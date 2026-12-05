@@ -17,6 +17,7 @@
 """
 import json
 import os
+import re
 import secrets
 import socket
 import ssl
@@ -24,6 +25,7 @@ import sys
 import threading
 import time
 import traceback
+from datetime import datetime
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
@@ -377,9 +379,26 @@ class Handler(BaseHTTPRequestHandler):
                 beds = [int(b) for b in (q.get("beds") or [""])[0].split(",") if b.strip().isdigit()]
             except (TypeError, ValueError):
                 beds = []
-            data = handover_ai.summary(beds=beds or None)
+            day = _day_arg(q.get("date"))
+            data = handover_ai.summary(beds=beds or None, day=day)
             return self._json(200, {"ok": True, "ai": data,
                                     "role": who["role"], "name": who["name"]})
+        if path == "/api/day":
+            # 日历点进去的那一页：那天谁记了什么 + 助手整理过的一段
+            who = self._require(("nurse", "relief", "admin"))
+            day = _day_arg(q.get("date")) or state.day_key()
+            with state.LOCK:
+                records = state.day_records(day)
+            ai = handover_ai.summary(day=day)
+            return self._json(200, {"ok": True, "day": day, "records": records, "ai": ai})
+        if path == "/api/calendar":
+            who = self._require(("nurse", "relief", "admin"))
+            month = (q.get("month") or [""])[0].strip()[:7]
+            if not _RE_MONTH.match(month or ""):
+                month = state.day_key()[:7]
+            with state.LOCK:
+                days = state.calendar_counts(month)
+            return self._json(200, {"ok": True, "month": month, "days": days})
         if path == "/api/wait":
             who = self._require()
             try:
@@ -797,6 +816,23 @@ def _refresh_roster():
                               org.contacts(inst["id"]))
         memory.save(state.STATE)
     state.bump_rev()
+
+
+_RE_DAY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_RE_MONTH = re.compile(r"^\d{4}-\d{2}$")
+
+
+def _day_arg(raw):
+    """日历传上来的日期。不合法就当没传，绝不用它去猜。"""
+    value = (raw[0] if isinstance(raw, list) else raw) or ""
+    value = value.strip()[:10]
+    if not _RE_DAY.match(value):
+        return ""
+    try:
+        datetime.strptime(value, "%Y-%m-%d")
+    except ValueError:
+        return ""
+    return value
 
 
 def _lan_ips():

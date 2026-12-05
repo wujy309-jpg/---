@@ -1034,3 +1034,282 @@
   .n-sec-h .n-sub { margin-left: 0; flex: 1 1 100%; text-align: left; order: 3; font-size: 12px; }
   .n-sec-h .btn { margin-left: auto; flex: none; padding: 5px 10px; font-size: 12.5px; white-space: nowrap; }
 }
+
+/* ───────── 三栏工作台：左边日历 / 花名册 / 主界面，右边是内容 ───────── */
+.n-shell {
+  display: grid;
+  width: 100%;
+  grid-template-columns: 276px minmax(0, 1fr);
+  gap: 16px;
+  padding: 14px 18px 26px;
+  align-items: start;
+  max-width: 1240px;
+  margin: 0 auto;
+}
+.n-side { display: grid; gap: 12px; position: sticky; top: 14px; }
+
+.n-card {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  min-width: 0;
+}
+.n-card-h {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--line-2);
+  font-size: 14px;
+}
+.n-card-body { padding: 10px 12px 12px; }
+.n-card-btn {
+  display: grid;
+  gap: 2px;
+  width: 100%;
+  text-align: left;
+  padding: 11px 13px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  transition: border-color .15s ease, background .15s ease;
+}
+.n-card-btn:hover { border-color: var(--clay); }
+.n-card-on { border-color: var(--clay); background: var(--clay-soft); }
+.n-card-t { font-size: 15px; font-weight: 600; letter-spacing: .02em; }
+.n-card-s { font-size: 12.5px; color: var(--muted); }
+
+/* 日历 */
+.n-cal .n-card-h { justify-content: space-between; }
+.n-cal-nav {
+  width: 28px; height: 28px;
+  border: 1px solid var(--line);
+  background: var(--paper-2);
+  border-radius: var(--radius-sm);
+  color: var(--ink-2);
+  font-size: 16px; line-height: 1;
+  padding: 0;
+}
+.n-cal-nav:hover { border-color: var(--clay); color: var(--clay-deep); }
+.n-cal-week, .n-cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); }
+.n-cal-week { padding: 8px 10px 2px; }
+.n-cal-week span { text-align: center; font-size: 11px; color: var(--faint); }
+.n-cal-grid { padding: 0 8px 6px; gap: 2px; }
+.n-cal-d {
+  position: relative;
+  aspect-ratio: 1 / 1;
+  border: 0;
+  background: none;
+  border-radius: 9px;
+  color: var(--ink-2);
+  font-size: 13.5px;
+  font-variant-numeric: tabular-nums;
+  display: grid;
+  place-items: center;
+  padding: 0;
+}
+.n-cal-d:hover { background: var(--paper-2); }
+.n-cal-out { color: var(--faint); opacity: .45; }
+.n-cal-today { box-shadow: inset 0 0 0 1px var(--clay); }
+.n-cal-on { background: var(--clay); color: #fff; font-weight: 600; box-shadow: none; }
+.n-cal-on .n-cal-dot { background: #fff; }
+.n-cal-dot {
+  position: absolute; bottom: 5px;
+  width: 4px; height: 4px; border-radius: 50%;
+  background: var(--clay);
+}
+.n-cal-foot { padding: 0 12px 10px; font-size: 11.5px; color: var(--faint); }
+
+/* 右栏 */
+.n-main { min-width: 0; display: grid; gap: 12px; }
+.n-pane { display: grid; gap: 12px; min-width: 0; }
+.n-pane-h { display: flex; align-items: baseline; gap: 10px; min-height: 28px; }
+.n-pane-h h2 { margin: 0; font-size: 19px; letter-spacing: .02em; }
+.n-pane-h .n-sub { font-size: 12.5px; color: var(--muted); }
+.n-link {
+  margin-left: auto; border: 0; background: none;
+  color: var(--blue); font-size: 13px; padding: 0;
+}
+
+.n-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.n-stat {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 10px 12px;
+}
+.n-stat b { display: block; font-size: 22px; line-height: 1.15; font-variant-numeric: tabular-nums; }
+.n-stat span { font-size: 12px; color: var(--muted); }
+
+.n-queue { display: grid; gap: 6px; }
+.n-queue-t { font-size: 12px; color: var(--muted); letter-spacing: .06em; }
+.n-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.n-chips .n-chip b { margin-right: 4px; }
+
+/* 花名册 */
+.n-search { display: flex; gap: 8px; }
+.n-search input {
+  flex: 1; min-width: 0;
+  padding: 9px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--card);
+  font-size: 15px;
+}
+.n-search input:focus { outline: 2px solid var(--clay-soft); border-color: var(--clay); }
+.n-search-x {
+  flex: none;
+  border: 1px solid var(--line);
+  background: var(--paper-2);
+  border-radius: 10px;
+  padding: 0 12px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.n-people { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.n-person {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 54px minmax(0, 1fr) auto;
+  grid-template-areas: "bed name st" "bed meta st";
+  align-items: center;
+  column-gap: 10px;
+  padding: 10px 12px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  text-align: left;
+}
+.n-person:hover { border-color: var(--clay); }
+.n-person-bed { grid-area: bed; font-size: 13.5px; font-weight: 600; color: var(--clay-deep); }
+.n-person-name { grid-area: name; font-size: 16px; font-weight: 600; }
+.n-person-meta { grid-area: meta; font-size: 12.5px; color: var(--muted); }
+.n-person-st { grid-area: st; font-size: 12px; color: var(--muted); white-space: nowrap; }
+.n-st-ok { color: var(--green); }
+.n-empty { margin: 0; padding: 16px 2px; font-size: 14px; line-height: 1.7; color: var(--muted); }
+
+/* 某一天的记录 */
+.n-day-ai { display: grid; gap: 10px; }
+.n-day-ai-h { display: flex; align-items: baseline; gap: 8px; }
+.n-day-bed, .n-day-rec { padding: 10px 12px 12px; display: grid; gap: 6px; }
+.n-day-bed .n-card-h, .n-day-rec .n-card-h { padding: 0; border: 0; min-height: 0; }
+.n-badge-hot {
+  font-style: normal;
+  font-size: 11.5px;
+  color: var(--red);
+  background: var(--red-s);
+  border-radius: 999px;
+  padding: 1px 8px;
+  margin-left: 4px;
+  white-space: nowrap;
+}
+.n-recs { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.n-recs li {
+  display: grid;
+  grid-template-columns: 44px 50px minmax(0, 1fr) auto;
+  gap: 8px;
+  font-size: 13.5px;
+  line-height: 1.5;
+  padding-top: 6px;
+  border-top: 1px dashed var(--line-2);
+}
+.n-recs li:first-child { border-top: 0; padding-top: 0; }
+.n-rec-t { color: var(--faint); font-variant-numeric: tabular-nums; }
+.n-rec-k { color: var(--clay-deep); font-size: 12.5px; }
+.n-rec-w { color: var(--faint); font-size: 12px; }
+
+/* 主界面底下的输入栏 */
+.n-rdock-wrap { position: static; padding-top: 2px; }
+.n-rdock {
+  display: grid;
+  gap: 8px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 10px 12px 12px;
+  box-shadow: var(--shadow);
+}
+.n-rdock-pick {
+  display: flex; gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding-bottom: 2px;
+}
+.n-rdock-pick::-webkit-scrollbar { display: none; }
+.n-rpick {
+  flex: none;
+  border: 1px solid var(--line);
+  background: var(--paper-2);
+  border-radius: 999px;
+  padding: 4px 10px;
+  font-size: 12.5px;
+  color: var(--ink-2);
+}
+.n-rpick.n-on { border-color: var(--clay); background: var(--clay); color: #fff; }
+.n-rdock-row { display: flex; gap: 8px; align-items: flex-end; }
+.n-rdock-row textarea {
+  flex: 1; min-width: 0;
+  resize: none;
+  padding: 9px 11px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--paper);
+  font-size: 15px;
+  line-height: 1.5;
+}
+.n-rsend {
+  flex: none;
+  height: 44px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--clay);
+  color: #fff;
+  font-size: 15px;
+}
+.n-rsend:disabled { opacity: .6; }
+.n-collect { list-style: none; margin: 0 0 6px; padding: 0; display: grid; gap: 6px; font-size: 14.5px; }
+.n-collect-k { color: var(--clay-deep); font-size: 12px; margin-right: 6px; }
+.n-collect-note { margin: 0; font-size: 12.5px; color: var(--muted); line-height: 1.65; }
+
+@media (max-width: 820px) {
+  .n-shell { grid-template-columns: minmax(0, 1fr); gap: 10px; padding: 10px 12px 20px; }
+  .n-side { position: static; gap: 8px; }
+  /* 手机上一屏放不下 42 格的正方形；压成 34px 高，日历只剩两百来像素 */
+  .n-cal-grid { padding: 0 10px 6px; }
+  .n-cal-d { aspect-ratio: auto; height: 34px; border-radius: 8px; font-size: 13px; }
+  .n-cal-dot { bottom: 3px; }
+  .n-cal-foot { display: none; }
+  .n-pane-h h2 { font-size: 17px; }
+  .n-stat b { font-size: 19px; }
+  .n-rdock-row textarea { font-size: 16px; }
+  .n-recs li { grid-template-columns: 42px 46px minmax(0, 1fr); }
+  .n-rec-w { display: none; }
+}
+
+/* 日历在手机上默认收起：一屏放不下 42 格，先露出月份，点「展开」再看日子。
+   桌面不用收，所以按钮只在窄屏出现。 */
+.n-cal-toggle { display: none; }
+.n-cal .n-card-h { justify-content: flex-start; }
+.n-cal .n-card-h b { flex: 1; text-align: center; }
+
+@media (max-width: 820px) {
+  .n-cal-toggle {
+    display: inline-flex;
+    align-items: center;
+    border: 0;
+    background: none;
+    color: var(--blue);
+    font-size: 12.5px;
+    padding: 2px 4px;
+  }
+  .n-cal:not(.n-cal-open) .n-cal-week,
+  .n-cal:not(.n-cal-open) .n-cal-grid,
+  .n-cal:not(.n-cal-open) .n-cal-foot { display: none; }
+  .n-cal:not(.n-cal-open) .n-card-h { border-bottom: 0; padding-bottom: 9px; }
+  /* 输入栏跟着内容走，不吸底：手机键盘弹起时吸底会挡住输入框 */
+  .n-rdock-wrap { position: static; padding-top: 2px; }
+}
+
+/* 摘要里标签和正文并排：正文允许收缩，别把标签挤到单独一行 */
+.n-ai-points li > .n-ai-t { flex: 1 1 0%; min-width: 0; }

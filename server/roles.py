@@ -25,7 +25,8 @@ ROLE_LABEL = {
 
 # 每个角色能调用哪些临床动作。不在表里的一律 403。
 ALLOWED = {
-    "nurse": {"nurse.say", "nurse.skip", "nurse.next", "nurse.edit", "nurse.note", "open.close"},
+    "nurse": {"nurse.say", "nurse.skip", "nurse.next", "nurse.edit", "nurse.note",
+              "nurse.record", "open.close"},
     "relief": {"relief.ask", "nurse.confirm", "open.close"},
     "elder": {"elder.say", "elder.call"},
     "family": {"family.change", "family.open", "family.undo", "family.resolve"},

@@ -98,7 +98,7 @@ def _migrate(conn):
     add("open_items", (("kind", "TEXT"), ("resolution", "TEXT"), ("closed_at", "TEXT"),
                        ("last_at", "TEXT"), ("closed_label", "TEXT"), ("by_id", "TEXT")))
     add("audit", (("at", "TEXT"), ("by_id", "TEXT")))
-    add("events", (("at", "TEXT"),))
+    add("events", (("at", "TEXT"), ("bed", "INTEGER")))
     add("pending", (("at", "TEXT"),))
 
 
@@ -136,8 +136,8 @@ def save(state):
              for f in state["facts"]],
         )
         conn.executemany(
-            "INSERT INTO events(t,at,type,text,tag) VALUES(?,?,?,?,?)",
-            [(e.get("t"), e.get("at"), e.get("type"), e.get("text"), e.get("tag"))
+            "INSERT INTO events(t,at,type,text,tag,bed) VALUES(?,?,?,?,?,?)",
+            [(e.get("t"), e.get("at"), e.get("type"), e.get("text"), e.get("tag"), e.get("bed"))
              for e in state["events"]],
         )
         conn.executemany(
@@ -183,7 +183,8 @@ def load():
              "src": r["src"], "when": r["when_at"], "badge": r["badge"], "changed": bool(r["changed"])}
             for r in conn.execute("SELECT * FROM facts ORDER BY rowid")]
         state["events"] = [
-            {"t": r["t"], "at": r["at"], "type": r["type"], "text": r["text"], "tag": r["tag"]}
+            {"t": r["t"], "at": r["at"], "type": r["type"], "text": r["text"], "tag": r["tag"],
+             "bed": r["bed"]}
             for r in conn.execute("SELECT * FROM events ORDER BY seq")]
         state["pending"] = [
             {"t": r["t"], "at": r["at"], "text": r["text"], "who": r["who"],
