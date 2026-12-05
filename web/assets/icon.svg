@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="接班">
+  <rect width="512" height="512" rx="112" fill="#2E251D"/>
+  <text x="256" y="330" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, sans-serif"
+        font-size="248" font-weight="700" fill="#FBF6EC">接</text>
+  <rect x="150" y="382" width="212" height="18" rx="9" fill="#9E5B37"/>
+</svg>

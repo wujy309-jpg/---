@@ -151,3 +151,11 @@ async function boot() {
 
 window.addEventListener("popstate", () => { boot(); });
 boot();
+
+/* 装到桌面 + 断网也有壳。只在安全上下文（https / localhost）里注册，
+   局域网 http 打开时浏览器本来就不给 Service Worker，静默跳过即可。 */
+if ("serviceWorker" in navigator && window.isSecureContext) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("/sw.js").catch(() => { /* 演示环境不装也不影响用 */ });
+  });
+}

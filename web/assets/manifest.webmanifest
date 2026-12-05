@@ -1,0 +1,14 @@
+{
+  "name": "接班 · 护理交班",
+  "short_name": "接班",
+  "start_url": "/nurse",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#F4EEE5",
+  "theme_color": "#2A231D",
+  "lang": "zh-CN",
+  "icons": [
+    { "src": "/assets/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}

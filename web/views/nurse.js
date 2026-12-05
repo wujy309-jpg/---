@@ -340,7 +340,7 @@ function micLabel(ui) {
 }
 
 function micNote(ui) {
-  if (!Rec.supported) return "这个浏览器不能录音，请用下方键盘输入。";
+  if (!Rec.supported) return Rec.why + " 先用下方键盘输入。";
   if (ui.asrOff) {
     const reason = ui.asrNote || "语音未配置";
     return /键盘/.test(reason) ? reason : reason + "；请用键盘输入。";

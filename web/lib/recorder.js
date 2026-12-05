@@ -1,7 +1,14 @@
 /** 录音。浏览器只负责采音上传，识别在服务端做——
    这样录音可以在本机就结束（whisper 本地跑），也符合「语音不出院」。 */
 export const Rec = (function () {
-  const supported = !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.MediaRecorder);
+  /* 手机浏览器只在安全上下文里给麦克风：http://192.168.x.x 打开时
+     navigator.mediaDevices 直接是 undefined。这时说「不支持录音」是错怪浏览器，
+     要说清楚是协议的问题，否则现场会以为麦克风坏了。 */
+  const insecure = !window.isSecureContext && location.protocol !== 'file:';
+  const why = insecure
+    ? '这个页面是 http 打开的，浏览器不给麦克风。换成 https 地址打开就能按住说话。'
+    : '这个浏览器不支持录音';
+  const supported = !insecure && !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.MediaRecorder);
   let rec = null, chunks = [], stream = null;
 
   function pickMime() {
@@ -10,7 +17,7 @@ export const Rec = (function () {
   }
 
   async function start() {
-    if (!supported) throw new Error('这个浏览器不支持录音');
+    if (!supported) throw new Error(why);
     stream = await navigator.mediaDevices.getUserMedia({
       audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true }
     });
@@ -73,5 +80,5 @@ export const Rec = (function () {
     el.addEventListener('mouseleave', end);
   }
 
-  return { supported, start, stop, upload, hold };
+  return { supported, why, start, stop, upload, hold };
 })();

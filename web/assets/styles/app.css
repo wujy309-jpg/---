@@ -254,3 +254,16 @@ table.tbl .num { font-variant-numeric: tabular-nums; }
 }
 @keyframes spin { to { transform: rotate(360deg) } }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+
+/* ── 手机顶栏：一行放下「接班 / 交班 / 时间 / 人 / 退出」 ──
+   390px 下原来的 18px 间距 + 20px 字号会把「接班」挤成竖排，机构简称也得收起来。 */
+@media (max-width: 560px) {
+  .topbar { gap: 8px; padding: 0 12px; min-height: 52px; }
+  .topbar .brand { font-size: 19px; letter-spacing: 1px; white-space: nowrap; gap: 0; flex: none; }
+  .topbar .brand small { display: none; }
+  .topbar .nav a { font-size: 13px; padding: 5px 9px; }
+  .topbar .clock { font-size: 12px; padding: 3px 7px; }
+  .topbar .who { font-size: 11px; line-height: 1.2; white-space: nowrap; }
+  .topbar .who b { font-size: 12.5px; }
+  .topbar .tbtn { padding: 4px 9px; font-size: 12px; flex: none; }
+}

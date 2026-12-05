@@ -18,6 +18,8 @@
 import json
 import os
 import secrets
+import socket
+import ssl
 import sys
 import threading
 import time
@@ -265,6 +267,10 @@ class Handler(BaseHTTPRequestHandler):
     def _static(self, path):
         if path == "/favicon.svg":
             full = os.path.join(WEB, "assets", "favicon.svg")
+        elif path in ("/sw.js", "/manifest.webmanifest"):
+            # Service Worker 必须在根作用域，manifest 也要从根引用，单独放行这两个小文件。
+            name = "sw.js" if path == "/sw.js" else os.path.join("assets", "manifest.webmanifest")
+            full = os.path.normpath(os.path.join(WEB, name))
         elif path == "/app.js" or path.startswith(("/lib/", "/views/")):
             full = os.path.normpath(os.path.join(WEB, path.lstrip("/")))
             if not (full.startswith(os.path.join(WEB, "lib") + os.sep)
@@ -323,7 +329,7 @@ class Handler(BaseHTTPRequestHandler):
             if path in PAGES or path in ("/index.html",):
                 return self._page()
             if (path.startswith(("/assets/", "/lib/", "/views/")) or path == "/favicon.svg"
-                    or path == "/app.js"):
+                    or path == "/app.js" or path in ("/sw.js", "/manifest.webmanifest")):
                 return self._static(path)
             return self._send(404, "404")
         except ApiError as exc:
@@ -751,6 +757,27 @@ def _refresh_roster():
     state.bump_rev()
 
 
+def _lan_ips():
+    """本机局域网地址：启动时直接打出来，省得现场翻 ipconfig。"""
+    ips = []
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            ip = info[4][0]
+            if not ip.startswith("127.") and ip not in ips:
+                ips.append(ip)
+    except OSError:
+        pass
+    if not ips:
+        try:
+            probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            probe.connect(("8.8.8.8", 80))
+            ips.append(probe.getsockname()[0])
+            probe.close()
+        except OSError:
+            pass
+    return ips
+
+
 def main():
     org.init()
     auth.init()
@@ -760,8 +787,20 @@ def main():
                org.contacts(inst["id"]) if inst else {})
     outbox.start()
     srv = ThreadingHTTPServer((config.HOST, PORT), Handler)
-    log.info("server.start", host=config.HOST, port=PORT, config=config.describe())
-    sys.stderr.write("\n接班  →  http://%s:%d/\n" % (config.HOST, PORT))
+    tls = bool(config.TLS_CERT and config.TLS_KEY)
+    if tls:
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx.load_cert_chain(config.TLS_CERT, config.TLS_KEY)
+        srv.socket = ctx.wrap_socket(srv.socket, server_side=True)
+    scheme = "https" if tls else "http"
+    log.info("server.start", host=config.HOST, port=PORT, tls=tls, config=config.describe())
+    sys.stderr.write("\n接班  →  %s://%s:%d/\n" % (scheme, config.HOST, PORT))
+    if config.HOST in ("0.0.0.0", ""):
+        for ip in _lan_ips():
+            sys.stderr.write("        手机/平板：%s://%s:%d/\n" % (scheme, ip, PORT))
+        if not tls:
+            sys.stderr.write("  注意：http 下手机浏览器会禁用麦克风。"
+                             "先用 python server/devcert.py 生成证书，再带 TLS_CERT/TLS_KEY 启动。\n")
     if not inst:
         sys.stderr.write("首次启动：打开首页完成机构初始化。\n\n")
     try:

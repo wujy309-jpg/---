@@ -48,6 +48,11 @@ def _first(*names):
 HOST = env("HOST", "127.0.0.1")
 PORT = int_env("PORT", 8430)
 LOG_MODE = env("JB_LOG").strip().lower()      # json | text | off，留空 = 按是否 TTY 决定
+# 局域网联调才用：手机浏览器只在安全上下文（https 或 localhost）里给麦克风。
+# 两个都填才生效；证书由 server/devcert.py 生成，装到手机上信任一次即可。
+# 正式部署应当由 nginx/caddy 终止 TLS，这两项留空。
+TLS_CERT = env("TLS_CERT")
+TLS_KEY = env("TLS_KEY")
 
 # ── 会话与 Cookie ──
 # 员工登录 8 小时；床边 kiosk 一年（设备是资产，不是一次登录）；家属 30 天。
@@ -104,5 +109,6 @@ def describe():
         "asrKey": bool(ASR_KEY),
         "db": JB_DB or os.path.join(ROOT, "data", "memory.db"),
         "cookieSecure": COOKIE_SECURE,
+        "tls": bool(TLS_CERT and TLS_KEY),
         "sessionTtl": SESSION_TTL,
     }

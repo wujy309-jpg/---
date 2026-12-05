@@ -96,6 +96,7 @@ DEMO_MODE=1 ./start.sh          # 登录页出现「演示账号」，点一下�
 | 路径 | 是什么 |
 |---|---|
 | `server/` | HTTP、身份、机构名册、领域状态机、SQLite、语音、发件箱 |
+| `server/devcert.py` | 生成局域网自签证书（手机录音要 https），只在联调时用 |
 | `web/` | **唯一前端工程**：壳、登录、四个视图、共享组件与样式 |
 | `tests/` | 领域/多住民/时钟/通知/发件箱/身份/名册/架构约束 |
 | `scripts/e2e.py` | 端到端冒烟，真实起服务 |
@@ -203,6 +204,37 @@ web/
 | `OUTBOX_CHANNEL` | `console` | `console`（只记录）/ `webhook` |
 | `OUTBOX_WEBHOOK` / `OUTBOX_WEBHOOK_TOKEN` | 空 | 短信/服务号中转 |
 | `JB_LOG` | 按是否 TTY | `json / text / off` |
+| `TLS_CERT` / `TLS_KEY` | 空 | 局域网联调：两个都填才启用 HTTPS（手机录音必须）。正式部署交给 nginx/caddy |
+
+---
+
+## 手机 / 平板（现场用它演）
+
+手机浏览器**只在安全上下文里给麦克风**：用 `http://192.168.x.x:8430` 打开时
+`navigator.mediaDevices` 直接是 `undefined`，页面会提示「换成 https 地址打开」。
+要让手机能按住说话，按下面三步走一次：
+
+```powershell
+# 1) 生成自签证书（自动带上本机局域网 IP，换场地再跑一次）
+python server/devcert.py
+
+# 2) 带 TLS 起服务
+$env:HOST='0.0.0.0'; $env:PORT='8430'; $env:DEMO_MODE='1'
+$env:TLS_CERT='data/tls/server.crt'; $env:TLS_KEY='data/tls/server.key'
+python server/app.py
+# 启动横幅会打出 https://<局域网IP>:8430/，手机直接输这个地址
+
+# 3) 把 data/tls/ca.crt 发到手机装成 CA 证书（不然每次都要点「继续访问」）
+#    Android：设置 → 安全 → 加密与凭据 → 安装证书 → CA 证书
+#    iOS：装完再到「设置 → 通用 → 关于本机 → 证书信任设置」里打开
+```
+
+- 能装到桌面：`/manifest.webmanifest` + `/sw.js` 提供 PWA 外壳缓存；接口一律不缓存，
+  断网时打开只会看到外壳，不会给你看一份旧的交接单。
+- 断点：≤900px 走单列（顶栏一行放下品牌/班次/时间/人/退出），620–900 为平板竖屏，
+  ≤620 为手机；≥981px 是病房里那台 1024×768 的三栏布局。
+- 电脑上演示更省事：`https://127.0.0.1:8430/`，localhost 本身就是安全上下文，
+  不用装证书也能录音。
 
 ---
 
