@@ -7,14 +7,16 @@ import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.net.Uri;
-import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.text.InputType;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.webkit.WebResourceResponse;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
@@ -22,6 +24,7 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -50,6 +53,13 @@ public class MainActivity extends Activity {
     private WebView web;
     private String server = "";
     private SharedPreferences prefs;
+
+    // 打开页面时先给一句「正在连接」，超时就把设置页顶上来。
+    // 没有这两样，连不上时用户看到的就是一块白屏——分不清是在加载、还是已经死了。
+    private TextView status;
+    private final Handler ui = new Handler(Looper.getMainLooper());
+    private boolean pageDone = false;
+    private static final int CONNECT_TIMEOUT_MS = 15000;
 
     @Override
     protected void onCreate(Bundle saved) {
@@ -165,10 +175,29 @@ public class MainActivity extends Activity {
             root.addView(cancel);
         }
 
+        // 底部写清版本与当前地址：出问题时让用户能念出来，不用猜自己装的是哪一版。
+        TextView ver = new TextView(this);
+        ver.setText("版本 " + versionName() + " · "
+                + (server.isEmpty() ? "还没有服务器地址" : server));
+        ver.setTextSize(12);
+        ver.setTextColor(Color.parseColor("#B0A695"));
+        ver.setPadding(0, dp(28), 0, 0);
+        root.addView(ver);
+
         setContentView(root);
     }
 
+    private String versionName() {
+        try {
+            return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        } catch (Exception exc) {
+            return "?";
+        }
+    }
+
     private void openFamily() {
+        pageDone = false;
+        ui.removeCallbacks(connectWatchdog);
         web = new WebView(this);
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
@@ -194,9 +223,34 @@ public class MainActivity extends Activity {
             }
 
             @Override
+            public void onPageFinished(WebView view, String url) {
+                pageDone = true;
+                ui.removeCallbacks(connectWatchdog);
+                if (status != null) {
+                    status.setVisibility(View.GONE);
+                }
+            }
+
+            @Override
             public void onReceivedError(WebView view, WebResourceRequest req, WebResourceError err) {
                 if (req != null && req.isForMainFrame()) {
-                    showSetup("连不上 " + server + "。\n确认那台电脑上服务开着、手机和它在同一个 Wi-Fi。", true);
+                    ui.removeCallbacks(connectWatchdog);
+                    String why = (err == null || err.getDescription() == null)
+                            ? "" : ("（" + err.getDescription() + "）");
+                    showSetup("连不上 " + server + why
+                            + "\n确认服务开着、这台手机能打开同一个地址。", true);
+                }
+            }
+
+            @Override
+            public void onReceivedHttpError(WebView view, WebResourceRequest req,
+                                            WebResourceResponse resp) {
+                // 4xx/5xx 时 WebView 默认还是白屏，这里把它变成一句话。
+                if (req != null && req.isForMainFrame()) {
+                    ui.removeCallbacks(connectWatchdog);
+                    int code = resp == null ? 0 : resp.getStatusCode();
+                    showSetup("服务器回了一个 " + code + "。\n" + server
+                            + " 这个地址可能不是接班的服务，点『换服务器』核对一下。", true);
                 }
             }
         });
@@ -204,9 +258,35 @@ public class MainActivity extends Activity {
         // 便利：接上电脑时可以用 chrome://inspect 调这个 WebView
         WebView.setWebContentsDebuggingEnabled(true);
 
-        setContentView(web);
+        // WebView 之上压一行状态字：加载中看得见，连不上 15 秒后直接给设置页。
+        FrameLayout shell = new FrameLayout(this);
+        shell.addView(web, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        status = new TextView(this);
+        status.setText("正在连接 " + server + " …");
+        status.setTextSize(15);
+        status.setTextColor(Color.parseColor("#6F6558"));
+        status.setPadding(dp(24), dp(56), dp(24), dp(24));
+        shell.addView(status, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        setContentView(shell);
         web.loadUrl(server + FAMILY_PATH);
+        ui.postDelayed(connectWatchdog, CONNECT_TIMEOUT_MS);
     }
+
+    /** 15 秒还没收到第一页：不再让用户对着白屏猜。 */
+    private final Runnable connectWatchdog = new Runnable() {
+        @Override
+        public void run() {
+            if (pageDone) {
+                return;
+            }
+            showSetup("等了 " + (CONNECT_TIMEOUT_MS / 1000) + " 秒还没打开 " + server
+                    + "。\n要么这台机器连不上它（换个网络试试），要么地址不对（点『换服务器』重填）。", true);
+        }
+    };
 
     @Override
     public boolean onKeyDown(int keyCode, KeyEvent event) {

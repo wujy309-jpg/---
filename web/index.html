@@ -17,5 +17,16 @@
 <div id="app" class="app"><div class="boot">正在打开…</div></div>
 <div id="toasts" class="toasts" aria-live="polite"></div>
 <script type="module" src="/app.js"></script>
+<!-- 老内核（Android WebView < 61）不认 type="module"，不写这段就是一块白屏 -->
+<script nomodule>
+  (function () {
+    var app = document.getElementById("app");
+    if (!app) return;
+    app.textContent = "这台设备的内核太旧，接班跑不起来。请把「Android System WebView」或 Chrome 更新到最新版再打开。";
+    app.style.padding = "48px 24px";
+    app.style.lineHeight = "1.8";
+    app.style.fontSize = "16px";
+  })();
+</script>
 </body>
 </html>
