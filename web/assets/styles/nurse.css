@@ -1788,6 +1788,10 @@
 /* ── 「这个人 · 这一天」：从花名册 / 日历点进来的一页 ── */
 .n-pane-person { display: flex; flex-direction: column; min-height: 0; }
 .n-person-h { flex-wrap: wrap; align-items: baseline; gap: 8px 12px; }
+/* 这一行三段（返回、床号姓名、病名年龄）字号统一，靠粗细区分层级 */
+.n-pane-person .n-back { font-size: 15px; }
+.n-pane-person .n-person-h h2 { font-size: 15.5px; }
+.n-pane-person .n-person-h .n-sub { font-size: 15px; }
 .n-back {
   border: 0; background: none; padding: 0; cursor: pointer;
   color: var(--clay-deep); font: inherit; font-size: 13px;
