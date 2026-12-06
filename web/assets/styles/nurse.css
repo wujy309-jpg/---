@@ -1899,3 +1899,14 @@
 @media (max-width: 820px) {
   .n-person-dock { border-radius: 16px 16px 0 0; }
 }
+
+
+/* 换页：新页面从一侧滑进来一点并淡入。只动 transform / opacity，
+   不进布局、不触发重排，手机上也是整段合成层在跑。 */
+@keyframes n-pane-fwd { from { opacity: 0; transform: translateX(12px); } to { opacity: 1; transform: none; } }
+@keyframes n-pane-back { from { opacity: 0; transform: translateX(-12px); } to { opacity: 1; transform: none; } }
+.n-pane-in { animation: n-pane-fwd .2s cubic-bezier(.22, .7, .24, 1) both; }
+.n-pane-back { animation: n-pane-back .2s cubic-bezier(.22, .7, .24, 1) both; }
+@media (prefers-reduced-motion: reduce) {
+  .n-pane-in, .n-pane-back { animation: none; }
+}

@@ -907,6 +907,7 @@ export function mount(root) {
   let loadError = "";
   let scheduled = false;
   let pendingFocus = "";
+  let lastPaneKey = "";
   let busy = false;
   let actDepth = 0;
   let releaseAttached = false;
@@ -1110,6 +1111,11 @@ export function mount(root) {
     }
   }
 
+  function paneKeyOf(ui) {
+    if (ui.tab === "person") return "person:" + num(ui.person && ui.person.bed);
+    return ui.tab || "home";
+  }
+
   function render() {
     if (disposed) return;
     const view = store.view;
@@ -1139,6 +1145,22 @@ export function mount(root) {
       : true;
 
     root.innerHTML = roleIsRelief() ? reliefView(view, ui) : nurseView(view, ui);
+
+    // 换页时给新页面一点位移+淡入：整块 DOM 是重建的，靠 transform/opacity
+    // 做动画不触发重排，手机上也不掉帧。从单人页退回花名册走反方向。
+    const paneNode = root.querySelector(".n-pane");
+    if (paneNode) {
+      const key = paneKeyOf(ui);
+      if (lastPaneKey && key !== lastPaneKey) {
+        const back = key === "roster" && lastPaneKey.indexOf("person") === 0;
+        const cls = back ? "n-pane-back" : "n-pane-in";
+        paneNode.classList.add(cls);
+        paneNode.addEventListener("animationend", function () {
+          paneNode.classList.remove("n-pane-in", "n-pane-back");
+        }, { once: true });
+      }
+      lastPaneKey = key;
+    }
 
     const dialogNode = root.querySelector("[data-n-dialog]");
     if (dialogNode && stick) dialogNode.scrollTop = dialogNode.scrollHeight;
