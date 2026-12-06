@@ -1399,11 +1399,12 @@ export function mount(root) {
     const tab = ui.tab || "home";
     const pane = tab === "roster" ? rosterPane(view, ui) : (tab === "day" ? dayPane(view, ui) : homePane(view, ui));
     return '<div class="n-view n-view-v2">' +
-      shiftBar(view) + alertStrip(view) +
+      shiftBar(view) +
       '<div class="n-shell' + (ui.sideOff ? " n-side-off" : "") + '">' +
         (ui.sideOff ? "" : sidebar(view, ui)) +
         '<div class="n-main">' +
           (ui.sideOff ? '<button type="button" class="n-side-open" data-n-act="side-fold" title="展开侧栏" aria-label="展开侧栏">工作区</button>' : "") +
+          alertStrip(view) +
           pane +
         "</div>" +
       "</div>" +
