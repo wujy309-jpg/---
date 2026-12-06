@@ -187,7 +187,35 @@ class AdminViewTest(unittest.TestCase):
         self.assertEqual(snap["coverage"]["total"], len(fixture.ROSTER))
         self.assertTrue(snap["confirm"]["by"])
 
+    def test_stale_todays_snapshot_is_not_shown(self):
+        """旧口径写下的「今天」不能拿来跟看板打架。
+
+        跨天换单修好之前写的那一份，里面装着两天前那张单；修好之后看板 0 张、
+        往期说 5 项。这种快照不展示（也不删，下一个动作会按新口径重写它），
+        而不属于今天的存档一概不动——历史是冻结的。
+        """
+        import datetime
+        from domain import clock
+        self.one_shift()
+        today = clock.now().date().isoformat()
+        old = (clock.now() - datetime.timedelta(days=2)).date().isoformat()
+
+        # 手工造一份「旧口径的今天」：今天的 key，里头却是两天前的单
+        stale = dict(self.admin()["archive"][0])
+        stale["handovers"] = [dict(stale["handovers"][0], atISO=old + "T08:56:00+08:00")]
+        state.STATE["archive"] = {today: stale, old: dict(stale, dateKey=old)}
+
+        days = [d["dateKey"] for d in self.admin()["archive"]]
+        self.assertNotIn(today, days, "旧口径的今天不该出现在往期里")
+        self.assertIn(old, days, "过去的那一天照旧冻结展示")
+
+        # 再动一下就按新口径重写今天这一份
+        self.say("四床今天多喝了点水")
+        days = [d["dateKey"] for d in self.admin()["archive"]]
+        self.assertIn(today, days, "重写之后今天这一份要回来")
+
     # ── 7. 「交接项」只数今天说的，长期事实单列 ──
+
     def test_item_count_excludes_long_term_facts(self):
         """4 项里混着 1 条「她叫王老师」——那是档案里带的，不是今天交的班。"""
         self.one_shift()

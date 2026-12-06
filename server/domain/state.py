@@ -2033,11 +2033,36 @@ def archive_day():
     }
 
 
+def _stale_today_snapshot(snap):
+    """今天这一份，是不是旧口径写的。
+
+    存档是动作之后冻结的快照，不重算——这是对的。但「今天」这一份例外：它还
+    在长，每次动作都会被重写。于是有个历史问题：跨天换单修好之前写下的今天
+    这一份，里面装着两天前那张单（count 也是那时候的 5）。修好之后看板说 0、
+    往期说 5，同一屏两个数。
+
+    判断不靠时间戳，靠内容：修好之后今天的账里只有今天的单，所以「今天这一份
+    里出现了不是今天的单」就一定是旧口径写的。这种快照不拿来展示，也不删——
+    下一个动作会把它按新口径重写。
+    """
+    today = _today_key()
+    for h in snap.get("handovers") or []:
+        at = str(h.get("atISO") or "")[:10]
+        if at and at != today:
+            return True
+    return False
+
+
 def archive_list():
     """按日期倒序的存档，今天这一份标「还在长」。"""
     today = day_key()
-    return [dict(s, frozen=(k != today))
-            for k, s in sorted((STATE.get("archive") or {}).items(), reverse=True)]
+    out = []
+    for k, s in sorted((STATE.get("archive") or {}).items(), reverse=True):
+        # 今天这一份如果是旧口径写的，宁可不显示，也不拿它跟看板打架。
+        if k == today and _stale_today_snapshot(s):
+            continue
+        out.append(dict(s, frozen=(k != today)))
+    return out
 
 
 def note_care(bed, text, kind, who):
