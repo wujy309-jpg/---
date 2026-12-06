@@ -1906,6 +1906,7 @@
   .n-meal-k { width: 44px; }
   .n-meal-g input { width: 42px; }
   .n-meal-done { font-size: 12px; }
+}
 
 /* ── 「这个人 · 这一天」：从花名册 / 日历点进来的一页 ── */
 .n-pane-person { display: flex; flex-direction: column; min-height: 0; }
