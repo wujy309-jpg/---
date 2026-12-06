@@ -934,6 +934,7 @@ export function mount(root) {
     micState: "idle",
     asrOff: false,
     asrNote: "",
+    micFor: "",
     holding: false,
     ai: { loading: false, data: null, error: "", ask: null },
     // 左侧三块：日历 / 花名册 / 主界面。tab 决定右边显示哪一块。
@@ -1303,6 +1304,14 @@ export function mount(root) {
         '<textarea name="text" rows="1" data-n-focus="record" data-n-record-bed="' + num(picked || "") +
           '" placeholder="' + esc(who ? "说 " + who.name + " 今天的情况…" : "说点什么…") + '">' +
           esc(ui.recordDraft || "") + "</textarea>" +
+        '<button type="button" class="n-cmic' +
+          (ui.micFor === "composer" && ui.micState === "rec" ? " n-rec" : "") +
+          (ui.micState === "starting" || ui.micState === "busy" ? " n-busy" : "") +
+          '" data-n-cmic aria-label="按住说话，松手转成字" title="按住说话">' +
+          '<svg viewBox="0 0 24 24" aria-hidden="true">' +
+            '<path d="M12 15.2a3.2 3.2 0 0 0 3.2-3.2V6.2a3.2 3.2 0 1 0-6.4 0V12a3.2 3.2 0 0 0 3.2 3.2Z" />' +
+            '<path d="M5.6 11.6a6.4 6.4 0 0 0 12.8 0M12 18.4V21" />' +
+          "</svg></button>" +
         '<button class="n-send" type="submit" aria-label="记下来"' + (ui.collectBusy ? " disabled" : "") +
           '><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 16V4.6M5.4 9.2 10 4.4l4.6 4.8" /></svg></button>' +
       "</form>" +
@@ -1876,6 +1885,11 @@ function receiptStrip(view) {
     }
     const note = root.querySelector("[data-n-micnote]");
     if (note) note.textContent = micNote(ui);
+    const cmic = root.querySelector("[data-n-cmic]");
+    if (cmic) {
+      cmic.classList.toggle("n-rec", ui.micFor === "composer" && ui.micState === "rec");
+      cmic.classList.toggle("n-busy", ui.micState === "starting" || ui.micState === "busy");
+    }
   }
 
   function attachRelease() {
@@ -1918,19 +1932,21 @@ function receiptStrip(view) {
     }, 60000);
   }
 
-  async function beginTalk() {
+  async function beginTalk(forKey) {
+    const target = forKey || "say";
     if (disposed || ui.holding || busy) return;
     if (!Rec.supported) {
-      toast("这个浏览器不能录音，请用键盘输入", "err");
-      focusByKey("say");
+      toast(Rec.why || "这个浏览器不能录音，请用键盘输入", "err");
+      focusByKey(target);
       return;
     }
     if (ui.asrOff) {
       toast(ui.asrNote || "语音未配置，请用键盘输入", "err");
-      focusByKey("say");
+      focusByKey(target);
       return;
     }
     if (ui.micState !== "idle") return;
+    ui.micFor = target;
     ui.holding = true;
     ui.micState = "starting";
     attachRelease();
@@ -1983,8 +1999,15 @@ function receiptStrip(view) {
       const text = await transcribe(blob);
       if (disposed) return;
       ui.micState = "idle";
-      ui.draft = text;
-      pendingFocus = "draft";
+      if (ui.micFor === "composer") {
+        const prev = textOf(ui.recordDraft).trim();
+        ui.recordDraft = prev ? prev + "，" + text : text;
+        pendingFocus = "record";
+      } else {
+        ui.draft = text;
+        pendingFocus = "draft";
+      }
+      ui.micFor = "";
       render();
     } catch (err) {
       if (disposed) return;
@@ -2105,10 +2128,10 @@ function receiptStrip(view) {
   function onKeyDown(ev) {
     const target = ev.target;
     if (!target || !target.closest) return;
-    const mic = target.closest("[data-n-mic]");
+    const mic = target.closest("[data-n-mic], [data-n-cmic]");
     if (mic && (ev.key === " " || ev.key === "Enter")) {
       ev.preventDefault();
-      beginTalk();
+      beginTalk(mic.hasAttribute("data-n-cmic") ? "composer" : "say");
       return;
     }
     if (ev.key === "Escape" && ui.editing >= 0) {
@@ -2132,7 +2155,7 @@ function receiptStrip(view) {
   function onKeyUp(ev) {
     const target = ev.target;
     if (!target || !target.closest) return;
-    const mic = target.closest("[data-n-mic]");
+    const mic = target.closest("[data-n-mic], [data-n-cmic]");
     if (mic && (ev.key === " " || ev.key === "Enter")) {
       ev.preventDefault();
       endTalk();
@@ -2140,11 +2163,11 @@ function receiptStrip(view) {
   }
 
   function onPointerDown(ev) {
-    const mic = ev.target.closest && ev.target.closest("[data-n-mic]");
+    const mic = ev.target.closest && ev.target.closest("[data-n-mic], [data-n-cmic]");
     if (!mic || !root.contains(mic)) return;
     if (ev.pointerType === "mouse" && ev.button !== 0) return;
     ev.preventDefault();
-    beginTalk();
+    beginTalk(mic.hasAttribute("data-n-cmic") ? "composer" : "say");
   }
 
   function onChange(ev) {

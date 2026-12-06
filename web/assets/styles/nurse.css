@@ -1303,6 +1303,30 @@
 .n-send svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
 .n-send:hover { background: var(--clay-deep); }
 .n-send:disabled { opacity: .55; }
+
+/* 输入栏里的麦克风：按住说话，松手把字填进输入框，不自动发出去 */
+.n-cmic {
+  flex: none;
+  width: 40px; height: 40px;
+  display: grid; place-items: center;
+  border: 1px solid var(--line-2);
+  border-radius: 50%;
+  background: var(--paper-2);
+  color: var(--ink-2);
+  touch-action: none;
+}
+.n-cmic svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.n-cmic:hover { border-color: var(--clay); color: var(--clay-deep); }
+.n-cmic.n-rec {
+  background: var(--clay); border-color: var(--clay); color: #FFF6EE;
+  animation: n-mic-pulse 1s ease-in-out infinite;
+}
+.n-cmic.n-busy { opacity: .6; }
+@keyframes n-mic-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(154, 90, 44, .35); }
+  50% { box-shadow: 0 0 0 7px rgba(154, 90, 44, 0); }
+}
+.n-cmic.n-off { opacity: .5; }
 .n-composer-hint { font-size: 12px; color: var(--faint); text-align: center; }
 
 .n-collect { list-style: none; margin: 0 0 6px; padding: 0; display: grid; gap: 6px; font-size: 14.5px; }
