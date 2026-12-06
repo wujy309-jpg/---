@@ -153,11 +153,12 @@ function shiftBar(view) {
   "</section>";
 }
 
-/* 工作区：A1 号楼 2 楼 · A12001–A12015（一层 15 间）。
-   服务端算好给什么就显示什么；没配楼层就不显示，绝不硬编。 */
+/* 工作区：A1 号楼 2 楼 · A12001–A12015。
+   服务端算好给什么就显示什么；没配楼层就不显示，绝不硬编。
+   房间数（一层 15 间）不进这一行——这一行只说「我在哪一片」。 */
 function areaText(area) {
   if (!area) return "";
-  if (area.label) return area.label;
+  if (area.label) return String(area.label).replace(/\s*（[^）]*）\s*$/, "");
   const parts = [];
   if (area.building) parts.push(area.building + " 号楼");
   if (area.floorNo) parts.push(area.floorNo + " 楼");
@@ -165,7 +166,6 @@ function areaText(area) {
   if (area.roomFrom && area.roomTo) {
     line += (line ? " · " : "") + area.roomFrom + "–" + area.roomTo;
   }
-  if (area.rooms) line += "（一层 " + area.rooms + " 间）";
   return line;
 }
 
