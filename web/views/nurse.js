@@ -946,6 +946,8 @@ export function mount(root) {
     roster: { q: "" },
     cal: { month: "", days: {}, loading: false, open: false },
     day: null,
+    // 花名册点进来的一位：哪个人、哪一天、那天的记录与助手整理
+    person: { bed: null, date: null, loading: false, error: "", data: null, busy: false },
   };
 
   async function loadAi(force) {
@@ -1342,6 +1344,140 @@ function receiptStrip(view) {
     "</div>";
   }
 
+  /* 花名册点一位：进「这个人 · 这一天」的页面，不再跳回主界面。 */
+  async function openPerson(bed, date) {
+    const n = num(bed);
+    if (!n) return;
+    ui.tab = "person";
+    ui.cal.open = true;
+    await loadPerson(n, date || ui.person.date || todayIso());
+  }
+
+  async function loadPerson(bed, date) {
+    const day = date || todayIso();
+    ui.person.bed = num(bed);
+    ui.person.date = day;
+    ui.person.loading = true;
+    ui.person.error = "";
+    render();
+    try {
+      const data = await get("/api/person?bed=" + encodeURIComponent(bed) +
+                             "&date=" + encodeURIComponent(day));
+      if (!ui.person || ui.person.bed !== num(bed) || ui.person.date !== day) return;
+      ui.person.loading = false;
+      ui.person.data = data || null;
+    } catch (err) {
+      if (ui.person && ui.person.bed === num(bed) && ui.person.date === day) {
+        ui.person.loading = false;
+        ui.person.error = (err && err.message) || "这一天的记录没读出来";
+      }
+    } finally {
+      render();
+    }
+  }
+
+  /* 在「这个人」的页面上换一天：只换日期，不换人。 */
+  function shiftPersonDay(delta) {
+    if (!ui.person.bed) return;
+    const base = ui.person.date ? new Date(ui.person.date + "T12:00:00") : new Date();
+    base.setDate(base.getDate() + delta);
+    const next = isoOf(base);
+    if (next > todayIso()) return;
+    loadPerson(ui.person.bed, next);
+  }
+
+  async function submitPersonNote(form) {
+    const bed = ui.person.bed;
+    const box = form.querySelector("textarea[name='text']");
+    const text = box ? box.value : "";
+    if (!textOf(text).trim()) {
+      toast("先写一句今天的情况", "err");
+      return;
+    }
+    if (ui.person.busy) return;
+    ui.person.busy = true;
+    render();
+    try {
+      await store.act("nurse.record", { bed: bed, text: text });
+      if (box) box.value = "";
+      ui.recordDraft = "";
+      toast("记下了，" + ui.person.date.slice(5) + " 的记录已更新", "ok");
+      await loadPerson(bed, ui.person.date);
+      loadAi(true);
+    } catch (err) {
+      toast((err && err.message) || "没记上，再试一次", "err");
+    } finally {
+      ui.person.busy = false;
+      render();
+    }
+  }
+
+  function personPane(view, ui) {
+    const p = ui.person || {};
+    const data = p.data || {};
+    const row = residentOf(view, p.bed) || data.person || {};
+    const day = p.date || todayIso();
+    const isToday = day === todayIso();
+    const meta = [row.tag, row.age ? row.age + " 岁" : "", row.room].filter(Boolean).join(" · ");
+    const head = '<div class="n-pane-h n-person-h">' +
+      '<button type="button" class="n-back" data-n-act="tab" data-n-tab="roster">‹ 花名册</button>' +
+      "<h2>" + num(p.bed) + " 床 · " + esc(dash(row.name)) + "</h2>" +
+      '<span class="n-sub">' + esc(meta) + "</span>" +
+      "</div>";
+    const nav = '<div class="n-pday">' +
+      '<button type="button" class="n-pday-b" data-n-act="person-prev" aria-label="前一天">‹</button>' +
+      '<b class="n-pday-d">' + esc(dayText(day)) + "</b>" +
+      '<button type="button" class="n-pday-b" data-n-act="person-next" aria-label="后一天"' +
+        (isToday ? " disabled" : "") + ">›</button>" +
+      (isToday ? "" : '<button type="button" class="n-link" data-n-act="person-today">回到今天</button>') +
+      "</div>";
+    if (p.loading) {
+      return '<div class="n-pane n-pane-person">' + head + nav +
+        '<p class="n-empty">正在读这一天的记录…</p></div>';
+    }
+    if (p.error) {
+      return '<div class="n-pane n-pane-person">' + head + nav +
+        '<p class="n-empty">' + esc(p.error) + "</p></div>";
+    }
+    const ai = data.ai || null;
+    const aiRow = asList(ai && ai.beds)[0] || null;
+    const points = asList(aiRow && aiRow.points);
+    const engineText = ai && ai.engine === "model" ? "模型润色" : "按记录整理";
+    const aiBox = points.length
+      ? '<section class="n-card n-person-ai"><div class="n-card-h"><b>助手整理</b>' +
+          '<span class="n-sub">' + engineText +
+          (aiRow.openCount ? " · 还欠 " + num(aiRow.openCount) + " 项" : "") + "</span></div>" +
+          '<ul class="n-ai-points">' + points.map(function (pt) {
+            return '<li><b class="n-ai-k ' + aiKindClass(pt.k) + '">' + esc(pt.k) + "</b>" +
+              '<span class="n-ai-t">' + esc(pt.t) + "</span></li>";
+          }).join("") + "</ul>" +
+        "</section>"
+      : '<section class="n-card n-person-ai"><div class="n-card-h"><b>助手整理</b></div>' +
+          '<p class="n-empty">这一天没有关于她的记录。不是「没事」，是没人记过。</p></section>';
+    const recs = asList(data.records);
+    const recList = recs.length
+      ? '<section class="n-card"><div class="n-card-h"><b>当天原话</b>' +
+          '<span class="n-sub">' + recs.length + " 条</span></div>" +
+          '<ul class="n-recs">' + recs.map(function (it) {
+            return '<li><span class="n-rec-t">' + esc(it.at || "") + "</span>" +
+              '<span class="n-rec-k">' + esc(it.kind || "") + "</span>" +
+              '<span class="n-rec-x">' + esc(it.text || "") + "</span>" +
+              (it.who ? '<span class="n-rec-w">' + esc(it.who) + "</span>" : "") + "</li>";
+          }).join("") + "</ul></section>"
+      : "";
+    const dock = '<div class="n-person-dock">' +
+      '<form class="n-composer-box" data-n-form="person">' +
+        '<textarea name="text" rows="1" placeholder="再说一句 ' + esc(dash(row.name)) +
+          ' 今天的情况…"></textarea>' +
+        '<button class="n-send" type="submit" aria-label="记下来"' + (p.busy ? " disabled" : "") +
+          '><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 16V4.6M5.4 9.2 10 4.4l4.6 4.8" /></svg></button>' +
+      "</form>" +
+    "</div>";
+    return '<div class="n-pane n-pane-person">' + head + nav +
+      '<div class="n-person-scroll">' + aiBox + recList + "</div>" + dock +
+    "</div>";
+  }
+
   function rosterList(view, q) {
     const rows = asList(view && view.residents);
     const key = textOf(q).trim().toLowerCase();
@@ -1365,8 +1501,8 @@ function receiptStrip(view) {
       if (textOf(row.tag)) meta.push(textOf(row.tag));
       if (textOf(row.age)) meta.push(textOf(row.age) + " 岁");
       if (textOf(row.room)) meta.push(textOf(row.room));
-      return '<button type="button" class="n-person-card" data-n-act="pick" data-n-bed="' + bed + '" ' +
-          'title="选中 ' + esc(dash(row.name)) + '，回主界面记录">' +
+      return '<button type="button" class="n-person-card" data-n-act="person" data-n-bed="' + bed + '" ' +
+          'title="打开 ' + esc(dash(row.name)) + ' 的记录">' +
         '<span class="n-pc-top"><i class="n-pc-bed">' + bed + " 床</i>" +
           '<i class="n-pc-st ' + (done ? "is-done" : "is-todo") + '">' + esc(status) + "</i></span>" +
         '<b class="n-pc-name">' + esc(dash(row.name)) + "</b>" +
@@ -1405,7 +1541,8 @@ function receiptStrip(view) {
     const cards = aiBeds.map((row) => {
       const pts = asList(row.points).map((p) =>
         '<li><b class="n-ai-k ' + aiKindClass(p.k) + '">' + esc(p.k) + "</b>" + '<span class="n-ai-t">' + esc(p.t) + "</span></li>").join("");
-      return '<section class="n-card n-day-bed">' +
+      return '<section class="n-card n-day-bed" role="button" tabindex="0" data-n-act="person" data-n-bed="' +
+          num(row.bed) + '" data-n-day="' + esc(day.date || "") + '">' +
         '<div class="n-card-h"><b>' + num(row.bed) + " 床 · " + esc(row.name || "") +
           (row.openCount ? ' <i class="n-badge-hot">还欠 ' + num(row.openCount) + " 项</i>" : "") +
         "</b></div>" +
@@ -1470,7 +1607,9 @@ function receiptStrip(view) {
 
   function nurseView(view) {
     const tab = ui.tab || "home";
-    const pane = tab === "roster" ? rosterPane(view, ui) : (tab === "day" ? dayPane(view, ui) : homePane(view, ui));
+    const pane = tab === "roster" ? rosterPane(view, ui)
+      : (tab === "day" ? dayPane(view, ui)
+      : (tab === "person" ? personPane(view, ui) : homePane(view, ui)));
     return '<div class="n-view n-view-v2">' +
       shiftBar(view) +
       '<div class="n-shell' + (ui.sideOff ? " n-side-off" : "") + '">' +
@@ -1918,6 +2057,14 @@ function receiptStrip(view) {
       render();
     } else if (action === "day-today") {
       loadDay(todayIso());
+    } else if (action === "person") {
+      openPerson(hit.getAttribute("data-n-bed"), hit.getAttribute("data-n-day") || todayIso());
+    } else if (action === "person-prev") {
+      shiftPersonDay(-1);
+    } else if (action === "person-next") {
+      shiftPersonDay(1);
+    } else if (action === "person-today") {
+      if (ui.person.bed) loadPerson(ui.person.bed, todayIso());
     } else if (action === "pick") {
       pickPerson(hit.getAttribute("data-n-bed"));
     } else if (action === "roster-clear") {
@@ -1942,6 +2089,7 @@ function receiptStrip(view) {
     else if (kind === "note") submitNote(form);
     else if (kind === "relief") submitRelief(form);
     else if (kind === "ai") submitAi(form);
+    else if (kind === "person") submitPersonNote(form);
   }
 
   function submitAi(form) {

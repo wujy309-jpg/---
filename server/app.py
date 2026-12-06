@@ -393,22 +393,36 @@ class Handler(BaseHTTPRequestHandler):
                         or self._stale(link.get("viewed_at"), 600):
                     org.mark_family_viewed(int(who["id"]), count)
             return self._json(200, {"ok": True, "view": self._decorate(who, self._with_area(who, view))})
+        if path == "/api/person":
+            who = self._require(("nurse", "relief", "admin"))
+            raw_bed = ((q.get("bed") or [""])[0] or "").strip()
+            try:
+                bed = int(raw_bed)
+            except ValueError:
+                raise ApiError(400, "哪一位？说个床号")
+            day = _day_arg((q.get("date") or [""])[0])
+            with state.LOCK:
+                recs = state.day_records(day).get(bed) or []
+                ai = handover_ai.summary(beds=[bed], day=day)
+                person = next((r for r in state.residents() if r.get("bed") == bed), None)
+            return self._json(200, {"ok": True, "bed": bed, "day": day,
+                                    "person": person, "records": recs, "ai": ai})
         if path == "/api/day":
-            who = self._require("nurse", "relief", "admin")
+            who = self._require(("nurse", "relief", "admin"))
             day = _day_arg((q.get("date") or [""])[0])
             with state.LOCK:
                 records = state.day_records(day)
                 ai = handover_ai.summary(day=day)
             return self._json(200, {"ok": True, "day": day, "records": records, "ai": ai})
         if path == "/api/calendar":
-            who = self._require("nurse", "relief", "admin")
+            who = self._require(("nurse", "relief", "admin"))
             month = ((q.get("month") or [""])[0] or "").strip()[:7]
             if not _RE_MONTH.match(month):
                 month = datetime.now().strftime("%Y-%m")
             return self._json(200, {"ok": True, "month": month,
                                     "days": state.calendar_counts(month)})
         if path == "/api/ai/summary":
-            who = self._require("nurse", "relief", "admin")
+            who = self._require(("nurse", "relief", "admin"))
             beds = None
             raw = ((q.get("beds") or [""])[0] or "").strip()
             if raw:
@@ -591,7 +605,7 @@ class Handler(BaseHTTPRequestHandler):
     def _with_area(self, who, view):
         """护理端顶部要显示「哪个楼、几楼、哪几间」，挂在视图上，缺了就空着。"""
         try:
-            inst = org.instance()
+            inst = org.current()
             if not inst:
                 return view
             view["area"] = org.staff_area(inst["id"], who["id"])
