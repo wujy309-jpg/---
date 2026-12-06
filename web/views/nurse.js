@@ -1676,8 +1676,7 @@ function receiptStrip(view) {
       : "";
     const dock = '<div class="n-person-dock">' +
       '<form class="n-composer-box" data-n-form="person">' +
-        '<textarea name="text" rows="1" placeholder="再说一句 ' + esc(dash(row.name)) +
-          ' 今天的情况…"></textarea>' +
+        '<textarea name="text" rows="1" placeholder="补充"></textarea>' +
         '<button type="button" class="n-cmic' +
           (ui.micFor === "person" && ui.micState === "rec" ? " n-rec" : "") +
           (ui.micState === "starting" || ui.micState === "busy" ? " n-busy" : "") +
