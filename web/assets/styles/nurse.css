@@ -1843,7 +1843,7 @@
 
 /* 单人页里的两块清单：原来一行挨一行，读起来挤；
    现在每条上下留 9–10px、中间一条虚线，标签列固定宽，正文对齐成一列 */
-.n-person-ai .n-ai-points { gap: 0; }
+.n-person-ai .n-ai-points { gap: 0; padding: 4px 14px 8px; }
 .n-person-ai .n-ai-points li {
   align-items: flex-start;
   gap: 10px;
@@ -1853,10 +1853,10 @@
   border-bottom: 1px dashed var(--line-2);
 }
 .n-person-ai .n-ai-points li:last-child { border-bottom: 0; padding-bottom: 3px; }
-.n-person-ai .n-ai-k { flex: none; min-width: 54px; text-align: center; }
+.n-person-ai .n-ai-k { flex: none; width: 54px; text-align: center; }
 .n-person-ai .n-ai-t { padding-top: 1px; }
 
-.n-recs { gap: 0; }
+.n-recs { gap: 0; padding: 3px 14px 7px; }
 .n-recs li {
   grid-template-columns: 48px 66px minmax(0, 1fr) auto;
   gap: 10px;
