@@ -1,0 +1,222 @@
+/* ── 交班打卡弹窗：点顶栏「交班」→ 扫脸下班 → 换人扫脸上班 ───────────── */
+
+.shift-ov {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: rgba(28, 22, 17, .55);
+  -webkit-backdrop-filter: blur(2px);
+  backdrop-filter: blur(2px);
+}
+
+.shift-card {
+  width: min(380px, 100%);
+  max-height: calc(100vh - 40px);
+  overflow: auto;
+  background: var(--card);
+  border-radius: 18px;
+  padding: 16px 18px 18px;
+  box-shadow: 0 30px 80px rgba(28, 22, 17, .35);
+  animation: shift-in .18s ease both;
+}
+
+@keyframes shift-in {
+  from { opacity: 0; transform: translateY(8px) scale(.985); }
+  to { opacity: 1; transform: none; }
+}
+
+.shift-h {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+
+.shift-h b { font-size: 17px; letter-spacing: .02em; }
+
+.shift-x {
+  border: 0;
+  background: none;
+  font-size: 22px;
+  line-height: 1;
+  color: var(--faint);
+  cursor: pointer;
+  padding: 4px 8px;
+  border-radius: 8px;
+}
+
+.shift-x:hover { color: var(--ink); background: var(--paper-2); }
+
+.shift-cam {
+  position: relative;
+  aspect-ratio: 4 / 3;
+  border-radius: 14px;
+  overflow: hidden;
+  background: #2B241D;
+  display: grid;
+  place-items: center;
+  margin-bottom: 14px;
+}
+
+.shift-cam video,
+.shift-cam .shift-shot {
+  grid-area: 1 / 1;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transform: scaleX(-1);
+}
+
+.shift-cam .shift-shot { transform: none; }
+
+.shift-ring {
+  position: absolute;
+  width: 58%;
+  aspect-ratio: 1;
+  border: 2px dashed rgba(255, 255, 255, .5);
+  border-radius: 50%;
+  pointer-events: none;
+  transition: border-color .2s ease;
+}
+
+.shift-cam video.is-scanning + .shift-shot { opacity: 0; }
+
+.shift-ring.is-scanning {
+  border-color: var(--clay);
+  animation: shift-pulse .8s ease-in-out infinite;
+}
+
+@keyframes shift-pulse {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.04); }
+}
+
+.shift-cam-note {
+  position: absolute;
+  left: 14px;
+  right: 14px;
+  bottom: 12px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: #F4EDE4;
+  text-align: center;
+  text-shadow: 0 1px 6px rgba(0, 0, 0, .4);
+}
+
+.shift-count {
+  position: absolute;
+  font-size: 64px;
+  font-weight: 600;
+  color: #FFF6EE;
+  text-shadow: 0 6px 20px rgba(0, 0, 0, .45);
+  pointer-events: none;
+}
+
+.shift-who {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 17px;
+  font-weight: 600;
+  margin-bottom: 6px;
+}
+
+.shift-who span {
+  font-size: 12.5px;
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.shift-tip {
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--ink-2);
+  margin-bottom: 14px;
+}
+
+.shift-tip-strong {
+  font-size: 14px;
+  color: var(--ink);
+  font-weight: 500;
+  margin: 14px 0 10px;
+}
+
+.shift-go { width: 100%; padding: 12px 0; font-size: 15px; }
+
+.shift-err {
+  min-height: 18px;
+  font-size: 12.5px;
+  color: #A33A22;
+  margin: 8px 0 0;
+}
+
+.shift-done {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 14px 0 4px;
+  text-align: center;
+}
+
+.shift-check {
+  width: 54px;
+  height: 54px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: #EAF0E6;
+  color: #4F6B3A;
+  font-size: 26px;
+  margin-bottom: 6px;
+}
+
+.shift-done b { font-size: 17px; }
+
+.shift-done span { font-size: 12.5px; color: var(--muted); }
+
+.shift-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.shift-person {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  text-align: left;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  cursor: pointer;
+  font: inherit;
+  color: var(--ink);
+}
+
+.shift-person:hover { border-color: var(--ink); background: var(--card); }
+
+.shift-person b { font-size: 15px; }
+
+.shift-person span { font-size: 12.5px; color: var(--muted); }
+
+.shift-empty {
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--muted);
+  padding: 10px 2px;
+}
+
+.shift-back { margin-top: 2px; }
+
+@media (max-width: 420px) {
+  /* 手机上也在正中间：不铺满整屏，背后留一点交班页，让人知道自己在哪 */
+  .shift-ov { padding: 12px; }
+  .shift-card { width: 100%; border-radius: 18px; }
+  .shift-cam { aspect-ratio: 1 / 1; }
+}

@@ -43,6 +43,7 @@ from .handover import (  # noqa: F401
     _absorb_other_beds, _agent_snapshot, _amend, _clean_todo, _norm_tag, _understand,
     build_handover, close_open, confirm_shift, edit_handover, fact_count, handover_count,
     note_care, nurse_collect, nurse_next, nurse_say, nurse_skip, open_risk, oral_count, prepare,
+    shift_out,
 )
 from .family import (  # noqa: F401
     change_visit, family_change, family_resolve, family_today, family_undo, parse_visit,
@@ -82,6 +83,8 @@ def apply(role, who, action, payload, pre=None, bed=None, key=None):
         note_care(payload.get("bed") or bed, payload.get("text"), payload.get("kind"), who)
     elif action == "nurse.record":
         nurse_collect(payload.get("bed") or bed, payload.get("text"), who)
+    elif action == "shift.out":
+        shift_out(who)
     elif action == "nurse.meal":
         meal.record(payload.get("bed") or bed, payload.get("slot"), payload.get("eaten"),
                     payload.get("items"), payload.get("note"), who,

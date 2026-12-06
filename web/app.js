@@ -9,6 +9,7 @@ import * as nurse from "./views/nurse.js";
 import * as elder from "./views/elder.js";
 import * as family from "./views/family.js";
 import * as admin from "./views/admin.js";
+import { openShiftOut } from "./views/shift.js";
 
 const app = document.getElementById("app");
 const ROLE_HOME = { nurse: "/nurse", relief: "/nurse", elder: "/elder", family: "/family", admin: "/admin" };
@@ -39,7 +40,7 @@ function topbar(role, home) {
   const orgName = (store.org && (store.org.shortName || store.org.name)) || "";
   const nav = role === "admin"
     ? '<nav class="nav"><a href="/admin" data-on="1">看板与名册</a></nav>'
-    : '<nav class="nav"><a href="/nurse" data-on="1">交班</a></nav>';
+    : '<nav class="nav"><a href="/nurse" id="shiftTab" data-on="1">交班</a></nav>';
   return (
     '<header class="topbar">' +
       '<a class="brand" href="' + home + '">接班<small>' + esc(orgName) + "</small></a>" +
@@ -66,6 +67,12 @@ async function renderApp() {
   app.innerHTML = shell
     ? topbar(role, home) + '<main class="main" id="view"></main>'
     : '<main class="main" id="view"></main>';
+
+  // 「交班」不是跳转，是打卡：点它弹出扫脸下班，再交给下一位。
+  document.getElementById("shiftTab")?.addEventListener("click", (ev) => {
+    ev.preventDefault();
+    openShiftOut();
+  });
 
   document.getElementById("logoutBtn")?.addEventListener("click", async () => {
     await store.logout();

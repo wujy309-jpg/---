@@ -542,6 +542,20 @@ def note_care(bed, text, kind, who):
     add_audit(who_name, "护理记录 · %s" % resident_label(bed), "", text, "", by_id=who_id)
 
 
+def shift_out(who):
+    """下班打卡：交班的人点「交班」，扫脸确认之后记一笔。
+
+    只记账，不碰交接单——交接单该不该确认，仍然由接班的人在替班端决定，
+    交班的人不能替对方签字。
+    """
+    name, sid = person(who)
+    at = stamp()
+    shift = (shift_info() or {}).get("name") or ""
+    add_event("交班打卡", "%s 下班打卡" % name)
+    add_audit(name, "交班打卡", "", "%s 下班%s" % (at, (" · " + shift) if shift else ""), "", by_id=sid)
+    return {"name": name, "at": at, "shift": shift}
+
+
 def nurse_collect(bed, text, who):
     """主界面那条输入栏：护理员说一段，助手只做「收进来 + 拆成条目」。
 
