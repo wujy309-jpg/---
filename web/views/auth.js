@@ -4,6 +4,7 @@ import { get, post } from "../lib/api.js";
 import { esc } from "../lib/dom.js";
 import { toast } from "../lib/ui.js";
 import { store } from "../lib/store.js";
+import { scanQrCode } from "../lib/scanner.js";
 
 function card(inner, opts) {
   const opts2 = opts || {};
@@ -37,9 +38,9 @@ export function mountLogin(root) {
       '<button class="btn block lg" type="submit" id="submitBtn">登录</button>' +
     "</form>" +
     '<div class="demo-box" id="demoBox" hidden>' +
-      '<div class="demo-head"><b>演示账号</b><span class="pill amber">开发模式</span></div>' +
+      '<div class="demo-head"><b>演示账号</b><span class="pill amber">演示环境</span></div>' +
       '<div class="demo-list" id="demoList"></div>' +
-      '<p class="demo-note">点一下直接进入对应的端。正式部署请关闭 DEMO_MODE。</p>' +
+      '<p class="demo-note">点一下直接进入对应的端；数据均为虚构。正式机构部署请关闭 DEMO_MODE。</p>' +
     "</div>" +
     '<div class="auth-qr" id="qrBox" hidden>' +
       '<img src="/assets/family-app-qr.svg" alt="家属端安装包二维码" width="104" height="104">' +
@@ -49,7 +50,7 @@ export function mountLogin(root) {
       "</div>" +
     "</div>" +
     '<div class="auth-alt">' +
-      '<a href="#" data-open="family">家属入口 · 用邀请码</a>' +
+      '<a href="#" data-open="family">家属入口 · 邀请码/扫码</a>' +
       '<a href="#" data-open="kiosk">床边平板 · 用配对码</a>' +
     "</div>" +
     '<div class="auth-foot">第一次部署？<a href="/setup">先建机构与院长账号</a></div>',
@@ -152,34 +153,144 @@ async function loadDemo(root) {
   });
 }
 
-function openFamilyJoin(root) {
+function paintJoin(root, inner, replaceCard) {
+  if (replaceCard) {
+    // inner 自己带「家属」品牌行；这里只套外壳，别再套一层带「接班」品牌的 card()。
+    root.innerHTML = '<div class="auth"><div class="auth-card">' + inner + "</div></div>";
+    return;
+  }
   const box = root.querySelector(".auth-card");
-  box.innerHTML =
+  if (box) box.innerHTML = inner;
+}
+
+/* 扫码绑定码是「按老人」发的：先确认绑到谁，再让家属填自己的身份。
+   这一步不发会话，服务端只在提交姓名后才消耗绑定码、建 family_links。 */
+function joinProfile(root, code, info, replaceCard) {
+  const where = [info.bed ? info.bed + " 床" : "", info.residentName || ""]
+    .filter(Boolean).join(" · ");
+  const inner =
     '<div class="auth-brand"><b>家属</b><span>看自己家那一位</span></div>' +
-    brandLead("家属不用账号密码。扫描或输入家属群里的邀请码即可。") +
-    '<form id="joinForm" novalidate>' +
-      '<div class="field"><label for="c">邀请码</label>' +
-        '<input id="c" name="code" placeholder="例如 ab12cd34ef" autocapitalize="none" spellcheck="false">' +
-        '<span class="help">邀请码由机构或护理站发给你，一般 7 天内有效。</span>' +
+    brandLead("已识别到 " + (where || "这位老人") + "。填一下你是谁，护理站的回执才对得上。") +
+    '<form id="profileForm" novalidate>' +
+      '<div class="field"><label for="n">你的姓名</label>' +
+        '<input id="n" name="name" autocomplete="name" maxlength="30" placeholder="例如 王芳">' +
+      "</div>" +
+      '<div class="field"><label for="r">和老人的关系（可不填）</label>' +
+        '<input id="r" name="relation" maxlength="20" placeholder="女儿 / 儿子 / 配偶">' +
+      "</div>" +
+      '<div class="field"><label for="p">手机号（可不填）</label>' +
+        '<input id="p" name="phone" type="tel" maxlength="30" placeholder="只用于机构联系">' +
       "</div>" +
       '<div id="err" class="errline" hidden></div>' +
-      '<button class="btn block lg" type="submit">进入</button>' +
+      '<button class="btn block lg" type="submit">进入家属端</button>' +
     "</form>" +
     '<div class="auth-alt"><a href="/login">返回员工登录</a></div>';
+  paintJoin(root, inner, replaceCard);
 
-  const form = root.querySelector("#joinForm");
+  const form = root.querySelector("#profileForm");
   const err = root.querySelector("#err");
+  const btn = form.querySelector("button[type=submit]");
+  const nameInput = form.querySelector('[name="name"]');
+  const relationInput = form.querySelector('[name="relation"]');
+  const phoneInput = form.querySelector('[name="phone"]');
+
   form.addEventListener("submit", async (ev) => {
     ev.preventDefault();
     err.hidden = true;
-    const code = form.code.value.trim();
-    if (!code) return;
+    const name = nameInput.value.trim();
+    if (!name) {
+      err.textContent = "请填你的姓名，护理站才知道回执该找谁";
+      err.hidden = false;
+      return;
+    }
+    btn.disabled = true;
+    btn.innerHTML = '<span class="spin"></span> 正在绑定';
     try {
-      await post("/api/auth/join", { code });
+      const data = await post("/api/auth/join", {
+        code,
+        name,
+        relation: relationInput.value.trim(),
+        phone: phoneInput.value.trim(),
+      });
+      if (data && data.needsProfile) {
+        throw new Error("绑定码已失效，请让工作人员重新生成");
+      }
+      go("/family");
+    } catch (exc) {
+      err.textContent = exc.message || "绑定失败，请让工作人员重新生成绑定码";
+      err.hidden = false;
+      btn.disabled = false;
+      btn.textContent = "进入家属端";
+    }
+  });
+}
+
+function openFamilyJoin(root) {
+  paintJoin(root,
+    '<div class="auth-brand"><b>家属</b><span>看自己家那一位</span></div>' +
+    brandLead("家属不用账号密码。扫院长端的绑定二维码，或输入邀请码/绑定码即可。") +
+    '<button type="button" class="btn block lg" id="scanBtn">扫一扫</button>' +
+    '<p class="auth-or">或手动输入邀请码</p>' +
+    '<form id="joinForm" novalidate>' +
+      '<div class="field"><label for="c">邀请码 / 绑定码</label>' +
+        '<input id="c" name="code" placeholder="例如 eb_xxxxxxxx 或 ab12cd34ef" autocapitalize="none" spellcheck="false">' +
+        '<span class="help">邀请码一般 7 天内有效；扫码绑定码只有 5 分钟，且只能给几位家属用。</span>' +
+      "</div>" +
+      '<div id="err" class="errline" hidden></div>' +
+      '<button class="btn block lg ghost" type="submit">进入</button>' +
+    "</form>" +
+    '<div class="auth-alt"><a href="/login">返回员工登录</a></div>',
+    false);
+
+  const form = root.querySelector("#joinForm");
+  const err = root.querySelector("#err");
+  const scanBtn = root.querySelector("#scanBtn");
+  const submitBtn = form.querySelector("button[type=submit]");
+  let busy = false;
+
+  const submitCode = async (raw) => {
+    const code = String(raw || "").trim();
+    if (!code || busy) return;
+    busy = true;
+    err.hidden = true;
+    submitBtn.disabled = true;
+    submitBtn.innerHTML = '<span class="spin"></span> 正在进入';
+    try {
+      const data = await post("/api/auth/join", { code });
+      if (data && data.needsProfile) {
+        joinProfile(root, code, data, false);
+        return;
+      }
       go("/family");
     } catch (exc) {
       err.textContent = exc.message || "邀请码无效";
       err.hidden = false;
+    } finally {
+      busy = false;
+      submitBtn.disabled = false;
+      submitBtn.textContent = "进入";
+    }
+  };
+
+  form.addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    submitCode(form.code.value);
+  });
+
+  scanBtn.addEventListener("click", async () => {
+    err.hidden = true;
+    scanBtn.disabled = true;
+    try {
+      const code = await scanQrCode();
+      if (code) {
+        form.code.value = code;
+        await submitCode(code);
+      }
+    } catch (exc) {
+      err.textContent = exc.message || "扫码失败，请手动输入邀请码";
+      err.hidden = false;
+    } finally {
+      scanBtn.disabled = false;
     }
   });
 }
@@ -291,10 +402,20 @@ export async function mountJoin(root, code) {
   const status = root.querySelector("#status");
   if (!code) {
     root.innerHTML = card(
-      brandLead("这个链接缺邀请码。让机构重新发你一条，或者手动输入。") +
+      brandLead("用 App 里的相机扫院长给的二维码，或者手动输入邀请码。") +
+      '<button class="btn block lg" id="scanJoin">扫一扫</button>' +
+      '<p class="auth-or">或手动输入</p>' +
       '<div class="field"><label for="c">邀请码</label><input id="c" name="code"></div>' +
       '<button class="btn block" id="go">进入</button>'
     );
+    root.querySelector("#scanJoin").addEventListener("click", async () => {
+      try {
+        const scanned = await scanQrCode();
+        if (scanned) location.replace("/join?code=" + encodeURIComponent(scanned));
+      } catch (exc) {
+        toast(exc.message || "扫码失败，请手动输入邀请码", "err");
+      }
+    });
     root.querySelector("#go").addEventListener("click", () => {
       const value = root.querySelector("#c").value.trim();
       if (value) location.replace("/join?code=" + encodeURIComponent(value));
@@ -302,7 +423,11 @@ export async function mountJoin(root, code) {
     return;
   }
   try {
-    await post("/api/auth/join", { code });
+    const data = await post("/api/auth/join", { code });
+    if (data && data.needsProfile) {
+      joinProfile(root, code, data, true);
+      return;
+    }
     status.textContent = "已加入，正在打开…";
     go("/family");
   } catch (exc) {

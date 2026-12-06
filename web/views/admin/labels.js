@@ -43,6 +43,8 @@ export const ACTION_LABEL = {
   "resident.update": "修改老人档案",
   "resident.discharge": "办理转出",
   "family.invite": "生成家属邀请",
+  "family.elder_code": "生成家属绑定码",
+  "family.claim": "家属扫码绑定",
   "family.reissue": "重新生成邀请",
   "family.revoke": "解除家属绑定",
   "kiosk.paircode": "生成配对码",

@@ -107,6 +107,18 @@ CREATE TABLE IF NOT EXISTS family_links (
   confirmed_at      TEXT,
   confirmed_items   INTEGER DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS elder_codes (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  org_id       INTEGER NOT NULL,
+  resident_id  INTEGER NOT NULL,
+  code         TEXT NOT NULL UNIQUE,
+  expires_at   TEXT NOT NULL,
+  max_uses     INTEGER NOT NULL DEFAULT 1,
+  uses         INTEGER NOT NULL DEFAULT 0,
+  active       INTEGER DEFAULT 1,
+  created_at   TEXT NOT NULL,
+  created_by   TEXT
+);
 CREATE TABLE IF NOT EXISTS kiosks (
   id              INTEGER PRIMARY KEY AUTOINCREMENT,
   org_id          INTEGER NOT NULL,
@@ -130,6 +142,7 @@ CREATE TABLE IF NOT EXISTS admin_audit (
 CREATE INDEX IF NOT EXISTS idx_staff_org      ON staff(org_id, active);
 CREATE INDEX IF NOT EXISTS idx_resident_org   ON residents(org_id, status);
 CREATE INDEX IF NOT EXISTS idx_family_res     ON family_links(resident_id, active);
+CREATE INDEX IF NOT EXISTS idx_elder_code_res ON elder_codes(resident_id, active);
 CREATE INDEX IF NOT EXISTS idx_kiosk_org      ON kiosks(org_id, active);
 """
 
@@ -692,6 +705,7 @@ def discharge_resident(org_id, resident_id, actor):
             conn.execute("UPDATE residents SET status='out', bed_id=NULL, updated_at=? "
                          "WHERE org_id=? AND id=?", (_now(), org_id, resident_id))
             conn.execute("UPDATE family_links SET active=0 WHERE resident_id=?", (resident_id,))
+            conn.execute("UPDATE elder_codes SET active=0 WHERE resident_id=?", (resident_id,))
             conn.execute("UPDATE kiosks SET active=0 WHERE bed_id=? AND bed_id IS NOT NULL",
                          (row["bed_id"],))
             conn.execute("INSERT INTO admin_audit(at, actor, action, target, detail) VALUES(?,?,?,?,?)",
@@ -910,6 +924,102 @@ def reissue_invite(org_id, link_id, code, expires_at, actor):
                          "WHERE id=?", (code, expires_at, link_id))
             conn.execute("INSERT INTO admin_audit(at, actor, action, target, detail) VALUES(?,?,?,?,?)",
                          (_now(), actor, "family.reissue", row["name"], "重新生成邀请码"))
+
+
+# ─────────────────────── 家属扫码绑定（按老人发码） ───────────────────────
+# 与「按家属发邀请」不同：一张码对应一位老人，短时有效、可被几位家属各用一次。
+# 绑定仍然落到 family_links 的一行，后续裁剪/回执/解绑完全复用。
+def issue_elder_code(org_id, resident_id, code, expires_at, max_uses=1, actor="系统"):
+    code = _norm(code, 40)
+    if not re.match(r"^[A-Za-z0-9_-]{1,40}$", code):
+        raise ValueError("绑定码格式不对")
+    max_uses = _int(max_uses, 1, 50, "可用次数")
+    with _LOCK:
+        with _Tx() as conn:
+            row = conn.execute(
+                "SELECT bed_id, name FROM residents WHERE org_id=? AND id=? AND status='in'",
+                (org_id, resident_id)).fetchone()
+            if not row:
+                raise ValueError("没有这位在院老人")
+            if not row["bed_id"]:
+                raise ValueError("这位老人还没有分床，先分床再生成家属绑定码——家属端要按床位看内容")
+            # 同一位老人同时只留一张有效码：重新生成时旧码立刻作废。
+            conn.execute("UPDATE elder_codes SET active=0 WHERE org_id=? AND resident_id=? AND active=1",
+                         (org_id, resident_id))
+            cur = conn.execute(
+                "INSERT INTO elder_codes(org_id, resident_id, code, expires_at, max_uses, uses,"
+                " active, created_at, created_by) VALUES(?,?,?,?,?,0,1,?,?)",
+                (org_id, resident_id, code, expires_at, max_uses, _now(), actor))
+            conn.execute("INSERT INTO admin_audit(at, actor, action, target, detail) VALUES(?,?,?,?,?)",
+                         (_now(), actor, "family.elder_code", row["name"],
+                          "生成家属扫码绑定码（%d 次 / 至 %s）" % (max_uses, expires_at)))
+            return cur.lastrowid
+
+
+def elder_code(code):
+    conn = memory.connect()
+    row = conn.execute(
+        "SELECT ec.*, r.name AS resident_name, r.bed_id, b.code AS bed_code, r.status AS resident_status "
+        "FROM elder_codes ec JOIN residents r ON r.id=ec.resident_id "
+        "LEFT JOIN beds b ON b.id=r.bed_id "
+        "WHERE ec.code=? AND ec.active=1", (_norm(code, 40),)).fetchone()
+    conn.close()
+    return _row(row)
+
+
+def elder_code_usable(row):
+    """码还能不能用：没过期、没用完、老人仍在院且有床位。"""
+    if not row or not row["active"]:
+        return False
+    if row["resident_status"] != "in" or not row["bed_code"]:
+        return False
+    try:
+        expires = datetime.fromisoformat(row["expires_at"])
+        if expires <= datetime.now().astimezone():
+            return False
+    except (ValueError, TypeError):
+        return False
+    return int(row["uses"] or 0) < int(row["max_uses"] or 1)
+
+
+def claim_elder_code(code, data, actor="家属"):
+    """家属扫码后填完身份：原子地消耗一次绑定码，并建一条 family_links。
+
+    返回新的 family_links.id；码无效/过期/用完返回 None，姓名为空抛 ValueError。
+    事务里重新查一次码，避免「先查到能用、真正写入时已被别人用完」。
+    """
+    name = _norm(data.get("name"), 30)
+    if not name:
+        raise ValueError("请填写家属姓名")
+    relation = _norm(data.get("relation"), 20) or "家属"
+    phone = _norm(data.get("phone"), 30)
+    code = _norm(code, 40)
+    with _LOCK:
+        with _Tx() as conn:
+            row = conn.execute(
+                "SELECT ec.*, r.name AS resident_name, r.bed_id, b.code AS bed_code, r.status AS resident_status "
+                "FROM elder_codes ec JOIN residents r ON r.id=ec.resident_id "
+                "LEFT JOIN beds b ON b.id=r.bed_id "
+                "WHERE ec.code=? AND ec.active=1", (code,)).fetchone()
+            if not elder_code_usable(row):
+                return None
+            cur = conn.execute(
+                "UPDATE elder_codes SET uses=uses+1, "
+                "active=CASE WHEN uses+1 >= max_uses THEN 0 ELSE active END "
+                "WHERE id=? AND active=1 AND uses < max_uses", (row["id"],))
+            if cur.rowcount != 1:
+                return None
+            now = _now()
+            cur = conn.execute(
+                "INSERT INTO family_links(org_id, resident_id, name, phone, relation, invite_code,"
+                " invite_expires_at, joined_at, active, created_at)"
+                " VALUES(?,?,?,?,?,NULL,NULL,?,1,?)",
+                (row["org_id"], row["resident_id"], name, phone, relation, now, now))
+            link_id = cur.lastrowid
+            conn.execute("INSERT INTO admin_audit(at, actor, action, target, detail) VALUES(?,?,?,?,?)",
+                         (now, "家属/%s" % name, "family.claim", row["resident_name"],
+                          "扫码绑定：%s（%s）" % (name, relation)))
+            return link_id
 
 
 # ─────────────────────────── 床边设备 ───────────────────────────

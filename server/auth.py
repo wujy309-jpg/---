@@ -299,18 +299,43 @@ def start_kiosk(code, user_agent="", ip=""):
     return {"sid": sid, "csrf": csrf, "expiresAt": expires}
 
 
-def join_family(code, user_agent="", ip=""):
+def join_family(code, user_agent="", ip="", name="", relation="", phone=""):
+    """家属加入。两种入口：
+
+    - 家属邀请码：一次性，直接建立会话；
+    - 老人扫码绑定码：先回 needsProfile（不建会话），家属填完姓名/关系后
+      再调一次，才消耗码并建 family_links。
+    """
+    code = str(code or "").strip()
     link = org.family_by_invite(code)
-    if not link or link.get("resident_status") != "in" or not link.get("bed_code"):
-        return None
-    try:
-        exp = datetime.fromisoformat(link["invite_expires_at"])
-        if exp <= _now():
+    if link:
+        if link.get("resident_status") != "in" or not link.get("bed_code"):
             return None
-    except (ValueError, TypeError):
+        try:
+            exp = datetime.fromisoformat(link["invite_expires_at"])
+            if exp <= _now():
+                return None
+        except (ValueError, TypeError):
+            return None
+        org.mark_family_joined(link["id"])
+        sid, csrf, expires = issue("family", link["id"], user_agent, ip)
+        return {"sid": sid, "csrf": csrf, "expiresAt": expires}
+
+    elder = org.elder_code(code)
+    if not elder or not org.elder_code_usable(elder):
         return None
-    org.mark_family_joined(link["id"])
-    sid, csrf, expires = issue("family", link["id"], user_agent, ip)
+    name = str(name or "").strip()
+    if not name:
+        # 扫码后先确认「绑到谁」，再让家属填自己的身份；这一步不发会话。
+        return {"needsProfile": True, "residentName": elder["resident_name"],
+                "bed": int(elder["bed_code"])}
+    link_id = org.claim_elder_code(code, {"name": name,
+                                          "relation": str(relation or "").strip(),
+                                          "phone": str(phone or "").strip()},
+                                   actor="家属/%s" % name)
+    if not link_id:
+        return None
+    sid, csrf, expires = issue("family", link_id, user_agent, ip)
     return {"sid": sid, "csrf": csrf, "expiresAt": expires}
 
 

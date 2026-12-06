@@ -32,9 +32,16 @@ def family_today(bed=3):
     labels = [("meal", "吃饭"), ("vital", "体征"), ("rest", "休息"), ("act", "活动"), ("talk", "说话")]
     parts = []
     for k, lab in labels:
-        if groups.get(k):
-            parts.append("%s：%s" % (lab, "；".join(groups[k])))
+        hit = [_tidy(t) for t in groups.get(k) or []]
+        hit = [t for t in hit if t]
+        if hit:
+            parts.append("%s：%s" % (lab, "；".join(hit)))
     return "。".join(parts) + "。" if parts else None
+
+
+def _tidy(text):
+    """护理员敲的记录常自带句号；拼句时再去掉，免得出现「。。」。"""
+    return str(text or "").strip().rstrip("。；;，,")
 
 
 # ───────────────────── 探视时间：唯一入口，防降级 ─────────────────────

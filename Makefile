@@ -19,7 +19,7 @@ e2e:
 	python3 scripts/e2e.py
 
 check: test e2e
-	@for f in web/app.js web/lib/*.js web/views/*.js; do node --check "$$f" || exit 1; done
+	@for f in web/app.js web/sw.js web/lib/*.js web/views/*.js web/views/admin/*.js; do node --check "$$f" || exit 1; done
 	@echo "JS 语法检查通过"
 
 docker:

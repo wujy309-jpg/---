@@ -124,6 +124,43 @@ class SessionTest(unittest.TestCase):
         self.assertEqual(who["residentId"], rid)
         self.assertIsNone(auth.join_family("invite1234"), "邀请码用过就作废")
 
+    def test_elder_code_join_asks_for_profile_then_binds(self):
+        bed_id = org.create_bed(self.org_id, 7, "107", None, None, "张院长")
+        rid = org.create_resident(self.org_id, {"name": "王秀兰", "bed_id": bed_id}, "张院长")
+        org.issue_elder_code(self.org_id, rid, "eb_auth123", org.now_plus(300), 2, "张院长")
+
+        got = auth.join_family("eb_auth123")
+        self.assertTrue(got and got.get("needsProfile"), "扫码先问身份，不直接发会话")
+        self.assertNotIn("sid", got)
+        self.assertEqual(got["bed"], 7)
+        self.assertEqual(got["residentName"], "王秀兰")
+        self.assertEqual(org.elder_code("eb_auth123")["uses"], 0, "只问身份不消耗绑定码")
+
+        got = auth.join_family("eb_auth123", name="王芳", relation="女儿", phone="13800000000")
+        self.assertIsNotNone(got)
+        who = auth.principal(auth.resolve(got["sid"]))
+        self.assertEqual(who["role"], "family")
+        self.assertEqual(who["bed"], 7)
+        self.assertEqual(who["residentId"], rid)
+        self.assertEqual(who["title"], "女儿")
+        self.assertEqual(who["name"], "王芳")
+
+        got2 = auth.join_family("eb_auth123", name="王强", relation="儿子")
+        self.assertIsNotNone(got2)
+        who2 = auth.principal(auth.resolve(got2["sid"]))
+        self.assertEqual(who2["bed"], 7)
+        self.assertNotEqual(got["sid"], got2["sid"])
+
+        self.assertIsNone(auth.join_family("eb_auth123", name="第三位"),
+                          "次数用完的码不能再绑定")
+
+    def test_expired_elder_code_is_rejected(self):
+        bed_id = org.create_bed(self.org_id, 8, "108", None, None, "张院长")
+        rid = org.create_resident(self.org_id, {"name": "刘秀英", "bed_id": bed_id}, "张院长")
+        org.issue_elder_code(self.org_id, rid, "eb_expired", org.now_plus(-10), 5, "张院长")
+        self.assertIsNone(auth.join_family("eb_expired"))
+        self.assertIsNone(auth.join_family("eb_expired", name="王芳"))
+
     def test_revoked_family_loses_access(self):
         bed_id = org.create_bed(self.org_id, 6, "106", None, None, "张院长")
         rid = org.create_resident(self.org_id, {"name": "刘秀英", "bed_id": bed_id}, "张院长")
