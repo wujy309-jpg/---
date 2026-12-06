@@ -39,11 +39,11 @@ RESIDENTS = [
 
 STAFF = [
     {"username": "zhang", "name": "张院长", "role": "admin", "title": "院长",
-     "label": "院长 · 张院长"},
+     "staff_no": "YZ-001", "label": "院长 · 张院长"},
     {"username": "lixiulian", "name": "李秀莲", "role": "nurse", "title": "早班护理员",
-     "label": "护理员 · 李秀莲"},
+     "staff_no": "HL-0731", "label": "护理员 · 李秀莲"},
     {"username": "xiaozhou", "name": "小周", "role": "relief", "title": "夜班替班",
-     "label": "替班 · 小周"},
+     "staff_no": "HL-0812", "label": "替班 · 小周"},
 ]
 
 
@@ -109,13 +109,14 @@ def ensure_staff(org_id):
         if person:
             org.update_staff(org_id, person["id"], {
                 "display_name": s["name"], "role": s["role"], "title": s["title"],
+                "staff_no": s.get("staff_no"),
                 "active": True,
             }, "演示数据", password_hash)
             print("账号已存在，已重置密码：%s" % s["username"])
         else:
             org.create_staff(org_id, {
                 "display_name": s["name"], "role": s["role"], "title": s["title"],
-                "username": s["username"],
+                "username": s["username"], "staff_no": s.get("staff_no"),
             }, password_hash, "演示数据")
             print("已建账号：%s / %s" % (s["username"], PASSWORD))
         accounts.append({

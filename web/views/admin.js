@@ -3,7 +3,7 @@
    所有写操作都走 /api/admin/*，成功后重新读名册和看板，再把结果画回页面。 */
 import { get, post } from "../lib/api.js";
 import { esc, val } from "../lib/dom.js";
-import { confirmBox, toast } from "../lib/ui.js";
+import { confirmBox, modal, toast } from "../lib/ui.js";
 import { store } from "../lib/store.js";
 
 const TABS = [
@@ -69,6 +69,7 @@ let loadedAt = null;
 let dialogSeq = 0;
 let offStore = null;
 let listeners = [];
+let modalOpen = false;      // 同一时间只允许一个弹层：双击卡片不会叠两层
 
 /* ─────────────────────────── 挂载 ─────────────────────────── */
 
@@ -82,7 +83,11 @@ export function mount(el) {
   dirty = false;
 
   const hash = String(location.hash || "").replace(/^#/, "");
-  tab = TABS.some((item) => item.id === hash) ? hash : "board";
+  // 深链两种：#tab 和 #archive/2026-12-02（某一天的账可以直接收藏、转发）
+  const parts = hash.split("/");
+  tab = TABS.some((item) => item.id === parts[0]) ? parts[0] : "board";
+  archiveDay = tab === "archive" && parts[1] ? decodeURIComponent(parts[1]) : null;
+  archiveHint = "";
 
   bind();
   offStore = store.on(onStoreChange);
@@ -134,6 +139,13 @@ function bind() {
     lookupDay();
   };
 
+  // 打印前把明细全部展开：纸上不该只有「有变化的是哪几位 2」这一行标题。
+  const onBeforePrint = () => {
+    if (!root) return;
+    root.querySelectorAll("details").forEach((el) => { el.open = true; });
+  };
+  window.addEventListener("beforeprint", onBeforePrint);
+
   root.addEventListener("click", onClick);
   root.addEventListener("submit", onSubmit);
   root.addEventListener("input", onDirty);
@@ -144,7 +156,8 @@ function bind() {
     () => root.removeEventListener("submit", onSubmit),
     () => root.removeEventListener("input", onDirty),
     () => root.removeEventListener("change", onDirty),
-    () => root.removeEventListener("keydown", onKey)
+    () => root.removeEventListener("keydown", onKey),
+    () => window.removeEventListener("beforeprint", onBeforePrint)
   );
 }
 
@@ -218,16 +231,37 @@ async function switchTab(id) {
     archiveDay = null;
     archiveHint = "";
   }
-  try { history.replaceState(null, "", "/admin#" + id); } catch (exc) { /* noop */ }
+  // pushState 而不是 replace：按浏览器后退能回到上一个页签，而不是直接离开院长端。
+  try { history.pushState(null, "", "/admin#" + id); } catch (exc) { /* noop */ }
   paint({ keepScroll: false });
 }
 
 /* ─────────────────────────── 骨架 ─────────────────────────── */
 
+/* 明细是 <details>，整块重绘会把展开状态清掉。重绘前后各记一次，
+   院长点开「有变化的是哪几位」看一半，来一条新记录不会把它合上。 */
+function openDetailKeys() {
+  const keep = [];
+  if (!root) return keep;
+  root.querySelectorAll("details[data-dk]").forEach((el) => {
+    if (el.open) keep.push(el.getAttribute("data-dk"));
+  });
+  return keep;
+}
+
+function restoreDetailKeys(keys) {
+  if (!root || !keys || !keys.length) return;
+  const want = new Set(keys);
+  root.querySelectorAll("details[data-dk]").forEach((el) => {
+    if (want.has(el.getAttribute("data-dk"))) el.open = true;
+  });
+}
+
 function paint(opts) {
   if (!root || !alive) return;
   const o = opts || {};
   const y = window.scrollY || 0;
+  const opened = openDetailKeys();
   root.innerHTML =
     '<div class="wrap a-wrap">' +
       pageHead() +
@@ -235,6 +269,7 @@ function paint(opts) {
       banners() +
       panelHtml() +
     "</div>";
+  restoreDetailKeys(opened);
   if (o.keepScroll) {
     window.scrollTo(0, y);
     requestAnimationFrame(() => { if (alive) window.scrollTo(0, y); });
@@ -326,7 +361,6 @@ function banners() {
 function panelHtml() {
   switch (tab) {
     case "archive": return archivePanel();
-    case "archive": return archivePanel();
     case "org": return rosterPanel();
     case "residents": return residentsPanel();
     case "staff": return staffPanel();
@@ -347,6 +381,8 @@ function boardPanel() {
   const st = v.stats || {};
   const ward = v.ward || {};
   const open = v.open || [];
+  const closed = v.closed || [];
+  const urgent = v.urgent || {};
   const shifts = v.shifts || [];
   const sheets = v.handovers || [];
   const beds = st.beds == null ? null : num(st.beds);
@@ -354,68 +390,303 @@ function boardPanel() {
 
   return (
     '<div class="a-board">' +
+      printHead("今日看板 · " + (v.date || "")) +
+      '<div class="a-toolbar">' +
+        '<span class="a-hint">数字都能点：在院看名册、交接项看明细、未闭合看是哪几件、确认看回执。' +
+          "账在「往期」里按日期翻，也能打印。</span>" +
+      "</div>" +
+      urgentLine(urgent) +
+
       '<div class="a-nums">' +
-        numCard(num(st.residents), "在院", beds == null ? "名册还没设床位" : "全院 " + beds + " 床", "") +
-        numCard(num(st.count), "今日交接项", sheets.length + " 张交接单", "") +
-        numCard(open.length, "未闭合", open.length ? "处理完并关掉才消失" : "已全部关闭", open.length ? "bad" : "ok") +
+        numCard(num(st.residents), "在院",
+          beds == null ? "名册还没设床位" : "全院 " + beds + " 床", "", false, "goto-org", "看名册 ›") +
+        numCard(num(st.count), "今日交接项",
+          oralSub(st, sheets.length), "", false, "jump-sheets", "看明细 ›") +
+        numCard(open.length, "未闭合",
+          open.length ? "点开看是哪几件" : "已全部关闭", open.length ? "bad" : "ok",
+          false, open.length ? "jump-open" : "", open.length ? "看是哪几件 ›" : "") +
         numCard(
-          confirmed ? num(st.shiftsConfirmed, 0) + "/" + num(st.shiftsTotal, 1) : "待确认",
+          confirmed ? "已确认" : "待确认",
           "交接确认",
-          confirmed ? [st.confirmedBy, st.confirmedById, st.confirmedAt].filter(Boolean).join(" ") : "接班的人签字",
+          confirmed ? confirmSub(v.confirm, "") : "接班的人签字",
           confirmed ? "ok" : "warn",
-          !confirmed
+          !confirmed,
+          confirmed ? "confirm-receipt" : "",
+          confirmed ? "看回执 ›" : ""
         ) +
       "</div>" +
 
+      // 院长最先要回答的是「现在有没有事没处理」，所以未闭合紧跟数字卡。
+      // 一条都没有时整块不画：数字卡上「0 · 已全部关闭」已经说完了。
+      (open.length
+        ? '<section class="card pad a-block" id="block-open">' +
+            '<h3>未闭合<span class="sub">' + open.length + " 项 · 处理完并关掉才消失</span></h3>" +
+            '<div class="a-open-list">' + open.map(openRow).join("") + "</div>" +
+          "</section>"
+        : '<span id="block-open"></span>') +
+
+      coveragePanel(v.coverage) +
+
+      '<section class="card pad a-block" id="block-sheets">' +
+        '<h3>今日交接了什么<span class="sub">' + sheets.length + " 张单 · " + num(st.count) + " 项</span></h3>" +
+        (sheets.length
+          ? '<div class="a-sheets">' + sheets.map(sheetRow).join("") + "</div>"
+          : '<div class="a-zero">今天还没有生成交接单。<span>护理员在「交班」页说完一段话，这里就会出现她交代了什么、缺了什么。</span></div>') +
+        revisionsSection(v.revisions, "今天改过的条目") +
+      "</section>" +
+
       '<div class="a-cols">' +
         '<section class="card pad">' +
-          '<h3>班次链<span class="sub">交接走到哪一步</span></h3>' +
+          '<h3>班次链<span class="sub">点开看这一班谁动过手</span></h3>' +
           '<div class="a-shifts">' +
             (shifts.length ? shifts.map(shiftRow).join("") : '<div class="a-zero">还没有班次信息。</div>') +
           "</div>" +
         "</section>" +
         '<section class="card pad">' +
-          '<h3>本班<span class="sub">今日</span></h3>' +
+          '<h3>本班<span class="sub">今日 · 每格都能点开看是谁</span></h3>' +
           '<div class="a-mini">' +
             miniCell(num(ward.changed), "有变化的人", "交接单里记了观察或待跟的人数") +
             miniCell(num(ward.pending), "待核实", "家属更正、待确认的事项数") +
             miniCell(num(ward.records), "护理记录", "护理员随手记的条数") +
-            miniCell(num(ward.shiftResidents), "本班在院", "当前班次名册人数") +
           "</div>" +
+          detailBlock("有变化的是哪几位", "这一班还没有人报变化。", (v.changedList || []).map(
+            (r) => byText(r.name, null) + " · " + esc(bedLabel(r.bed))), "changed") +
+          detailBlock("待核实的是哪几条", "没有待核实的事。", (v.pendingList || []).map(
+            (p) => esc((p.bed ? p.bed + " 床 · " : "") + (p.conflict || "") +
+                       (p.at ? " · " + when(p.at) : "") + (p.status ? " · " + p.status : ""))),
+            "pending") +
+          detailBlock(careTitle(v), "今天还没有护理记录。", (v.careList || []).map(
+            (e) => esc((e.bed ? e.bed + " 床 · " : "") + (e.text || "") + (e.t ? " · " + e.t : ""))),
+            "care") +
         "</section>" +
       "</div>" +
 
-      '<section class="card pad a-block">' +
-        '<h3>未闭合<span class="sub">' + open.length + " 项 · 处理完并关掉才消失</span></h3>" +
-        (open.length
-          ? '<div class="a-open-list">' + open.map(openRow).join("") + "</div>"
-          : '<div class="a-zero">今天没有没关掉的事。<span>床边呼叫、用药问题、家属更正、交班遗留都会生成事项；处理完并关掉，它才会从这里消失。</span></div>') +
-      "</section>" +
+      closedSection(closed, "今天关掉的事") +
 
-      doersSection(v.doers, "今天") +
-
-      '<section class="card pad a-block">' +
-        '<h3>今日交接了什么<span class="sub">' + sheets.length + " 张单 · " + num(st.count) + " 项</span></h3>" +
-        (sheets.length
-          ? '<div class="a-sheets">' + sheets.map(sheetRow).join("") + "</div>"
-          : '<div class="a-zero">今天还没有生成交接单。<span>护理员在「交班」页说完第一段话，这里就会出现她交代了什么、缺了什么。</span></div>') +
-      "</section>" +
-
-      '<p class="a-caliber">' +
-        "口径：在院 = 名册里已分床的在院老人（交接和床边都按床位走）；交接项 = 已生成交接单上的条目总数；" +
-        "未闭合 = 还没被当班关掉的事项，不是今天的全部记录；确认 = 接班的人签过字，显示谁、几点。" +
-        (beds == null ? "" : "全院在用床位 " + beds + " 张。") +
-      "</p>" +
+      '<details class="a-detail a-footnote">' +
+        "<summary>口径</summary>" +
+        '<p class="a-caliber">' +
+          "在院 = 名册里已分床的在院老人（交接和床边都按床位走）；" +
+          "交接项 = 今天口述的条目数（长期事实不计入，另标）；" +
+          "未闭合 = 还没被当班关掉的事项，不是今天的全部记录；" +
+          "确认 = 接班的人签过字，显示谁、几点。" +
+          (beds == null ? "" : "全院在用床位 " + beds + " 张。") +
+        "</p>" +
+      "</details>" +
     "</div>"
   );
 }
 
-function numCard(value, label, sub, tone, small) {
+/* 交接项卡的副标题：口述条目 + 长期事实分开说，别让「4 项」里混着档案里的话。 */
+function oralSub(st, sheetCount) {
+  const bits = [sheetCount + " 张交接单"];
+  const facts = num(st.facts, 0);
+  if (facts > 0) bits.push("另有 " + facts + " 条长期事实");
+  return bits.join(" · ");
+}
+
+/* 回执卡上只放短句：卡片只有 1/4 屏宽，长句会折三行。细节在弹层里说。 */
+function confirmSub(c, fallback) {
+  if (!c || !c.by) return fallback || "接班的人签字";
+  const who = [c.by, c.byId, c.at].filter(Boolean).join(" ");
+  const diff = num(c.addedAfter, 0);
+  const fresh = num(c.newBeds, 0);
+  const marks = [];
+  if (diff > 0) marks.push("补 " + diff + " 条");
+  else if (diff < 0) marks.push("删 " + (-diff) + " 条");
+  if (fresh > 0) marks.push("新交 " + fresh + " 位");
+  return marks.length ? who + " · " + marks.join(" · ") : who;
+}
+
+/* 回执：签字那一刻她看到了几张单、几条，现在账上是几条。
+   差额只算她看过的那几张单；确认之后又交的下一位，另起一行说。 */
+async function showReceipt() {
+  const v = store.view || {};
+  const c = v.confirm || {};
+  if (!c.by) return undefined;
+  const beds = (c.seenBeds || []).map((b) => b + " 床").join("、");
+  const diff = num(c.addedAfter, 0);
+  const fresh = num(c.newBeds, 0);
+  const diffLine = diff > 0
+    ? '<p class="a-warn">确认之后又补了 ' + diff + " 条：这几条补进的是她签字看过的那几张单，" +
+      "不在她签字时看到的那一份里。"
+    : diff < 0
+      ? '<p class="a-warn">确认之后删掉了 ' + (-diff) + " 条：她签字时看到的是 " +
+        num(c.seenItems) + " 条，现在少了几条。</p>"
+      : "";
+  const freshLine = fresh > 0
+    ? '<p class="a-caliber">确认之后又交了 ' + fresh + " 位：那是新的单，不算进她签字看过的那几张。"
+    : "";
+  const body =
+    '<table class="tbl a-dense"><tbody>' +
+      "<tr><th>谁签的</th><td>" + byText(c.by, c.byId) + "</td></tr>" +
+      "<tr><th>什么时候</th><td>" + esc(c.at || "—") + "</td></tr>" +
+      "<tr><th>看到的单</th><td>" + (beds || "—") + "</td></tr>" +
+      "<tr><th>看到几条</th><td>" + num(c.seenItems) + " 条</td></tr>" +
+      "<tr><th>这几张单现在</th><td>" + num(num(c.seenItems) + diff) + " 条</td></tr>" +
+      "<tr><th>全科账上</th><td>" + num(c.count) + " 条" +
+        (fresh > 0 ? "（含之后新交的 " + fresh + " 位）" : "") + "</td></tr>" +
+    "</tbody></table>" +
+    diffLine + freshLine +
+    '<p class="a-caliber">回执证明的是「她签字时看到了这份」，不是「这份后来没变」。' +
+    "变了就写在差额里，不替任何人圆。</p>";
+  await guardModal(() => modal({
+    title: "交接确认回执",
+    sub: "确认由接班的人做，交班的人不能替对方签字",
+    body,
+    wide: false,
+    actions: [{ label: "知道了", primary: true }],
+  }));
+  return undefined;
+}
+
+/* 改过的条目：谁改的、改前是什么。以前只在审计里，院长看到的永远是改完的样子。
+   没人改过时整块不出现。 */
+function revisionsSection(rows, title) {
+  const list = rows || [];
+  if (!list.length) return "";
   return (
-    '<div class="a-num' + (tone ? " " + tone : "") + '">' +
-      '<div class="a-num-v' + (small ? " a-text" : "") + '">' + esc(value) + "</div>" +
-      '<div class="a-num-l">' + esc(label) + (sub ? "<span>" + esc(sub) + "</span>" : "") + "</div>" +
+    '<div class="a-sub-block">' +
+      "<h4>" + esc(title || "改过的条目") + '<span class="sub">' + list.length + " 处 · 改前是什么也在</span></h4>" +
+      '<div class="table-wrap"><table class="tbl a-dense">' +
+        "<thead><tr><th>时间</th><th>谁</th><th>改前</th><th>改后</th></tr></thead><tbody>" +
+        list.map((r) => (
+          "<tr>" +
+            '<td class="num">' + esc(when(r.at) || r.t || "—") + "</td>" +
+            "<td>" + byText(r.who, r.byId) + "</td>" +
+            "<td>" + esc(r.before || "—") + "</td>" +
+            "<td>" + esc(r.after || "—") + "</td>" +
+          "</tr>"
+        )).join("") +
+      "</tbody></table></div>" +
     "</div>"
+  );
+}
+
+/* 紧急条：院长唯一需要「立刻」知道的三件事。没有就一行也不占。 */
+function urgentLine(u) {
+  const urgent = u || {};
+  const bits = [];
+  if (urgent.call) bits.push(urgent.call + " 个呼叫没人接");
+  if (urgent.med) bits.push(urgent.med + " 个用药问题没确认");
+  if (urgent.risk) bits.push(urgent.risk + " 件九防风险还没关");
+  if (!bits.length) return "";
+  return '<div class="a-urgent">⚠ ' + esc(bits.join(" · ")) +
+    "——都在下面「未闭合」里；关掉时必须写一句怎么处理的。</div>";
+}
+
+/* 这一班交全了吗：具名交接 / 只被一句「都正常」带过 / 一次都没提到。
+   三种互斥、相加等于在院人数。没提到的那几位不替护理员保证正常。 */
+function coveragePanel(c) {
+  if (!c || !c.total) return "";
+  const pct = (n) => ((n / c.total) * 100).toFixed(1);
+  const beds = (list) => (list && list.length ? "（" + list.map((b) => b + " 床").join("、") + "）" : "");
+  if (c.started === false) {
+    // 还没有任何交接单时，「没提到」不是结论——那是还没开始交班。
+    // 这时候画满一条红，等于把 08:00 的空早班说成「漏了 6 个人」。
+    // 注意用 === false：老存档快照里没有这个字段，不能因此把有单的那天也说成没交班。
+    return (
+      '<section class="card pad a-block">' +
+        '<h3>这一班交全了吗<span class="sub">还没有交接单</span></h3>' +
+        '<p class="a-zero">今天还没有人交班，所以还谈不上漏没漏。' +
+          "名册上 " + c.total + " 位，等第一张交接单生成，这里才会出现谁被说到、谁只被一句「都正常」带过、谁一次都没提到。</p>" +
+      "</section>"
+    );
+  }
+  const covered = c.total - c.unmentioned;
+  return (
+    '<section class="card pad a-block">' +
+      "<h3>这一班交全了吗<span class=\"sub\">" + covered + " / " + c.total + " 位有结论</span></h3>" +
+      '<div class="a-cov-bar" role="img" aria-label="交接覆盖分布">' +
+        (c.named ? '<i class="named" style="width:' + pct(c.named) + '%"></i>' : "") +
+        (c.blanket ? '<i class="blanket" style="width:' + pct(c.blanket) + '%"></i>' : "") +
+        (c.unmentioned ? '<i class="miss" style="width:' + pct(c.unmentioned) + '%"></i>' : "") +
+      "</div>" +
+      '<div class="a-cov-line">' +
+        '<span><i class="a-dot named"></i><b>' + c.named + "</b> 位具名交接" + esc(beds(c.namedBeds)) + "</span>" +
+        '<span><i class="a-dot blanket"></i><b>' + c.blanket + "</b> 位只被一句「都正常」带过" + esc(beds(c.blanketBeds)) + "</span>" +
+        (c.unmentioned
+          ? '<span class="bad"><i class="a-dot miss"></i><b>' + c.unmentioned + "</b> 位一次都没提到" + esc(beds(c.unmentionedBeds)) + "</span>"
+          : '<span class="ok"><i class="a-dot named"></i>每一位都有结论</span>') +
+        (c.gone ? '<span class="muted">另有 ' + c.gone + " 位已不在名册（有交接单）" + esc(beds(c.goneBeds)) + "</span>" : "") +
+      "</div>" +
+      '<p class="a-caliber">「都正常」是一句话，「有一张单」才是一次交接。' +
+        "没提到的那几位不替护理员保证正常。" +
+        (c.todoMissing ? "另有交接单缺「要你跟什么」，接班的人看不到这一条。" : "") +
+      "</p>" +
+    "</section>"
+  );
+}
+
+/* 已经关掉的事：院长要看的不是「关了」，是「怎么关的、谁关的」。
+   没有被关过的事时整块不出现——空块只会把看板撑长。 */
+function closedSection(closed, title) {
+  const rows = closed || [];
+  if (!rows.length) return "";
+  return (
+    '<section class="card pad a-block">' +
+      "<h3>" + esc(title || "关掉的事") + '<span class="sub">' + rows.length + " 项 · 谁、怎么处理的都留着</span></h3>" +
+      '<div class="table-wrap"><table class="tbl a-dense">' +
+        "<thead><tr><th>事项</th><th>类别</th><th>怎么处理的</th><th>谁 · 什么时候</th></tr></thead><tbody>" +
+        rows.map((o) => (
+          "<tr>" +
+            "<td>" + esc(o.text || "") + "</td>" +
+            '<td class="muted">' + esc(KIND_LABEL[o.kind] || "遗留") + "</td>" +
+            "<td>" + esc(o.resolution || "—") + "</td>" +
+            "<td>" + byText(o.by, o.byId) + " " + esc(o.atLabel || when(o.at)) + "</td>" +
+          "</tr>"
+        )).join("") +
+      "</tbody></table></div>" +
+    "</section>"
+  );
+}
+
+/* 护理记录标题带上「最近 N 条 / 共 M 条」：卡片上的数字是总数，
+   明细只有最近 60 条——不写清楚，就是「卡片 80、点开 60」。 */
+function careTitle(v) {
+  const total = num((v && v.careTotal) || 0, 0);
+  const shown = num((v && v.careShown) || 0, 0);
+  if (!total || shown >= total) return "护理记录记了什么";
+  return "护理记录记了什么（最近 " + shown + " 条，共 " + total + " 条）";
+}
+
+/* 数字背后的行。用原生 details：不点不占地方，点开就是那几位。
+   data-dk 是它的稳定名字，整块重绘时按这个名字恢复展开状态。 */
+function detailBlock(title, empty, rows, dk) {
+  const list = rows || [];
+  return (
+    '<details class="a-detail" data-dk="' + esc(dk || title) + '">' +
+      "<summary>" + esc(title) + ' <span>' + list.length + "</span></summary>" +
+      (list.length
+        ? '<ul class="a-detail-list">' + list.map((r) => "<li>" + r + "</li>").join("") + "</ul>"
+        : '<div class="a-zero">' + esc(empty) + "</div>") +
+    "</details>"
+  );
+}
+
+/* 一次只开一个弹层：双击卡片 / 连点两下按钮不会叠出两个。 */
+async function guardModal(fn) {
+  if (modalOpen) return undefined;
+  modalOpen = true;
+  try {
+    return await fn();
+  } finally {
+    modalOpen = false;
+  }
+}
+
+function numCard(value, label, sub, tone, small, act, more) {
+  const inner =
+    '<div class="a-num-v' + (small ? " a-text" : "") + '">' + esc(value) + "</div>" +
+    '<div class="a-num-l">' + esc(label) + (sub ? "<span>" + esc(sub) + "</span>" : "") + "</div>";
+  if (!act) return '<div class="a-num' + (tone ? " " + tone : "") + '">' + inner + "</div>";
+  // 能点的数字：卡片本身就是入口（在院→名册、交接项→明细、未闭合→列表、确认→回执）。
+  return (
+    '<button type="button" class="a-num a-num-btn' + (tone ? " " + tone : "") + '"' +
+      ' data-act="' + esc(act) + '">' +
+      inner +
+      '<span class="a-num-more">' + esc(more || "打开 ›") + "</span>" +
+    "</button>"
   );
 }
 
@@ -427,19 +698,57 @@ function miniCell(value, label, hint) {
   );
 }
 
-function shiftRow(s) {
+function shiftRow(s, i) {
+  // who 是从「谁交的班 / 谁签的字」推出来的；还没人交班时它就是空的。
+  // 空着不写，这一行只剩一个时间窗，看起来像"没数据"；写清楚才好判断。
+  const who = s.who || (i === 0 ? "还没有人交班" : "还没有人接班");
   return (
-    '<div class="a-shift">' +
-      '<div class="a-shift-l">' +
+    '<button type="button" class="a-shift a-shift-btn" data-act="shift-members" data-i="' + num(i, 0) + '"' +
+      ' title="看这一班系统看见谁动过手">' +
+      '<span class="a-shift-l">' +
         "<b>" + esc(s.name || "班次") + "</b>" +
-        "<span>" + [s.who, s.range].filter(Boolean).map(esc).join(" · ") + "</span>" +
-      "</div>" +
-      '<div class="a-shift-r">' +
+        "<span>" + [who, s.range].filter(Boolean).map(esc).join(" · ") + "</span>" +
+      "</span>" +
+      '<span class="a-shift-r">' +
         pill(s.state || "—", shiftTone(s.state)) +
         (s.at ? '<span class="a-shift-t">' + esc(s.at) + "</span>" : "") +
-      "</div>" +
-    "</div>"
+        '<span class="a-shift-more">看这一班 ›</span>' +
+      "</span>" +
+    "</button>"
   );
+}
+
+/* 点班次行：这一班（按班次时间窗）系统看见谁动过手。不写「在岗几人」。 */
+async function showShiftMembers(i) {
+  const v = store.view || {};
+  const shifts = v.shifts || [];
+  const s = shifts[i];
+  if (!s) return undefined;
+  const rows = s.members || [];
+  const body = rows.length
+    ? '<div class="table-wrap"><table class="tbl a-dense">' +
+        "<thead><tr><th>谁</th><th>这一班做了什么</th><th>最后动作</th></tr></thead><tbody>" +
+        rows.map((m) => (
+          "<tr>" +
+            "<td>" + byText(m.name, m.id) + "</td>" +
+            "<td>" + (m.acts && m.acts.length
+              ? m.acts.map((a) => esc(a)).join("<br>")
+              : '<span class="muted">没有动作记录</span>') + "</td>" +
+            '<td class="num">' + esc(when(m.last) || "—") + "</td>" +
+          "</tr>"
+        )).join("") +
+        "</tbody></table></div>" +
+        '<p class="a-caliber">系统看不见「人到没到岗」，只看得见谁交的班、谁签的字、谁补录过、谁关掉了哪件事。' +
+        "没有账号的人不会出现在这里——不是她不干活，是系统真的没看见。</p>"
+    : '<div class="a-zero">这一班里，系统没有看到任何动作记录。</div>';
+  await guardModal(() => modal({
+    title: s.name + " · " + (s.range || ""),
+    sub: s.state + (s.at ? " · " + s.at : "") + " · 系统看见 " + rows.length + " 位动过手",
+    body,
+    wide: true,
+    actions: [{ label: "知道了", primary: true }],
+  }));
+  return undefined;
 }
 
 function shiftTone(state) {
@@ -467,12 +776,14 @@ function openRow(o) {
 
 function sheetRow(x) {
   const items = x.items || [];
+  const oral = x.oral == null ? items.filter((i) => i.k !== "fact").length : num(x.oral);
+  const facts = items.length - oral;
   return (
     '<div class="a-sheet">' +
       '<div class="a-sheet-h">' +
         "<b>" + esc(x.bedLabel || bedLabel(x.bed)) + "</b>" +
         '<span class="a-sheet-time">' + [x.by ? byText(x.by, x.byId) : "", esc(x.at || "")].filter(Boolean).join(" · ") + "</span>" +
-        '<span class="pill">' + items.length + " 项</span>" +
+        '<span class="pill">' + oral + " 项" + (facts > 0 ? " · 事实 " + facts : "") + "</span>" +
       "</div>" +
       '<div class="a-chips">' + items.map(itemChip).join("") + "</div>" +
       (x.missing ? '<div class="a-warn">有一条「要你跟什么」没交代，接班的人看不到。</div>' : "") +
@@ -496,31 +807,16 @@ function itemChip(item) {
   );
 }
 
-/* 这一班谁动过手：只写有证据的动作，不编「在岗人数」。
-   系统看不见人到没到岗，只看得见谁交的班、谁签的字、谁关掉了什么。 */
-function doersSection(doers, dayLabel) {
-  const rows = doers || [];
+/* 打印抬头：纸上要有机构、日期、打印时间，正式交材料才像个东西。 */
+function printHead(subtitle) {
+  const org = ((roster && roster.org) || store.org || {});
+  const name = org.short_name || org.shortName || org.name || "接班";
   return (
-    '<section class="card pad a-block">' +
-      "<h3>这一班谁动过手<span class=\"sub\">" + esc(dayLabel || "最近的动作") + " · " +
-        rows.length + " 位</span></h3>" +
-      (rows.length
-        ? '<div class="table-wrap"><table class="tbl a-dense">' +
-            "<thead><tr><th>谁</th><th>做了什么</th><th>最后动作</th></tr></thead><tbody>" +
-            rows.map((row) => (
-              "<tr>" +
-                "<td>" + byText(row.name, row.id) + "</td>" +
-                "<td>" + (row.acts && row.acts.length
-                  ? row.acts.map((a) => esc(a)).join("<br>")
-                  : '<span class="muted">没有动作记录</span>') + "</td>" +
-                '<td class="num">' + esc(when(row.last) || "—") + "</td>" +
-              "</tr>"
-            )).join("") +
-            "</tbody></table></div>" +
-            '<p class="a-caliber">系统看不见「人到没到岗」，只看得见谁交的班、谁签的字、谁补录过、谁关掉了哪件事。' +
-            "没有账号的人不会出现在这张表里——不是她不干活，是系统真的没看见。</p>"
-        : '<div class="a-zero">还没有人在这份账上动过手。</div>') +
-    "</section>"
+    '<div class="a-print-head a-print-only">' +
+      "<b>" + esc(name) + "</b>" +
+      "<span>" + esc(subtitle) + "</span>" +
+      "<span>打印时间 " + esc(clockText(new Date())) + "</span>" +
+    "</div>"
   );
 }
 
@@ -624,7 +920,14 @@ function archiveDayPanel(dayKey) {
     '<div class="a-toolbar">' +
       '<button type="button" class="btn sm ghost" data-act="archive-back">← 回往期</button>' +
       '<span class="a-hint">' + esc(d.date || dayKey) + " · 最后一次刷新 " + esc(d.clock || "—") + "</span>" +
+      '<div class="a-toolbar-right">' +
+        '<button type="button" class="btn sm" data-act="print-day">打印 / 存 PDF</button>' +
+      "</div>" +
     "</div>" +
+
+    printHead("交接班账本 · " + (d.date || dayKey)) +
+
+    urgentLine(d.urgent) +
 
     '<section class="card pad a-block">' +
       '<p class="a-caliber">' + esc(frozenNote) + "</p>" +
@@ -633,25 +936,26 @@ function archiveDayPanel(dayKey) {
         numCard(num(st.open), "当时没关掉", open.length ? "翻回来才看得到当时的样子" : "当时已全部关闭", open.length ? "bad" : "ok") +
         numCard(num(st.residents), "在院", "那天的名册人数", "") +
         numCard(st.confirmed ? "已确认" : "未确认", "交接确认",
-          st.confirmed ? [st.confirmedBy, st.confirmedById, st.confirmedAt].filter(Boolean).join(" ") : "当时还没人签",
+          st.confirmed ? confirmSub(d.confirm, [st.confirmedBy, st.confirmedById, st.confirmedAt].filter(Boolean).join(" ")) : "当时还没人签",
           st.confirmed ? "ok" : "warn", !st.confirmed) +
       "</div>" +
     "</section>" +
 
+    coveragePanel(d.coverage) +
+
     '<section class="card pad a-block">' +
-      '<h3>那天的班次链<span class="sub">' + shifts.length + " 条</span></h3>" +
+      '<h3>那天的班次链<span class="sub">点开看这一班谁动过手</span></h3>' +
       '<div class="a-shifts">' +
         (shifts.length ? shifts.map(shiftRow).join("") : '<div class="a-zero">这天没有班次信息。</div>') +
       "</div>" +
     "</section>" +
-
-    doersSection(d.doers, "那天的动作") +
 
     '<section class="card pad a-block">' +
       '<h3>那天的交接单<span class="sub">' + sheets.length + " 张</span></h3>" +
       (sheets.length
         ? '<div class="a-sheets">' + sheets.map(sheetRow).join("") + "</div>"
         : '<div class="a-zero">这天还没有生成交接单。</div>') +
+      revisionsSection(d.revisions, "那天改过的条目") +
     "</section>" +
 
     '<section class="card pad a-block">' +
@@ -661,22 +965,13 @@ function archiveDayPanel(dayKey) {
         : '<div class="a-zero">那天没有没关掉的事。</div>') +
     "</section>" +
 
-    '<section class="card pad a-block">' +
-      '<h3>那天关掉的事<span class="sub">' + closed.length + " 项 · 谁、怎么处理的都留着</span></h3>" +
-      (closed.length
-        ? '<div class="table-wrap"><table class="tbl a-dense">' +
-            "<thead><tr><th>事项</th><th>类别</th><th>怎么处理的</th><th>谁 · 什么时候</th></tr></thead><tbody>" +
-            closed.map((o) => (
-              "<tr>" +
-                "<td>" + esc(o.text || "") + "</td>" +
-                '<td class="muted">' + esc(KIND_LABEL[o.kind] || "遗留") + "</td>" +
-                "<td>" + esc(o.resolution || "—") + "</td>" +
-                "<td>" + byText(o.by, o.byId) + " " + esc(o.atLabel || when(o.at)) + "</td>" +
-              "</tr>"
-            )).join("") +
-            "</tbody></table></div>"
-          : '<div class="a-zero">那天没有关掉的事。</div>') +
-    "</section>"
+    closedSection(closed, "那天关掉的事") +
+
+    '<p class="a-caliber a-print-only">' +
+      "本页含：" + num(st.count) + " 条交接项 · " + open.length + " 条未闭合 · " +
+      closed.length + " 条已关闭。" +
+      "存的是当天原样的账，不是事后重算的结论。" +
+    "</p>"
   );
 }
 
@@ -710,6 +1005,9 @@ async function lookupDay() {
   } else {
     archiveDay = got.dateKey;
     archiveHint = "";
+    try {
+      history.pushState(null, "", "/admin#archive/" + encodeURIComponent(got.dateKey));
+    } catch (exc) { /* noop */ }
     paint({ keepScroll: false });
     return;
   }
@@ -987,7 +1285,7 @@ function staffTable(staff) {
     '<div class="table-wrap">' +
       '<table class="tbl a-dense">' +
         "<thead><tr>" +
-          "<th>姓名</th><th>账号</th><th>角色</th><th>班组</th><th>电话</th><th>最近登录</th><th class='a-th-actions'>操作</th>" +
+          "<th>姓名</th><th>账号</th><th>工号</th><th>角色</th><th>班组</th><th>电话</th><th>最近登录</th><th class='a-th-actions'>操作</th>" +
         "</tr></thead>" +
         "<tbody>" +
           staff.map((s) => (
@@ -995,6 +1293,7 @@ function staffTable(staff) {
               "<td><b>" + esc(s.display_name) + "</b>" +
                 (s.title && s.title !== (ROLE_LABEL[s.role] || "") ? '<div class="a-sub">' + esc(s.title) + "</div>" : "") + "</td>" +
               '<td class="a-mono">' + esc(s.username) + "</td>" +
+              (s.staff_no ? '<td class="a-mono">' + esc(s.staff_no) + "</td>" : '<td><span class="muted">没填</span></td>') +
               "<td>" + pill(ROLE_LABEL[s.role] || s.role || "—", ROLE_PILL[s.role] || "") + "</td>" +
               "<td>" + (s.team_name ? esc(s.team_name) : '<span class="muted">未分组</span>') + "</td>" +
               '<td class="num">' + dash(s.phone) + "</td>" +
@@ -1233,16 +1532,45 @@ function handleAct(act, el) {
   if (el.dataset.busy === "1") return undefined;
   if (act === "refresh") return onRefresh(el);
   if (act === "archive-lookup") return lookupDay(el);
+  if (act === "print-day") {
+    // 打印的是当前这一页：页签、按钮、查账条都在 @media print 里藏掉。
+    window.print();
+    return undefined;
+  }
+  if (act === "goto-org") {
+    switchTab("org");
+    return undefined;
+  }
+  if (act === "jump-sheets" || act === "jump-open") {
+    // 数字卡点开：滚到它对应的那一块。不弹层——院长要的是在同一页往下看。
+    const node = document.getElementById(act === "jump-open" ? "block-open" : "block-sheets");
+    if (node) {
+      node.scrollIntoView({ behavior: "smooth", block: "start" });
+      node.classList.add("a-flash");
+      setTimeout(() => node.classList.remove("a-flash"), 1200);
+    }
+    return undefined;
+  }
   if (act === "archive-open") {
     archiveDay = el.dataset.day || null;
     archiveHint = "";
+    try {
+      history.pushState(null, "", "/admin#archive/" + encodeURIComponent(archiveDay || ""));
+    } catch (exc) { /* noop */ }
     paint({ keepScroll: false });
     return undefined;
   }
   if (act === "archive-back") {
     archiveDay = null;
+    try { history.replaceState(null, "", "/admin#archive"); } catch (exc) { /* noop */ }
     paint({ keepScroll: false });
     return undefined;
+  }
+  if (act === "shift-members") {
+    return showShiftMembers(Number(el.dataset.i) || 0);
+  }
+  if (act === "confirm-receipt") {
+    return showReceipt();
   }
   if (act === "bed-new") return openBedSheet(null);
   if (act === "bed-edit") {
@@ -1594,9 +1922,16 @@ async function openStaffSheet(staff) {
     "</div>" +
     '<div class="form-row">' +
       textField("职称", "title", staff ? staff.title : "", { optional: true, maxlength: 30, help: "不填就用角色默认" }) +
+      textField("工号", "staff_no", staff ? staff.staff_no : "", {
+        optional: true, maxlength: 20,
+        help: "账本上认人靠它；不填就只写姓名",
+      }) +
+    "</div>" +
+    '<div class="form-row">' +
       selectField("班组", "team_id", [{ value: "", label: "未分组" }].concat(
         teams.map((t) => ({ value: String(t.id), label: t.name }))
       ), staff && staff.team_id ? String(staff.team_id) : "") +
+      '<div></div>' +
     "</div>" +
     '<div class="form-row">' +
       (edit
@@ -1647,6 +1982,7 @@ async function openStaffSheet(staff) {
           password: password,
           role: role,
           title: val(form, "title"),
+          staff_no: val(form, "staff_no"),
           phone: val(form, "phone"),
           team_id: team ? Number(team) : null,
         });
@@ -1657,6 +1993,7 @@ async function openStaffSheet(staff) {
         id: staff.id,
         display_name: name,
         title: val(form, "title"),
+        staff_no: val(form, "staff_no"),
         role: role,
         team_id: team ? Number(team) : null,
         phone: val(form, "phone"),

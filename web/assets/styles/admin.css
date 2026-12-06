@@ -286,3 +286,110 @@
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
+
+/* urgent strip: the three things a director must know right now */
+.a-urgent {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--red);
+  border-radius: var(--radius);
+  background: var(--red-s);
+  font-size: 13.5px;
+}
+
+/* coverage bar: named / blanket / unmentioned, exclusive and summing to total */
+.a-cov-bar {
+  display: flex;
+  height: 12px;
+  margin: 10px 0 8px;
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--line);
+}
+.a-cov-bar i { display: block; height: 100%; }
+.a-cov-bar .named { background: var(--green); }
+.a-cov-bar .blanket { background: var(--amber); }
+.a-cov-bar .miss { background: var(--red); }
+.a-cov-line {
+  display: flex; flex-wrap: wrap; gap: 6px 18px;
+  font-size: 13px;
+}
+.a-cov-line span { display: inline-flex; align-items: center; gap: 6px; }
+.a-cov-line .bad { color: var(--red); }
+.a-cov-line .ok { color: var(--green); }
+.a-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; }
+.a-dot.named { background: var(--green); }
+.a-dot.blanket { background: var(--amber); }
+.a-dot.miss { background: var(--red); }
+
+/* details: the rows behind a number, only taking space when opened */
+.a-detail { margin-top: 10px; padding-top: 8px; border-top: 1px dashed var(--line); }
+.a-detail summary { cursor: pointer; font-size: 13px; color: var(--muted); }
+.a-detail summary span {
+  margin-left: 4px; padding: 0 5px;
+  border-radius: 8px; background: var(--line);
+  font-size: 11.5px;
+}
+.a-detail-list { margin: 8px 0 0; padding-left: 18px; font-size: 13px; line-height: 1.7; }
+
+.a-print-only { display: none; }
+
+@media print {
+  .topbar, .a-tabs, .a-toolbar, .a-lookup, .a-head-right,
+  .btn, .toast, .modal-scrim { display: none !important; }
+  body { background: #fff; }
+  .wrap { max-width: none; padding: 0; }
+  .card { border-color: #bbb; box-shadow: none; break-inside: avoid; }
+  .a-print-only { display: block; }
+}
+
+/* shift row is a button now: same look, plus a hint that it opens */
+.a-shift-btn {
+  width: 100%;
+  background: none;
+  border-left: 0; border-right: 0; border-bottom: 0;
+  font: inherit; color: inherit; text-align: left;
+  cursor: pointer;
+}
+.a-shift-btn:hover { background: var(--paper); }
+.a-shift-btn:focus-visible { outline: 2px solid var(--clay); outline-offset: -2px; }
+.a-shift-more { font-size: 12px; color: var(--clay); white-space: nowrap; }
+
+/* clickable number card (receipt): same look, plus a hint */
+.a-num-btn {
+  width: 100%;
+  font: inherit; color: inherit; text-align: left;
+  cursor: pointer;
+}
+.a-num-btn:hover { border-color: var(--clay); }
+.a-num-btn:focus-visible { outline: 2px solid var(--clay); outline-offset: 2px; }
+.a-num-more { display: block; margin-top: 4px; font-size: 12px; color: var(--clay); }
+
+/* print: screen-only hints do not belong on paper */
+@media print {
+  .a-num-more, .a-shift-more { display: none !important; }
+  .a-detail { break-inside: avoid; }
+  .a-detail summary { color: var(--ink); }
+}
+
+/* print header: institution, day, printed at */
+.a-print-head { display: none; }
+.a-footnote { border-top: 0; margin-top: 4px; }
+.a-footnote summary { color: var(--faint); }
+.a-sub-block { margin-top: 12px; }
+.a-sub-block h4 { font-size: 13.5px; margin: 0 0 6px; }
+.a-sub-block h4 .sub { margin-left: 6px; font-weight: 400; color: var(--faint); font-size: 12.5px; }
+/* jump target flash: a card that scrolls into view blinks once */
+.a-flash { animation: a-flash 1.2s ease-out 1; }
+@keyframes a-flash {
+  0% { box-shadow: 0 0 0 3px var(--clay); }
+  100% { box-shadow: 0 0 0 0 transparent; }
+}
+@media print {
+  .a-print-head {
+    display: flex; gap: 14px; align-items: baseline; flex-wrap: wrap;
+    margin-bottom: 10px; padding-bottom: 6px; border-bottom: 1px solid #999;
+    font-size: 12px;
+  }
+  .a-print-head b { font-size: 15px; }
+}

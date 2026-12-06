@@ -418,6 +418,153 @@ class DomainTest(unittest.TestCase):
         self.assertTrue(any("确认接班" in x for x in by_id["HL-0901"]["acts"]))
         # 两个同名的人分成两行，没有并成一条
         self.assertEqual(len(doers), 2, doers)
+    # ── 9. 院长的四个数字背后得有行 ──
+    def test_coverage_splits_into_three_and_adds_up(self):
+        self.say("三床咳得厉害")
+        self.say("两小时看一次")
+        self.finish()
+        v = state.view_for("admin", "院长")
+        c = v["coverage"]
+        self.assertEqual(c["total"], len(state.residents()))
+        self.assertEqual(c["named"], 1)
+        self.assertEqual(c["namedBeds"], [3])
+        self.assertEqual(c["named"] + c["blanket"] + c["unmentioned"], c["total"])
+        # 「其余几位都正常」是那句承诺，算一句带过；不能算成逐个交过
+        self.assertGreater(c["blanket"], 0)
+        self.assertEqual(c["blanketBeds"], sorted(c["blanketBeds"]))
+        self.assertNotIn(3, c["blanketBeds"])
+        self.assertEqual(c["unmentioned"], 0, c)
+
+    def test_coverage_flags_people_nobody_mentioned(self):
+        """没有交接单时，谁都不能算「已交」：这几位必须露出来。"""
+        c = state.view_for("admin", "院长")["coverage"]
+        self.assertEqual(c["named"], 0)
+        self.assertEqual(c["blanket"], 0)
+        self.assertEqual(c["unmentioned"], c["total"])
+        self.assertEqual(c["unmentionedBeds"], sorted(r["bed"] for r in state.residents()))
+
+    def test_urgent_counts_calls_and_meds(self):
+        self.assertEqual(state.view_for("admin", "院长")["urgent"]["call"], 0)
+        state.apply("elder", "王秀兰", "elder.call", {}, bed=3)
+        self.assertEqual(state.view_for("admin", "院长")["urgent"]["call"], 1)
+
+    def test_closed_items_stay_on_the_ledger_with_how_they_were_closed(self):
+        self.say("三床咳得厉害")
+        self.say("两小时看一次")
+        self.finish()
+        v = state.view_for("admin", "院长")
+        oid = v["open"][0]["id"]
+        state.apply("relief", {"id": "HL-0901", "name": "小周"}, "open.close",
+                    {"id": oid, "note": "已到床边看过，痰吸出来了"})
+        v2 = state.view_for("admin", "院长")
+        self.assertEqual(len(v2["open"]), len(v["open"]) - 1)
+        self.assertTrue(v2["closed"], "关掉的事不能从院长端消失")
+        row = v2["closed"][0]
+        self.assertEqual(row["resolution"], "已到床边看过，痰吸出来了")
+        self.assertEqual(row["by"], "小周")
+        self.assertEqual(row["byId"], "HL-0901")
+        self.assertTrue(row["atLabel"])
+
+    def test_number_cards_have_rows_behind_them(self):
+        self.say("三床咳得厉害")
+        state.apply("nurse", "李秀莲", "nurse.note", {"bed": 3, "text": "早饭吃了一碗粥", "kind": "meal"})
+        v = state.view_for("admin", "院长")
+        self.assertEqual(len(v["changedList"]), v["ward"]["changed"])
+        self.assertEqual(len(v["careList"]), v["ward"]["records"])
+        self.assertEqual(len(v["pendingList"]), v["ward"]["pending"])
+        # 待核实只给冲突点，不给老人原话——原话在隔离区，不在院长端转述
+        for p in v["pendingList"]:
+            self.assertNotIn("text", p)
+    # ── 10. 重启之后，谁的事还认得是谁的 ──
+    def test_events_and_pending_keep_their_bed_across_a_restart(self):
+        """bed 必须落库：不然重启后家属端会看到全院记录、院长端待核实没了床号。"""
+        state.apply("elder", "王秀兰", "elder.say", {"text": "我女儿今天来接我吗"}, bed=3)
+        state.apply("nurse", "李秀莲", "nurse.note",
+                    {"bed": 4, "text": "4 床说腿疼", "kind": "act"})
+        self.assertTrue(state.STATE["pending"], "这句话和档案冲突，应该进隔离区")
+
+        memory.save(state.STATE)
+        again = memory.load()
+        self.assertEqual(again["pending"][0]["bed"], 3)
+        self.assertEqual([e["bed"] for e in again["events"] if e["type"] == "护理记录"], [4])
+
+        # 把读回来的状态装上：家属端只该看到自己那一位的记录
+        state.STATE["events"] = again["events"]
+        state.STATE["pending"] = again["pending"]
+        fam = state.view_for("family", "女儿", bed=3)
+        self.assertFalse(any("腿疼" in e["text"] for e in fam["timeline"]),
+                         "重启后 4 床的记录串到 3 床家属的时间线里了")
+        # 院长端待核实明细还写着床号
+        v = state.view_for("admin", "院长")
+        self.assertEqual(v["pendingList"][0]["bed"], 3)
+    # ── 11. 回执差额 / 修订痕迹 / 班次归属 ──
+    def test_receipt_says_what_was_added_after_signing(self):
+        a = {"id": "HL-0731", "role": "nurse", "name": "李秀莲"}
+        state.apply("nurse", a, "nurse.say", {"text": "三床咳得厉害"})
+        state.apply("nurse", a, "nurse.say", {"text": "两小时看一次"})
+        state.apply("nurse", a, "nurse.say", {"text": "都正常"})
+        state.apply("relief", {"id": "HL-0800", "name": "小周"}, "nurse.confirm", {})
+        c = state.view_for("admin", "院长")["confirm"]
+        self.assertEqual(c["seenItems"], c["count"])
+        self.assertEqual(c["addedAfter"], 0)
+
+        # 签字之后又补了一条：差额要能算出来，而且要说明不在她签字看到的那份里
+        state.apply("nurse", a, "nurse.say", {"text": "三床还咳，痰更黄了"})
+        c2 = state.view_for("admin", "院长")["confirm"]
+        self.assertEqual(c2["count"], c2["seenItems"] + 1)
+        self.assertEqual(c2["addedAfter"], 1)
+
+    def test_edits_leave_a_readable_trace(self):
+        a = {"id": "HL-0731", "role": "nurse", "name": "李秀莲"}
+        state.apply("nurse", a, "nurse.say", {"text": "三床咳得厉害"})
+        state.apply("nurse", a, "nurse.say", {"text": "两小时看一次"})
+        state.apply("nurse", a, "nurse.say", {"text": "都正常"})
+        state.apply("nurse", a, "nurse.edit", {"index": 0, "text": "咳嗽比昨天多"})
+
+        revs = state.view_for("admin", "院长")["revisions"]
+        self.assertTrue(revs, "改过交接单，账上就该有一行")
+        self.assertEqual(revs[-1]["who"], "李秀莲")
+        self.assertEqual(revs[-1]["byId"], "HL-0731")
+        self.assertEqual(revs[-1]["after"], "咳嗽比昨天多")
+        self.assertTrue(revs[-1]["before"])
+
+    def test_shift_rows_carry_the_actions_inside_their_window(self):
+        a = {"id": "HL-0731", "role": "nurse", "name": "李秀莲"}
+        state.apply("nurse", a, "nurse.say", {"text": "三床咳得厉害"})
+        state.apply("nurse", a, "nurse.say", {"text": "两小时看一次"})
+        state.apply("nurse", a, "nurse.say", {"text": "都正常"})
+        state.apply("relief", {"id": "HL-0800", "name": "小周"}, "nurse.confirm", {})
+
+        rows = state.view_for("admin", "院长")["shifts"]
+        self.assertEqual(len(rows), 2)
+        current = rows[0]["members"]
+        ids = [m["id"] for m in current]
+        self.assertIn("HL-0731", ids)
+        self.assertTrue(any("交班" in a for m in current if m["id"] == "HL-0731" for a in m["acts"]))
+        # 下一个班还没开始：它的窗口里不该出现这一班的动作
+        self.assertEqual(rows[1]["members"], [], rows[1])
+    # ── 12. 没听出床号也不能崩 ──
+    def test_followup_answer_without_a_bed_does_not_crash(self):
+        """护理员先说了症状但没提床号，接着回答追问——这里以前会 500。"""
+        state.apply("nurse", "李秀莲", "nurse.say", {"text": "痰偏黄，咳得厉害"})
+        state.apply("nurse", "李秀莲", "nurse.say", {"text": "晚上每两小时看一次"})
+        self.assertTrue(state.STATE["nurse"]["slots"]["todo"])
+        self.assertIn("每两小时", state.STATE["nurse"]["slots"]["todo"])
+    # ── 12. 没听出床号也不能崩 ──
+    def test_followup_answer_without_a_bed_does_not_crash(self):
+        """护理员先说了症状但没提床号，接着回答追问——这里以前会 500。"""
+        state.apply("nurse", "李秀莲", "nurse.say", {"text": "痰偏黄，咳得厉害"})
+        state.apply("nurse", "李秀莲", "nurse.say", {"text": "晚上每两小时看一次"})
+        self.assertTrue(state.STATE["nurse"]["slots"]["todo"])
+        self.assertIn("每两小时", state.STATE["nurse"]["slots"]["todo"])
+
+    def test_staff_number_is_used_not_the_database_id(self):
+        """账本上写工号；数据库自增 id 只是行号，不能冒充工号。"""
+        self.assertEqual(state.person({"id": 2, "name": "李秀莲"}), ("李秀莲", ""))
+        self.assertEqual(state.person({"id": 2, "name": "李秀莲", "staffNo": "HL-0731"}),
+                         ("李秀莲", "HL-0731"))
+        self.assertEqual(state.person({"id": "HL-0731", "name": "李秀莲"}),
+                         ("李秀莲", "HL-0731"))
 
 
 if __name__ == "__main__":

@@ -93,7 +93,9 @@ class ClockTest(unittest.TestCase):
         state.apply("nurse", "李秀莲", "nurse.say", {"text": "都正常"})
         self.assertTrue(state.STATE["handovers"])
         key = next(iter(state.STATE["handovers"]))
-        state.STATE["handovers"][key]["atISO"] = "2026-12-03T16:20:00+08:00"
+        # 钉在「今天这个班次日」的 16:20：挂钟日跟班次日不是一回事（凌晨差一天），
+        # 用 clock.now().date() 会在夜班时段把单写到明天，两边口径就分叉了。
+        state.STATE["handovers"][key]["atISO"] = state.day_key() + "T16:20:00+08:00"
         rows = state._shift_rows()
         self.assertEqual(rows[0]["name"], "早班", rows)
         self.assertEqual(rows[0]["range"], "07:00–16:30")

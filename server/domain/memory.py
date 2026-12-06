@@ -34,7 +34,8 @@ CREATE TABLE IF NOT EXISTS events (
   at    TEXT,
   type  TEXT,
   text  TEXT,
-  tag   TEXT
+  tag   TEXT,
+  bed   INTEGER
 );
 CREATE TABLE IF NOT EXISTS pending (
   seq    INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -43,7 +44,8 @@ CREATE TABLE IF NOT EXISTS pending (
   text   TEXT,
   who    TEXT,
   conflict TEXT,
-  status TEXT
+  status TEXT,
+  bed    INTEGER
 );
 CREATE TABLE IF NOT EXISTS audit (
   seq    INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -98,8 +100,11 @@ def _migrate(conn):
     add("open_items", (("kind", "TEXT"), ("resolution", "TEXT"), ("closed_at", "TEXT"),
                        ("last_at", "TEXT"), ("closed_label", "TEXT"), ("by_id", "TEXT")))
     add("audit", (("at", "TEXT"), ("by_id", "TEXT")))
+    # bed 这两列以前没存：重启后事件与待核实条目分不清是哪一位。
+    # 家属端的时间线靠它裁剪（bed 为空会被当成「全院的」发给每一位家属），
+    # 院长端的待核实明细也靠它写床号。
     add("events", (("at", "TEXT"), ("bed", "INTEGER")))
-    add("pending", (("at", "TEXT"),))
+    add("pending", (("at", "TEXT"), ("bed", "INTEGER")))
 
 
 def init():
@@ -141,8 +146,9 @@ def save(state):
              for e in state["events"]],
         )
         conn.executemany(
-            "INSERT INTO pending(t,at,text,who,conflict,status) VALUES(?,?,?,?,?,?)",
-            [(p.get("t"), p.get("at"), p.get("text"), p.get("who"), p.get("conflict"), p.get("status"))
+            "INSERT INTO pending(t,at,text,who,conflict,status,bed) VALUES(?,?,?,?,?,?,?)",
+            [(p.get("t"), p.get("at"), p.get("text"), p.get("who"), p.get("conflict"),
+              p.get("status"), p.get("bed"))
              for p in state["pending"]],
         )
         conn.executemany(
@@ -188,7 +194,7 @@ def load():
             for r in conn.execute("SELECT * FROM events ORDER BY seq")]
         state["pending"] = [
             {"t": r["t"], "at": r["at"], "text": r["text"], "who": r["who"],
-             "conflict": r["conflict"], "status": r["status"]}
+             "conflict": r["conflict"], "status": r["status"], "bed": r["bed"]}
             for r in conn.execute("SELECT * FROM pending ORDER BY seq")]
         state["audit"] = [
             {"t": r["t"], "at": r["at"], "who": r["who"], "by_id": r["by_id"], "target": r["target"],

@@ -240,12 +240,16 @@ def main():
             "op": "create", "name": "重复的人", "bed_id": bed_ids[3]}, csrf=admin.csrf)
         check("一张床只能住一个人", status == 400, (status, data))
 
-        for username, name, role in (("lixiulian", "李秀莲", "nurse"),
-                                     ("xiaozhou", "小周", "relief")):
+        for username, name, role, staff_no in (("lixiulian", "李秀莲", "nurse", "HL-0731"),
+                                               ("xiaozhou", "小周", "relief", "HL-0812")):
             status, data, _ = admin.post("/api/admin/staff", {
                 "op": "create", "display_name": name, "username": username,
-                "password": "jieban2026", "role": role}, csrf=admin.csrf)
+                "password": "jieban2026", "role": role, "staff_no": staff_no}, csrf=admin.csrf)
             check("建账号：%s" % name, status == 200, data)
+
+        status, data, _ = admin.get("/api/admin/roster")
+        check("员工带工号", any(s.get("staff_no") == "HL-0731" for s in data["roster"]["staff"]),
+              data["roster"].get("staff"))
 
         status, data, _ = admin.get("/api/admin/roster")
         check("名册人数正确", data["roster"]["counts"]["residents"] == 2
@@ -340,6 +344,27 @@ def main():
         check("替班确认接班", status == 200 and data["view"]["confirm"]["by"] == "小周")
         status, data, _ = admin.view()
         check("院长看到已确认", data["view"]["stats"]["confirmed"] is True)
+        sheet = (data["view"].get("handovers") or [{}])[0]
+        check("账本上写的是工号，不是数据库 id", sheet.get("byId") == "HL-0731",
+              sheet.get("byId"))
+
+        print("往期与查账")
+        view = data["view"]
+        days = view.get("archive") or []
+        today = view.get("todayKey")
+        check("院长往期里有今天这一份",
+              bool(days) and days[0].get("dateKey") == today, days[:1])
+        check("今天这一份还在长，不标定稿", days and days[0].get("frozen") is False)
+        check("往期快照带着那天的确认回执与工号",
+              bool(days) and days[0]["stats"].get("confirmedById"), days[0]["stats"])
+        status, data, _ = admin.get("/api/admin/day?q=" + urllib.request.quote("今天"))
+        check("查账：说「今天」就查得到", status == 200 and data.get("found") is True, data)
+        status, data, _ = admin.get("/api/admin/day?q=" + urllib.request.quote("上次那事"))
+        check("查账：听不懂就说听不懂，不猜最近一天",
+              status == 200 and data.get("dateKey") is None, data)
+        status, data, _ = admin.get("/api/admin/day?q=" + urllib.request.quote("12/31"))
+        check("查账：那天没存档就直说没有",
+              status == 200 and data.get("dateKey") and data.get("found") is False, data)
 
         print("往期与查账")
         view = data["view"]
