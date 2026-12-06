@@ -1190,7 +1190,8 @@ export function mount(root) {
   const ICON = {
     cal: '<svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="4.5" width="14" height="12" rx="2.5"/><path d="M3 8.5h14M7 3v3M13 3v3"/></svg>',
     people: '<svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="7.5" cy="7" r="2.6"/><path d="M3 16c0-2.6 2-4.2 4.5-4.2S12 13.4 12 16"/><path d="M13.5 5.2a2.4 2.4 0 0 1 0 4.6M14 16c0-1.7-.6-3-1.6-3.8"/></svg>',
-    home: '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3.5 8.8 10 3.5l6.5 5.3V16a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1z"/><path d="M8 17v-4.6h4V17"/></svg>'
+    home: '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3.5 8.8 10 3.5l6.5 5.3V16a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1z"/><path d="M8 17v-4.6h4V17"/></svg>',
+    panel: '<svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2.6" y="3.4" width="14.8" height="13.2" rx="2.8"/><path d="M7.7 3.4v13.2"/></svg>'
   };
 
   function calBlock(view, ui) {
@@ -1250,7 +1251,8 @@ export function mount(root) {
     const dayOn = ui.tab === "day" && ui.day && ui.day.date;
     return '<aside class="n-side" aria-label="工作区">' +
       '<div class="n-side-h"><span>工作区</span><i>' + esc(areaShort(view)) + "</i>" +
-        '<button type="button" class="n-side-fold" data-n-act="side-fold" title="收起侧栏" aria-label="收起侧栏">‹</button></div>' +
+        '<button type="button" class="n-side-fold" data-n-act="side-fold" title="收起侧栏" aria-label="收起侧栏">' +
+          ICON.panel + "</button></div>" +
       '<div class="n-side-cal n-block' + (ui.cal.open ? " n-cal-open" : "") + '">' + calBlock(view, ui) + "</div>" +
       sideItem({ tab: "roster", icon: ICON.people, title: "花名册",
                  sub: people + " 位" + (q ? " · 搜「" + q + "」" : " · 搜床号或名字"), on: ui.tab === "roster" }) +
@@ -1429,13 +1431,34 @@ export function mount(root) {
     "</div>";
   }
 
+  function applySide(off) {
+    const shell = root.querySelector(".n-shell");
+    if (!shell) { render(); return; }
+    shell.classList.toggle("n-side-off", off);
+    const main = shell.querySelector(".n-main");
+    if (!main) return;
+    const strip = main.querySelector(".n-side-open");
+    if (off && !strip) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "n-side-open";
+      btn.setAttribute("data-n-act", "side-fold");
+      btn.title = "展开侧栏";
+      btn.setAttribute("aria-label", "展开侧栏");
+      btn.textContent = "工作区";
+      main.insertBefore(btn, main.firstChild);
+    } else if (!off && strip) {
+      strip.remove();
+    }
+  }
+
   function nurseView(view) {
     const tab = ui.tab || "home";
     const pane = tab === "roster" ? rosterPane(view, ui) : (tab === "day" ? dayPane(view, ui) : homePane(view, ui));
     return '<div class="n-view n-view-v2">' +
       shiftBar(view) +
       '<div class="n-shell' + (ui.sideOff ? " n-side-off" : "") + '">' +
-        (ui.sideOff ? "" : sidebar(view, ui)) +
+        sidebar(view, ui) +
         '<div class="n-main">' +
           (ui.sideOff ? '<button type="button" class="n-side-open" data-n-act="side-fold" title="展开侧栏" aria-label="展开侧栏">工作区</button>' : "") +
           alertStrip(view) +
@@ -1870,9 +1893,10 @@ export function mount(root) {
     } else if (action === "cal-next") {
       loadCal(monthShift(ui.cal.month || monthOf(todayIso()), 1));
     } else if (action === "side-fold") {
+      // 只改这一个类名，不整页重绘：重绘会换掉节点，收起动画就没了
       ui.sideOff = !ui.sideOff;
       saveSideOff(ui.sideOff);
-      render();
+      applySide(ui.sideOff);
     } else if (action === "cal-toggle") {
       ui.cal.open = !ui.cal.open;
       render();

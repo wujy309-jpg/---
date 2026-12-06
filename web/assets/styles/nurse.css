@@ -1492,18 +1492,27 @@
 .n-side-h { position: relative; }
 .n-side-fold {
   flex: none;
-  width: 22px; height: 22px;
+  display: grid;
+  place-items: center;
+  width: 26px; height: 26px;
   margin-left: 4px;
+  padding: 0;
   border: 1px solid transparent;
-  border-radius: 6px;
+  border-radius: 7px;
   background: none;
-  color: var(--faint);
-  font-size: 16px;
+  color: #9A9084;
+  cursor: pointer;
+  transition: color .16s ease, background .16s ease, border-color .16s ease;
   line-height: 1;
   padding: 0;
   cursor: pointer;
 }
-.n-side-fold:hover { border-color: var(--line); background: var(--card); color: var(--ink-2); }
+.n-side-fold:hover { color: var(--ink); }
+.n-side-fold svg {
+  width: 18px; height: 18px;
+  fill: none; stroke: currentColor;
+  stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round;
+}
 .n-side-open {
   position: absolute;
   left: 0;
@@ -1525,12 +1534,28 @@
 }
 .n-side-open:hover { background: var(--card); color: var(--clay-deep); border-color: var(--clay); }
 .n-side-open-ico { display: none; }
-.n-shell { transition: grid-template-columns .18s ease; }
-.n-shell.n-side-off { grid-template-columns: minmax(0, 1fr); }
+.n-shell { transition: grid-template-columns .26s cubic-bezier(.22, .7, .24, 1); }
+.n-shell.n-side-off { grid-template-columns: 0px minmax(0, 1fr); }
+.n-side { transition: opacity .18s ease, border-color .2s ease; }
+.n-shell.n-side-off .n-side {
+  opacity: 0;
+  pointer-events: none;
+  border-width: 0;
+  padding: 0;
+  overflow: hidden;
+}
 .n-shell.n-side-off .n-main { position: relative; padding-left: 28px; }
 .n-shell.n-side-off .n-home-scroll { padding-left: 12px; }
 
+@keyframes n-strip-in {
+  from { opacity: 0; transform: translateX(-4px); }
+  to { opacity: 1; transform: none; }
+}
+.n-side-open { animation: n-strip-in .22s ease .1s both; }
+
 @media (max-width: 820px) {
+  .n-shell.n-side-off { grid-template-columns: minmax(0, 1fr); }
+  .n-shell.n-side-off .n-side { display: none; }
   .n-shell.n-side-off .n-main { padding-left: 26px; }
   .n-side-open { height: 92px; top: 10px; width: 24px; }
 }
