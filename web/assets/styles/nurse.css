@@ -2085,3 +2085,8 @@
   .n-shell.n-resizing .n-side { transition: none; }
   .n-shell.n-side-off .n-side-grip { display: none; }
 }
+
+
+/* 交接单页里的「确认接班」：替班的落点在这页，签字也在这页 */
+.n-confirm-wrap { padding: 2px 20px 20px; }
+.n-confirm-wrap .n-confirm { margin: 0; }

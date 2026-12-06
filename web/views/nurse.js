@@ -574,15 +574,17 @@ function sheetItem(raw, index, ui) {
       '<div class="n-hintx">清空后保存 = 删除这条</div>' +
     "</li>";
   }
+  // 替班只读：改/删是交班的人的权限（nurse.edit），不在她这儿出现假的按钮
+  const canEdit = !(ui && ui.readOnly);
   return '<li class="n-item' + (item.k === "miss" ? " n-miss" : "") + '">' +
     '<span class="n-item-t">' + esc(item.t) + "</span>" +
     itemBadge(item) +
-    '<span class="n-item-act">' +
+    (canEdit ? '<span class="n-item-act">' +
       '<button type="button" class="n-icon" data-n-act="edit-item" data-n-i="' + index + '" ' +
         'title="改这一条" aria-label="改这一条">改</button>' +
       '<button type="button" class="n-icon n-icon-del" data-n-act="del-item" data-n-i="' + index + '" ' +
         'title="删除这一条" aria-label="删除这一条">删</button>' +
-    "</span>" +
+    "</span>" : "") +
   "</li>";
 }
 
@@ -1101,8 +1103,9 @@ export function mount(root) {
     micFor: "",
     holding: false,
     ai: { loading: false, data: null, error: "", ask: null },
-    // 左侧三块：日历 / 花名册 / 主界面。tab 决定右边显示哪一块。
-    tab: "home",
+    // 左边几块：日历 / 花名册 / 交接单（护理员还有主界面）。tab 决定右边显示哪一块。
+    // 空串表示「还没定」：护理员落到主界面，替班落到交接单——替班进门先看单。
+    tab: "",
     // 侧栏收起后右栏占满；状态记在 localStorage，刷新还认得
     sideOff: readSideOff(),
     pick: null,
@@ -1295,7 +1298,11 @@ export function mount(root) {
       ui.noteBed = bed && rows.some((row) => num(row.bed) === bed) ? bed : "";
     }
     if (!ui.meName && store.me) ui.meName = store.me.name || "我";
-    if (!roleIsRelief() && !ui.cal.month && !ui.cal.loading) loadCal();
+    if (!ui.cal.month && !ui.cal.loading) loadCal();
+    // 替班进门先看单；她没有记录权限，主界面那页对她不出现。
+    ui.readOnly = roleIsRelief();
+    if (!ui.tab) ui.tab = roleIsRelief() ? "handover" : "home";
+    if (roleIsRelief() && ui.tab === "home") ui.tab = "handover";
 
     const active = typeof document !== "undefined" ? document.activeElement : null;
     const textFocus = !!(active && (active.tagName === "INPUT" || active.tagName === "TEXTAREA" || active.isContentEditable));
@@ -1307,7 +1314,7 @@ export function mount(root) {
       ? oldDialog.scrollHeight - oldDialog.scrollTop - oldDialog.clientHeight < 56
       : true;
 
-    root.innerHTML = roleIsRelief() ? reliefView(view, ui) : nurseView(view, ui);
+    root.innerHTML = nurseView(view, ui);
 
     // 换页时给新页面一点位移+淡入：整块 DOM 是重建的，靠 transform/opacity
     // 做动画不触发重排，手机上也不掉帧。从单人页退回花名册走反方向。
@@ -1442,7 +1449,7 @@ export function mount(root) {
           ICON.panel + "</button></div>" +
       '<div class="n-side-cal n-block' + (ui.cal.open ? " n-cal-open" : "") + '">' + calBlock(view, ui) + "</div>" +
       sideItem({ tab: "roster", icon: ICON.people, title: "花名册", on: ui.tab === "roster" || ui.tab === "person" }) +
-      sideItem({ tab: "home", icon: ICON.home, title: "主界面", on: ui.tab === "home" }) +
+      (roleIsRelief() ? "" : sideItem({ tab: "home", icon: ICON.home, title: "主界面", on: ui.tab === "home" })) +
       sideItem({ tab: "handover", icon: ICON.sheet, title: "交接单", on: ui.tab === "handover" }) +
     "</aside>";
   }
@@ -1538,7 +1545,10 @@ function receiptStrip(view) {
       '<div class="n-pane-h"><h2>交接单</h2><span class="n-sub">' +
         esc(asList(view.handovers).length ? "本班已交 " + asList(view.handovers).length + " 位 · " +
             num(view.count) + " 项" : "还没有生成") + "</span></div>" +
-      '<div class="n-handover-scroll">' + handoverSection(view, ui) + "</div>" +
+      '<div class="n-handover-scroll">' + handoverSection(view, ui) +
+        // 替班的落点就是这一页，签字也得在这页上
+        (roleIsRelief() ? '<div class="n-confirm-wrap">' + confirmCard(view) + "</div>" : "") +
+      "</div>" +
     "</div>";
   }
 
@@ -1674,7 +1684,8 @@ function receiptStrip(view) {
               (it.who ? '<span class="n-rec-w">' + esc(it.who) + "</span>" : "") + "</li>";
           }).join("") + "</ul></section>"
       : "";
-    const dock = '<div class="n-person-dock">' +
+    // 替班只读：她可以说「不对，改成…」走问询，但不能替护理员往记录里写。
+    const dock = roleIsRelief() ? "" : '<div class="n-person-dock">' +
       '<form class="n-composer-box" data-n-form="person">' +
         '<textarea name="text" rows="1" placeholder="补充"></textarea>' +
         '<button type="button" class="n-cmic' +
@@ -1817,12 +1828,13 @@ function receiptStrip(view) {
       item({ act: "fold", icon: ICON.panel, title: "展开侧栏" }) +
       item({ act: "day", icon: ICON.cal, title: "日历", on: ui.tab === "day" }) +
       item({ act: "tab", tab: "roster", icon: ICON.people, title: "花名册", on: ui.tab === "roster" || ui.tab === "person" }) +
-      item({ act: "tab", tab: "home", icon: ICON.home, title: "主界面", on: ui.tab === "home" }) +
+      item({ act: "tab", tab: "handover", icon: ICON.sheet, title: "交接单", on: ui.tab === "handover" }) +
+      (roleIsRelief() ? "" : item({ act: "tab", tab: "home", icon: ICON.home, title: "主界面", on: ui.tab === "home" })) +
     "</nav>";
   }
 
   function nurseView(view) {
-    const tab = ui.tab || "home";
+    const tab = ui.tab || (roleIsRelief() ? "handover" : "home");
     const pane = tab === "roster" ? rosterPane(view, ui)
       : (tab === "day" ? dayPane(view, ui)
       : (tab === "person" ? personPane(view, ui)

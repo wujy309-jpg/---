@@ -393,6 +393,10 @@ def view_for(role, who, bed=None, key=None):
                                 or sorted(h.get("bed") for h in today_handovers().values() if h.get("bed"))},
             "timeline": [{"t": e["t"], "text": e["text"], "k": care_kind(e)} for e in care_events()],
             "handovers": rows,
+            # 替班走的是同一套「左栏 + 右栏」：交接单页要单张 + 总数，
+            # 不然她会看到「还没有交接单」——明明单在，只是没给她。
+            "handover": STATE["handover"],
+            "count": handover_count(),
             "residents": resident_rows(),
         }
 
