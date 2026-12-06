@@ -1478,6 +1478,14 @@ function receiptStrip(view) {
       '<form class="n-composer-box" data-n-form="person">' +
         '<textarea name="text" rows="1" placeholder="再说一句 ' + esc(dash(row.name)) +
           ' 今天的情况…"></textarea>' +
+        '<button type="button" class="n-cmic' +
+          (ui.micFor === "person" && ui.micState === "rec" ? " n-rec" : "") +
+          (ui.micState === "starting" || ui.micState === "busy" ? " n-busy" : "") +
+          '" data-n-cmic aria-label="按住说话，松手转成字" title="按住说话">' +
+          '<svg viewBox="0 0 24 24" aria-hidden="true">' +
+            '<path d="M12 15.2a3.2 3.2 0 0 0 3.2-3.2V6.2a3.2 3.2 0 1 0-6.4 0V12a3.2 3.2 0 0 0 3.2 3.2Z" />' +
+            '<path d="M5.6 11.6a6.4 6.4 0 0 0 12.8 0M12 18.4V21" />' +
+          "</svg></button>" +
         '<button class="n-send" type="submit" aria-label="记下来"' + (p.busy ? " disabled" : "") +
           '><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 16V4.6M5.4 9.2 10 4.4l4.6 4.8" /></svg></button>' +
       "</form>" +
@@ -1887,7 +1895,7 @@ function receiptStrip(view) {
     if (note) note.textContent = micNote(ui);
     const cmic = root.querySelector("[data-n-cmic]");
     if (cmic) {
-      cmic.classList.toggle("n-rec", ui.micFor === "composer" && ui.micState === "rec");
+      cmic.classList.toggle("n-rec", !!ui.micFor && ui.micState === "rec");
       cmic.classList.toggle("n-busy", ui.micState === "starting" || ui.micState === "busy");
     }
   }
@@ -1999,6 +2007,17 @@ function receiptStrip(view) {
       const text = await transcribe(blob);
       if (disposed) return;
       ui.micState = "idle";
+      if (ui.micFor === "person") {
+        const box = root.querySelector(".n-person-dock textarea");
+        if (box) {
+          const prev = textOf(box.value).trim();
+          box.value = prev ? prev + "，" + text : text;
+          box.focus();
+        }
+        ui.micFor = "";
+        paintMic();
+        return;
+      }
       if (ui.micFor === "composer") {
         const prev = textOf(ui.recordDraft).trim();
         ui.recordDraft = prev ? prev + "，" + text : text;
@@ -2167,7 +2186,9 @@ function receiptStrip(view) {
     if (!mic || !root.contains(mic)) return;
     if (ev.pointerType === "mouse" && ev.button !== 0) return;
     ev.preventDefault();
-    beginTalk(mic.hasAttribute("data-n-cmic") ? "composer" : "say");
+    beginTalk(mic.hasAttribute("data-n-cmic")
+      ? (mic.closest(".n-person-dock") ? "person" : "composer")
+      : "say");
   }
 
   function onChange(ev) {

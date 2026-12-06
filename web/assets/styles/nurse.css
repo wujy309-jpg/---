@@ -1880,3 +1880,18 @@
   .n-person-ai .n-ai-k { min-width: 46px; font-size: 12px; }
   .n-person-ai .n-ai-points li { font-size: 14.5px; gap: 8px; }
 }
+
+
+/* 单人页的输入栏跟主界面一致：一块圆角卡片，里面同样的输入框 + 麦克风 + ↑ */
+@media (min-width: 821px) {
+  .n-person-dock {
+    margin: 0 20px 12px;
+    padding: 10px 16px 12px;
+    border: 1px solid var(--line);
+    border-radius: 16px;
+    box-shadow: 0 10px 26px rgba(46, 37, 29, .06);
+  }
+}
+@media (max-width: 820px) {
+  .n-person-dock { border-radius: 16px 16px 0 0; }
+}
