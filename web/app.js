@@ -47,7 +47,7 @@ function topbar(role, home) {
       nav +
       '<div class="spacer"></div>' +
       '<div class="clock" id="clock">--:--</div>' +
-      '<div class="who"><b>' + esc(me.name) + "</b><br>" + esc(me.title || "") + "</div>" +
+      '<div class="who"><b>' + esc(me.name) + "</b></div>" +
       '<button class="tbtn" id="logoutBtn">退出</button>' +
     "</header>"
   );
