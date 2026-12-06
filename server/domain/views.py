@@ -353,6 +353,7 @@ def view_for(role, who, bed=None, key=None):
                       "multi": n.get("multi") or []},
             "handover": STATE["handover"], "handovers": _handovers_rows(), "count": handover_count(),
             "open": STATE["open"],
+            "collect": STATE.get("collect"),
             "alert": sorted([o for o in opened if o["pin"]],
                             key=lambda o: o.get("atISO") or o.get("at") or "", reverse=True),
             "elderAsks": sum(e.get("asks", 0) for e in (STATE.get("elders") or {}).values()),
@@ -375,6 +376,7 @@ def view_for(role, who, bed=None, key=None):
         return {
             "role": role, "who": who, "clock": stamp(), "clockAt": stamp_iso(), "date": date_full(),
             "shift": shift_block(),
+            "residents": residents(),
             "chat": relief_state(key if key is not None else who)["chat"],
             "profiles": {str(r["bed"]): profile_view(r["bed"]) for r in residents()},
             "open": STATE["open"],

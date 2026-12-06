@@ -29,7 +29,7 @@ ALLOWED = {
               "nurse.record", "nurse.meal", "open.close", "shift.out"},
     # 替班现在只有问询与确认。拍照记一餐的界面只在护理端有，
     # 所以这里先不授——授了也没有入口，等于一条查不出问题的空权限。
-    "relief": {"relief.ask", "nurse.confirm", "open.close", "shift.out"},
+    "relief": {"relief.ask", "nurse.confirm", "open.close", "shift.out", "nurse.record"},
     "elder": {"elder.say", "elder.call"},
     "family": {"family.change", "family.open", "family.undo", "family.resolve",
                "family.confirm"},

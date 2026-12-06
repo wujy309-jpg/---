@@ -1306,8 +1306,7 @@ export function mount(root) {
     if (!ui.cal.month && !ui.cal.loading) loadCal();
     // 替班进门先看单；她没有记录权限，主界面那页对她不出现。
     ui.readOnly = roleIsRelief();
-    if (!ui.tab) ui.tab = roleIsRelief() ? "handover" : "home";
-    if (roleIsRelief() && ui.tab === "home") ui.tab = "handover";
+    if (!ui.tab) ui.tab = "home";
 
     const active = typeof document !== "undefined" ? document.activeElement : null;
     const textFocus = !!(active && (active.tagName === "INPUT" || active.tagName === "TEXTAREA" || active.isContentEditable));
@@ -1454,7 +1453,7 @@ export function mount(root) {
           ICON.panel + "</button></div>" +
       '<div class="n-side-cal n-block' + (ui.cal.open ? " n-cal-open" : "") + '">' + calBlock(view, ui) + "</div>" +
       sideItem({ tab: "roster", icon: ICON.people, title: "花名册", on: ui.tab === "roster" || ui.tab === "person" }) +
-      (roleIsRelief() ? "" : sideItem({ tab: "home", icon: ICON.home, title: "主界面", on: ui.tab === "home" })) +
+      sideItem({ tab: "home", icon: ICON.home, title: "主界面", on: ui.tab === "home" }) +
       sideItem({ tab: "handover", icon: ICON.sheet, title: "交接单", on: ui.tab === "handover" }) +
     "</aside>";
   }
@@ -1690,7 +1689,7 @@ function receiptStrip(view) {
           }).join("") + "</ul></section>"
       : "";
     // 替班只读：她可以说「不对，改成…」走问询，但不能替护理员往记录里写。
-    const dock = roleIsRelief() ? "" : '<div class="n-person-dock">' +
+    const dock = '<div class="n-person-dock">' +
       '<form class="n-composer-box" data-n-form="person">' +
         '<textarea name="text" rows="1" placeholder="补充"></textarea>' +
         '<button type="button" class="n-cmic' +
@@ -1834,12 +1833,12 @@ function receiptStrip(view) {
       item({ act: "day", icon: ICON.cal, title: "日历", on: ui.tab === "day" }) +
       item({ act: "tab", tab: "roster", icon: ICON.people, title: "花名册", on: ui.tab === "roster" || ui.tab === "person" }) +
       item({ act: "tab", tab: "handover", icon: ICON.sheet, title: "交接单", on: ui.tab === "handover" }) +
-      (roleIsRelief() ? "" : item({ act: "tab", tab: "home", icon: ICON.home, title: "主界面", on: ui.tab === "home" })) +
+      item({ act: "tab", tab: "home", icon: ICON.home, title: "主界面", on: ui.tab === "home" }) +
     "</nav>";
   }
 
   function nurseView(view) {
-    const tab = ui.tab || (roleIsRelief() ? "handover" : "home");
+    const tab = ui.tab || "home";
     const pane = tab === "roster" ? rosterPane(view, ui)
       : (tab === "day" ? dayPane(view, ui)
       : (tab === "person" ? personPane(view, ui)
