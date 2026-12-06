@@ -1584,29 +1584,30 @@
 
 /* 侧栏按概念图改成一条竖列：日历 / 花名册 / 主界面 各自是一块，块与块之间一条细线，
    下面留白当底色 */
-.n-side { padding: 0 0 18px; }
-.n-side-h { padding: 8px 14px 6px; }
-.n-block { border-bottom: 1px solid var(--line); }
-.n-side-cal { padding: 2px 12px 12px; overflow: hidden; }
+.n-side { padding: 8px 8px 18px; }
+.n-side-h { padding: 4px 6px 6px; }
+.n-block { border-bottom: 0; }
+/* 条目按 DSH 的样子来：整行一个圆角块，悬停/选中给一层浅底，不再用分隔线 */
+.n-side-cal { padding: 2px 6px 10px; overflow: hidden; }
 .n-side-item {
-  min-height: 64px;
-  padding: 13px 14px;
-  border-radius: 0;
+  min-height: 60px;
+  padding: 11px 12px;
+  border-radius: 9px;
   align-items: center;
   border-bottom: 0;
 }
-.n-side-item + .n-side-item { margin-top: 0; border-top: 1px solid var(--line); }
-.n-side-item:hover { background: var(--card); }
-.n-side-item.n-on { background: #E9E1D1; }
+.n-side-item + .n-side-item { margin-top: 2px; border-top: 0; }
+.n-side-item:hover { background: rgba(46, 37, 29, .05); }
+.n-side-item.n-on { background: rgba(46, 37, 29, .075); }
 .n-side-ico { width: 20px; height: 20px; }
 .n-side-ico svg { width: 20px; height: 20px; }
 .n-side-txt b { font-size: 15px; }
 .n-side-txt i { font-size: 12.5px; margin-top: 2px; }
 
 @media (max-width: 820px) {
-  .n-side { padding-bottom: 8px; }
-  .n-side-item { min-height: 56px; padding: 11px 12px; }
-  .n-side-cal { padding: 0 8px 10px; }
+  .n-side { padding: 6px 7px 10px; }
+  .n-side-item { min-height: 56px; padding: 10px 11px; }
+  .n-side-cal { padding: 0 4px 8px; }
 }
 
 /* 宽屏适配：桌面把整屏高度吃满，右栏铺到窗口右边，输入栏跟着右栏一起变宽。
