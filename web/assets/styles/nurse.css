@@ -1563,3 +1563,46 @@
   .n-side-item { min-height: 56px; padding: 11px 12px; }
   .n-side-cal { padding: 0 8px 10px; }
 }
+
+/* 宽屏适配：桌面把整屏高度吃满，右栏铺到窗口右边，输入栏跟着右栏一起变宽。
+   手机上仍然走「整页往下滚 + 输入栏钉在底部」那一套。 */
+@media (min-width: 821px) {
+  .n-view {
+    max-width: none;
+    flex: 0 0 auto;
+    height: calc(100vh - 60px);
+    min-height: 0;
+    overflow: hidden;
+    padding: 12px 16px 0;
+    gap: 12px;
+  }
+  .n-shell { flex: 1 1 auto; min-height: 0; align-items: stretch; }
+  .n-side { position: relative; top: auto; height: 100%; max-height: none; }
+  .n-main {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    overflow: hidden;
+    padding: 0;
+  }
+  .n-pane-home { flex: 1 1 auto; height: auto; min-height: 0; }
+  .n-pane-roster, .n-pane-day { flex: 1 1 auto; min-height: 0; overflow: auto; }
+  .n-rdock-wrap { flex: none; }
+  .n-composer { max-width: none; }
+}
+
+/* 矮一点的桌面窗口（768 高的平板也是）把头部勒紧，别让输入栏把正文挤没了 */
+@media (min-width: 821px) and (max-height: 820px) {
+  .n-view { gap: 10px; padding: 10px 14px 0; }
+  .n-shift { padding: 9px 14px; gap: 5px; }
+  .n-shift-note { display: none; }
+  .n-alert { padding: 7px 12px; }
+  .n-alert-sub { display: none; }
+  .n-stat { padding: 8px 12px; }
+  .n-stat b { font-size: 21px; }
+  .n-rdock-wrap { padding: 8px 16px 10px; }
+  .n-composer-hint { display: none; }
+  .n-composer-box textarea { min-height: 38px; max-height: 84px; }
+  .n-cal-d { height: 26px; font-size: 12px; }
+  .n-side-item { min-height: 56px; padding: 11px 13px; }
+}
