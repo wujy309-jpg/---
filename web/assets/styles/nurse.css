@@ -1839,3 +1839,44 @@
 @media (max-width: 820px) {
   .n-handover-scroll { padding: 10px 13px 16px; }
 }
+
+
+/* 单人页里的两块清单：原来一行挨一行，读起来挤；
+   现在每条上下留 9–10px、中间一条虚线，标签列固定宽，正文对齐成一列 */
+.n-person-ai .n-ai-points { gap: 0; }
+.n-person-ai .n-ai-points li {
+  align-items: flex-start;
+  gap: 10px;
+  padding: 9px 0;
+  font-size: 15px;
+  line-height: 1.65;
+  border-bottom: 1px dashed var(--line-2);
+}
+.n-person-ai .n-ai-points li:last-child { border-bottom: 0; padding-bottom: 3px; }
+.n-person-ai .n-ai-k { flex: none; min-width: 54px; text-align: center; }
+.n-person-ai .n-ai-t { padding-top: 1px; }
+
+.n-recs { gap: 0; }
+.n-recs li {
+  grid-template-columns: 48px 66px minmax(0, 1fr) auto;
+  gap: 10px;
+  padding: 10px 0;
+  font-size: 14.5px;
+  line-height: 1.65;
+  border-top: 1px dashed var(--line-2);
+}
+.n-recs li:first-child { border-top: 0; padding-top: 3px; }
+.n-rec-t { font-size: 13px; }
+.n-rec-k { font-size: 13px; color: var(--clay-deep); }
+.n-rec-w { align-self: start; padding-top: 2px; }
+.n-person-scroll { gap: 12px; }
+.n-person-ai .n-card-h { padding: 11px 14px; }
+
+
+/* 手机上窄：原话那条去掉「谁记的」一列，字体小一点，别挤成一团 */
+@media (max-width: 820px) {
+  .n-recs li { grid-template-columns: 44px 56px minmax(0, 1fr); gap: 8px; padding: 9px 0; font-size: 14px; }
+  .n-rec-w { display: none; }
+  .n-person-ai .n-ai-k { min-width: 46px; font-size: 12px; }
+  .n-person-ai .n-ai-points li { font-size: 14.5px; gap: 8px; }
+}
