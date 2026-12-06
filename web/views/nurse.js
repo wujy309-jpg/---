@@ -1238,6 +1238,7 @@ export function mount(root) {
       '<span class="n-side-ico">' + o.icon + "</span>" +
       '<span class="n-side-txt"><b>' + esc(o.title) + "</b>" +
         (o.sub ? "<i>" + esc(o.sub) + "</i>" : "") + "</span>" +
+      '<span class="n-side-go" aria-hidden="true">›</span>' +
     "</button>";
   }
 
@@ -1250,8 +1251,7 @@ export function mount(root) {
     return '<aside class="n-side" aria-label="工作区">' +
       '<div class="n-side-h"><span>工作区</span><i>' + esc(areaShort(view)) + "</i>" +
         '<button type="button" class="n-side-fold" data-n-act="side-fold" title="收起侧栏" aria-label="收起侧栏">‹</button></div>' +
-      '<div class="n-side-cal' + (ui.cal.open ? " n-cal-open" : "") + '">' + calBlock(view, ui) + "</div>" +
-      '<div class="n-side-sep"></div>' +
+      '<div class="n-side-cal n-block' + (ui.cal.open ? " n-cal-open" : "") + '">' + calBlock(view, ui) + "</div>" +
       sideItem({ tab: "roster", icon: ICON.people, title: "花名册",
                  sub: people + " 位" + (q ? " · 搜「" + q + "」" : " · 搜床号或名字"), on: ui.tab === "roster" }) +
       sideItem({ tab: "home", icon: ICON.home, title: "主界面",
