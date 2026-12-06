@@ -908,6 +908,7 @@ export function mount(root) {
   let scheduled = false;
   let pendingFocus = "";
   let lastPaneKey = "";
+  let lastPersonLoading = false;
   let busy = false;
   let actDepth = 0;
   let releaseAttached = false;
@@ -1151,7 +1152,12 @@ export function mount(root) {
     const paneNode = root.querySelector(".n-pane");
     if (paneNode) {
       const key = paneKeyOf(ui);
-      if (lastPaneKey && key !== lastPaneKey) {
+      const personLoading = !!(ui.tab === "person" && ui.person && ui.person.loading);
+      // 进单人页会先画一帧「正在读…」，数据回来再重画一次。
+      // 两次都算换页，否则第二次替换 DOM 会把第一帧的动画掐掉，看起来像没动。
+      const arrived = key.indexOf("person:") === 0 && key === lastPaneKey && lastPersonLoading && !personLoading;
+      // 正在读的那一帧不单独动画，等数据回来一次性淡入，避免「先淡入骨架、再淡入内容」闪两下
+      if (lastPaneKey && !personLoading && (key !== lastPaneKey || arrived)) {
         const back = key === "roster" && lastPaneKey.indexOf("person") === 0;
         const cls = back ? "n-pane-back" : "n-pane-in";
         paneNode.classList.add(cls);
@@ -1160,6 +1166,7 @@ export function mount(root) {
         }, { once: true });
       }
       lastPaneKey = key;
+      lastPersonLoading = personLoading;
     }
 
     const dialogNode = root.querySelector("[data-n-dialog]");
