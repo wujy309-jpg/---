@@ -136,10 +136,10 @@ function shiftBar(view) {
   const areaLine = areaText(view && view.area);
   return '<section class="n-shift" aria-label="班次">' +
     '<div class="n-shift-main">' +
-      '<div class="n-si"><span class="n-k">班次</span><b>' + esc(dash(shift.name)) + " " +
+      '<div class="n-si"><b>' + esc(dash(shift.name)) + " " +
         esc(dash(shift.from)) + "–" + esc(dash(shift.to)) + "</b></div>" +
-      '<div class="n-si"><span class="n-k">日期</span><b>' + esc(dash(shift.date)) + "</b></div>" +
-      '<div class="n-si"><span class="n-k">交接给</span><b>' + esc(dash(shift.handoverTo)) + " " +
+      '<div class="n-si"><b>' + esc(dash(shift.date)) + "</b></div>" +
+      '<div class="n-si"><b>' + esc(dash(shift.handoverTo)) + " " +
         esc(dash(shift.handoverAt)) + "</b></div>" +
     "</div>" +
     '<div class="n-shift-side">' +
@@ -1050,12 +1050,30 @@ export function mount(root) {
   let loadError = "";
   let scheduled = false;
   let pendingFocus = "";
+  let lastPaneKey = "";
+  let lastPersonLoading = false;
   let busy = false;
   let actDepth = 0;
   let releaseAttached = false;
   let micTimer = 0;
 
   const SIDE_KEY = "jieban.nurse.side";
+  const SIDEW_KEY = "jieban.nurse.sidew";
+  const SIDEW_DEFAULT = 292;
+  const SIDEW_MIN = 220;
+  const SIDEW_MAX = 460;
+  function clampSideW(w) {
+    return Math.max(SIDEW_MIN, Math.min(SIDEW_MAX, Math.round(w)));
+  }
+  function readSideW() {
+    try {
+      const v = parseInt(localStorage.getItem(SIDEW_KEY) || "", 10);
+      return isFinite(v) ? clampSideW(v) : SIDEW_DEFAULT;
+    } catch (exc) {
+      return SIDEW_DEFAULT;
+    }
+  }
+  let sideW = readSideW();
 
   function readSideOff() {
     try { return window.localStorage.getItem(SIDE_KEY) === "off"; } catch (err) { return false; }
@@ -1080,6 +1098,7 @@ export function mount(root) {
     micState: "idle",
     asrOff: false,
     asrNote: "",
+    micFor: "",
     holding: false,
     ai: { loading: false, data: null, error: "", ask: null },
     // 左侧三块：日历 / 花名册 / 主界面。tab 决定右边显示哪一块。
@@ -1092,6 +1111,8 @@ export function mount(root) {
     roster: { q: "" },
     cal: { month: "", days: {}, loading: false, open: false },
     day: null,
+    // 花名册点进来的一位：哪个人、哪一天、那天的记录与助手整理
+    person: { bed: null, date: null, loading: false, error: "", data: null, busy: false },
   };
 
   async function loadAi(force) {
@@ -1206,10 +1227,7 @@ export function mount(root) {
       ui.pick = bed;
       if (store.setView && data && data.view) store.setView(data.view);
       toast("记下了", "ok");
-      if (data && data.view && data.view.collect) {
-        ui.ai.data = null;
-        loadAi(true);
-      }
+      if (data && data.view && data.view.collect) ui.ai.data = null;
     } catch (err) {
       toast((err && err.message) || "没记上", "err");
     } finally {
@@ -1256,6 +1274,11 @@ export function mount(root) {
     }
   }
 
+  function paneKeyOf(ui) {
+    if (ui.tab === "person") return "person:" + num(ui.person && ui.person.bed);
+    return ui.tab || "home";
+  }
+
   function render() {
     if (disposed) return;
     const view = store.view;
@@ -1272,7 +1295,6 @@ export function mount(root) {
       ui.noteBed = bed && rows.some((row) => num(row.bed) === bed) ? bed : "";
     }
     if (!ui.meName && store.me) ui.meName = store.me.name || "我";
-    if (!roleIsRelief() && !ui.ai.data && !ui.ai.loading && !ui.ai.error) loadAi();
     if (!roleIsRelief() && !ui.cal.month && !ui.cal.loading) loadCal();
 
     const active = typeof document !== "undefined" ? document.activeElement : null;
@@ -1286,6 +1308,28 @@ export function mount(root) {
       : true;
 
     root.innerHTML = roleIsRelief() ? reliefView(view, ui) : nurseView(view, ui);
+
+    // 换页时给新页面一点位移+淡入：整块 DOM 是重建的，靠 transform/opacity
+    // 做动画不触发重排，手机上也不掉帧。从单人页退回花名册走反方向。
+    const paneNode = root.querySelector(".n-pane");
+    if (paneNode) {
+      const key = paneKeyOf(ui);
+      const personLoading = !!(ui.tab === "person" && ui.person && ui.person.loading);
+      // 进单人页会先画一帧「正在读…」，数据回来再重画一次。
+      // 两次都算换页，否则第二次替换 DOM 会把第一帧的动画掐掉，看起来像没动。
+      const arrived = key.indexOf("person:") === 0 && key === lastPaneKey && lastPersonLoading && !personLoading;
+      // 正在读的那一帧不单独动画，等数据回来一次性淡入，避免「先淡入骨架、再淡入内容」闪两下
+      if (lastPaneKey && !personLoading && (key !== lastPaneKey || arrived)) {
+        const back = key === "roster" && lastPaneKey.indexOf("person") === 0;
+        const cls = back ? "n-pane-back" : "n-pane-in";
+        paneNode.classList.add(cls);
+        paneNode.addEventListener("animationend", function () {
+          paneNode.classList.remove("n-pane-in", "n-pane-back");
+        }, { once: true });
+      }
+      lastPaneKey = key;
+      lastPersonLoading = personLoading;
+    }
 
     const dialogNode = root.querySelector("[data-n-dialog]");
     if (dialogNode && stick) dialogNode.scrollTop = dialogNode.scrollHeight;
@@ -1336,7 +1380,8 @@ export function mount(root) {
     cal: '<svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="4.5" width="14" height="12" rx="2.5"/><path d="M3 8.5h14M7 3v3M13 3v3"/></svg>',
     people: '<svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="7.5" cy="7" r="2.6"/><path d="M3 16c0-2.6 2-4.2 4.5-4.2S12 13.4 12 16"/><path d="M13.5 5.2a2.4 2.4 0 0 1 0 4.6M14 16c0-1.7-.6-3-1.6-3.8"/></svg>',
     home: '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3.5 8.8 10 3.5l6.5 5.3V16a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1z"/><path d="M8 17v-4.6h4V17"/></svg>',
-    panel: '<svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2.6" y="3.4" width="14.8" height="13.2" rx="2.8"/><path d="M7.7 3.4v13.2"/></svg>'
+    panel: '<svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2.6" y="3.4" width="14.8" height="13.2" rx="2.8"/><path d="M7.7 3.4v13.2"/></svg>',
+    sheet: '<svg viewBox="0 0 20 20" aria-hidden="true"><rect x="4" y="2.8" width="12" height="14.4" rx="2.2"/><path d="M7 7h6M7 10.2h6M7 13.4h3.6"/></svg>'
   };
 
   function calBlock(view, ui) {
@@ -1396,10 +1441,9 @@ export function mount(root) {
         '<button type="button" class="n-side-fold" data-n-act="side-fold" title="收起侧栏" aria-label="收起侧栏">' +
           ICON.panel + "</button></div>" +
       '<div class="n-side-cal n-block' + (ui.cal.open ? " n-cal-open" : "") + '">' + calBlock(view, ui) + "</div>" +
-      sideItem({ tab: "roster", icon: ICON.people, title: "花名册",
-                 sub: people + " 位" + (q ? " · 搜「" + q + "」" : " · 搜床号或名字"), on: ui.tab === "roster" }) +
-      sideItem({ tab: "home", icon: ICON.home, title: "主界面",
-                 sub: who ? "记 " + who.name : "说一句，记下来", on: ui.tab === "home" }) +
+      sideItem({ tab: "roster", icon: ICON.people, title: "花名册", on: ui.tab === "roster" }) +
+      sideItem({ tab: "home", icon: ICON.home, title: "主界面", on: ui.tab === "home" }) +
+      sideItem({ tab: "handover", icon: ICON.sheet, title: "交接单", on: ui.tab === "handover" }) +
     "</aside>";
   }
   function statRow(view) {
@@ -1451,6 +1495,14 @@ export function mount(root) {
         '<textarea name="text" rows="1" data-n-focus="record" data-n-record-bed="' + num(picked || "") +
           '" placeholder="' + esc(who ? "说 " + who.name + " 今天的情况…" : "说点什么…") + '">' +
           esc(ui.recordDraft || "") + "</textarea>" +
+        '<button type="button" class="n-cmic' +
+          (ui.micFor === "composer" && ui.micState === "rec" ? " n-rec" : "") +
+          (ui.micState === "starting" || ui.micState === "busy" ? " n-busy" : "") +
+          '" data-n-cmic aria-label="按住说话，松手转成字" title="按住说话">' +
+          '<svg viewBox="0 0 24 24" aria-hidden="true">' +
+            '<path d="M12 15.2a3.2 3.2 0 0 0 3.2-3.2V6.2a3.2 3.2 0 1 0-6.4 0V12a3.2 3.2 0 0 0 3.2 3.2Z" />' +
+            '<path d="M5.6 11.6a6.4 6.4 0 0 0 12.8 0M12 18.4V21" />' +
+          "</svg></button>" +
         '<button class="n-cam" type="button" data-n-act="meal-shot" ' +
           'aria-label="拍一张餐盘，认出这一餐" title="拍照记一餐">' +
           '<svg viewBox="0 0 20 20" aria-hidden="true">' +
@@ -1480,18 +1532,166 @@ function receiptStrip(view) {
     '<span class="n-receipts-label">家属回执</span>' + items + "</div>";
 }
 
+  /* 交接单从主界面挪出来，单独一页：主界面只负责说。 */
+  function handoverPane(view, ui) {
+    return '<div class="n-pane n-pane-handover">' +
+      '<div class="n-pane-h"><h2>交接单</h2><span class="n-sub">' +
+        esc(asList(view.handovers).length ? "本班已交 " + asList(view.handovers).length + " 位 · " +
+            num(view.count) + " 项" : "还没有生成") + "</span></div>" +
+      '<div class="n-handover-scroll">' + handoverSection(view, ui) + "</div>" +
+    "</div>";
+  }
+
+  // 主界面只留「说一句」和交接单。统计、待交名单、助手整理都不在这儿露脸——
+  // 助手在后台整理，结果去日历和花名册里看。空着是有意的：别让护理员盯着数字。
   function homePane(view, ui) {
     return '<div class="n-pane n-pane-home">' +
-      '<div class="n-home-scroll">' +
-        statRow(view) +
-        queueRow(view, ui) +
-        receiptStrip(view) +
-        collectCard(view, ui) +
-        aiSection(view, ui) +
-        handoverSection(view, ui) +
-      "</div>" +
+      '<div class="n-home-scroll n-home-blank"></div>' +
       '<div class="n-rdock-wrap">' + mealCard(ui) + lastMealLine(ui) +
         recordDock(view, ui) + "</div>" +
+    "</div>";
+  }
+
+  /* 花名册点一位：进「这个人 · 这一天」的页面，不再跳回主界面。 */
+  async function openPerson(bed, date) {
+    const n = num(bed);
+    if (!n) return;
+    ui.tab = "person";
+    ui.cal.open = true;
+    await loadPerson(n, date || ui.person.date || todayIso());
+  }
+
+  async function loadPerson(bed, date) {
+    const day = date || todayIso();
+    ui.person.bed = num(bed);
+    ui.person.date = day;
+    ui.person.loading = true;
+    ui.person.error = "";
+    render();
+    try {
+      const data = await get("/api/person?bed=" + encodeURIComponent(bed) +
+                             "&date=" + encodeURIComponent(day));
+      if (!ui.person || ui.person.bed !== num(bed) || ui.person.date !== day) return;
+      ui.person.loading = false;
+      ui.person.data = data || null;
+    } catch (err) {
+      if (ui.person && ui.person.bed === num(bed) && ui.person.date === day) {
+        ui.person.loading = false;
+        ui.person.error = (err && err.message) || "这一天的记录没读出来";
+      }
+    } finally {
+      render();
+    }
+  }
+
+  /* 在「这个人」的页面上换一天：只换日期，不换人。 */
+  function shiftPersonDay(delta) {
+    if (!ui.person.bed) return;
+    const base = ui.person.date ? new Date(ui.person.date + "T12:00:00") : new Date();
+    base.setDate(base.getDate() + delta);
+    const next = isoOf(base);
+    if (next > todayIso()) return;
+    loadPerson(ui.person.bed, next);
+  }
+
+  async function submitPersonNote(form) {
+    const bed = ui.person.bed;
+    const box = form.querySelector("textarea[name='text']");
+    const text = box ? box.value : "";
+    if (!textOf(text).trim()) {
+      toast("先写一句今天的情况", "err");
+      return;
+    }
+    if (ui.person.busy) return;
+    ui.person.busy = true;
+    render();
+    try {
+      await store.act("nurse.record", { bed: bed, text: text });
+      if (box) box.value = "";
+      ui.recordDraft = "";
+      toast("记下了，" + ui.person.date.slice(5) + " 的记录已更新", "ok");
+      await loadPerson(bed, ui.person.date);
+    } catch (err) {
+      toast((err && err.message) || "没记上，再试一次", "err");
+    } finally {
+      ui.person.busy = false;
+      render();
+    }
+  }
+
+  function personPane(view, ui) {
+    const p = ui.person || {};
+    const data = p.data || {};
+    const row = residentOf(view, p.bed) || data.person || {};
+    const day = p.date || todayIso();
+    const isToday = day === todayIso();
+    const meta = [row.tag, row.age ? row.age + " 岁" : "", row.room].filter(Boolean).join(" · ");
+    // 日期导航放在标题行右边：一行里「从哪来 / 是谁 / 哪天」看齐
+    const nav = '<div class="n-pday">' +
+      '<button type="button" class="n-pday-b" data-n-act="person-prev" aria-label="前一天">‹</button>' +
+      '<b class="n-pday-d">' + esc(dayText(day)) + "</b>" +
+      '<button type="button" class="n-pday-b" data-n-act="person-next" aria-label="后一天"' +
+        (isToday ? " disabled" : "") + ">›</button>" +
+      (isToday ? "" : '<button type="button" class="n-link" data-n-act="person-today">回到今天</button>') +
+      "</div>";
+    const head = '<div class="n-pane-h n-person-h">' +
+      '<button type="button" class="n-back" data-n-act="tab" data-n-tab="roster">‹ 花名册</button>' +
+      "<h2>" + num(p.bed) + " 床 · " + esc(dash(row.name)) + "</h2>" +
+      '<span class="n-sub">' + esc(meta) + "</span>" +
+      nav +
+      "</div>";
+    if (p.loading) {
+      return '<div class="n-pane n-pane-person">' + head +
+        '<p class="n-empty">正在读这一天的记录…</p></div>';
+    }
+    if (p.error) {
+      return '<div class="n-pane n-pane-person">' + head +
+        '<p class="n-empty">' + esc(p.error) + "</p></div>";
+    }
+    const ai = data.ai || null;
+    const aiRow = asList(ai && ai.beds)[0] || null;
+    const points = asList(aiRow && aiRow.points);
+    const engineText = ai && ai.engine === "model" ? "模型润色" : "按记录整理";
+    const aiBox = points.length
+      ? '<section class="n-card n-person-ai"><div class="n-card-h"><b>助手整理</b>' +
+          '<span class="n-sub">' + engineText +
+          (aiRow.openCount ? " · 还欠 " + num(aiRow.openCount) + " 项" : "") + "</span></div>" +
+          '<ul class="n-ai-points">' + points.map(function (pt) {
+            return '<li><b class="n-ai-k ' + aiKindClass(pt.k) + '">' + esc(pt.k) + "</b>" +
+              '<span class="n-ai-t">' + esc(pt.t) + "</span></li>";
+          }).join("") + "</ul>" +
+        "</section>"
+      : '<section class="n-card n-person-ai"><div class="n-card-h"><b>助手整理</b></div>' +
+          '<p class="n-empty">这一天没有关于她的记录。不是「没事」，是没人记过。</p></section>';
+    const recs = asList(data.records);
+    const recList = recs.length
+      ? '<section class="n-card"><div class="n-card-h"><b>当天原话</b>' +
+          '<span class="n-sub">' + recs.length + " 条</span></div>" +
+          '<ul class="n-recs">' + recs.map(function (it) {
+            return '<li><span class="n-rec-t">' + esc(it.at || "") + "</span>" +
+              '<span class="n-rec-k">' + esc(it.kind || "") + "</span>" +
+              '<span class="n-rec-x">' + esc(it.text || "") + "</span>" +
+              (it.who ? '<span class="n-rec-w">' + esc(it.who) + "</span>" : "") + "</li>";
+          }).join("") + "</ul></section>"
+      : "";
+    const dock = '<div class="n-person-dock">' +
+      '<form class="n-composer-box" data-n-form="person">' +
+        '<textarea name="text" rows="1" placeholder="再说一句 ' + esc(dash(row.name)) +
+          ' 今天的情况…"></textarea>' +
+        '<button type="button" class="n-cmic' +
+          (ui.micFor === "person" && ui.micState === "rec" ? " n-rec" : "") +
+          (ui.micState === "starting" || ui.micState === "busy" ? " n-busy" : "") +
+          '" data-n-cmic aria-label="按住说话，松手转成字" title="按住说话">' +
+          '<svg viewBox="0 0 24 24" aria-hidden="true">' +
+            '<path d="M12 15.2a3.2 3.2 0 0 0 3.2-3.2V6.2a3.2 3.2 0 1 0-6.4 0V12a3.2 3.2 0 0 0 3.2 3.2Z" />' +
+            '<path d="M5.6 11.6a6.4 6.4 0 0 0 12.8 0M12 18.4V21" />' +
+          "</svg></button>" +
+        '<button class="n-send" type="submit" aria-label="记下来"' + (p.busy ? " disabled" : "") +
+          '><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 16V4.6M5.4 9.2 10 4.4l4.6 4.8" /></svg></button>' +
+      "</form>" +
+    "</div>";
+    return '<div class="n-pane n-pane-person">' + head +
+      '<div class="n-person-scroll">' + aiBox + recList + "</div>" + dock +
     "</div>";
   }
 
@@ -1518,8 +1718,8 @@ function receiptStrip(view) {
       if (textOf(row.tag)) meta.push(textOf(row.tag));
       if (textOf(row.age)) meta.push(textOf(row.age) + " 岁");
       if (textOf(row.room)) meta.push(textOf(row.room));
-      return '<button type="button" class="n-person-card" data-n-act="pick" data-n-bed="' + bed + '" ' +
-          'title="选中 ' + esc(dash(row.name)) + '，回主界面记录">' +
+      return '<button type="button" class="n-person-card" data-n-act="person" data-n-bed="' + bed + '" ' +
+          'title="打开 ' + esc(dash(row.name)) + ' 的记录">' +
         '<span class="n-pc-top"><i class="n-pc-bed">' + bed + " 床</i>" +
           '<i class="n-pc-st ' + (done ? "is-done" : "is-todo") + '">' + esc(status) + "</i></span>" +
         '<b class="n-pc-name">' + esc(dash(row.name)) + "</b>" +
@@ -1558,7 +1758,8 @@ function receiptStrip(view) {
     const cards = aiBeds.map((row) => {
       const pts = asList(row.points).map((p) =>
         '<li><b class="n-ai-k ' + aiKindClass(p.k) + '">' + esc(p.k) + "</b>" + '<span class="n-ai-t">' + esc(p.t) + "</span></li>").join("");
-      return '<section class="n-card n-day-bed">' +
+      return '<section class="n-card n-day-bed" role="button" tabindex="0" data-n-act="person" data-n-bed="' +
+          num(row.bed) + '" data-n-day="' + esc(day.date || "") + '">' +
         '<div class="n-card-h"><b>' + num(row.bed) + " 床 · " + esc(row.name || "") +
           (row.openCount ? ' <i class="n-badge-hot">还欠 ' + num(row.openCount) + " 项</i>" : "") +
         "</b></div>" +
@@ -1623,11 +1824,15 @@ function receiptStrip(view) {
 
   function nurseView(view) {
     const tab = ui.tab || "home";
-    const pane = tab === "roster" ? rosterPane(view, ui) : (tab === "day" ? dayPane(view, ui) : homePane(view, ui));
+    const pane = tab === "roster" ? rosterPane(view, ui)
+      : (tab === "day" ? dayPane(view, ui)
+      : (tab === "person" ? personPane(view, ui)
+      : (tab === "handover" ? handoverPane(view, ui) : homePane(view, ui))));
     return '<div class="n-view n-view-v2">' +
       shiftBar(view) +
-      '<div class="n-shell' + (ui.sideOff ? " n-side-off" : "") + '">' +
+      '<div class="n-shell' + (ui.sideOff ? " n-side-off" : "") + '" style="--n-side-w:' + sideW + 'px">' +
         sidebar(view, ui) +
+        '<div class="n-side-grip" data-n-grip title="拖动调整宽度，双击恢复默认"></div>' +
         '<div class="n-main">' +
           (ui.sideOff ? railBar(ui) : "") +
           alertStrip(view) +
@@ -1667,8 +1872,6 @@ function receiptStrip(view) {
       busy = false;
       render();
     }
-    // 又记了一句，摘要就旧了。规则重算很便宜，重取一次；模型只在有 key 时才会跑。
-    if (ok && action === "nurse.say" && ui.ai.data) loadAi(true);
     return ok;
   }
 
@@ -1998,6 +2201,11 @@ function receiptStrip(view) {
     }
     const note = root.querySelector("[data-n-micnote]");
     if (note) note.textContent = micNote(ui);
+    const cmic = root.querySelector("[data-n-cmic]");
+    if (cmic) {
+      cmic.classList.toggle("n-rec", !!ui.micFor && ui.micState === "rec");
+      cmic.classList.toggle("n-busy", ui.micState === "starting" || ui.micState === "busy");
+    }
   }
 
   function attachRelease() {
@@ -2040,19 +2248,21 @@ function receiptStrip(view) {
     }, 60000);
   }
 
-  async function beginTalk() {
+  async function beginTalk(forKey) {
+    const target = forKey || "say";
     if (disposed || ui.holding || busy) return;
     if (!Rec.supported) {
-      toast("这个浏览器不能录音，请用键盘输入", "err");
-      focusByKey("say");
+      toast(Rec.why || "这个浏览器不能录音，请用键盘输入", "err");
+      focusByKey(target);
       return;
     }
     if (ui.asrOff) {
       toast(ui.asrNote || "语音未配置，请用键盘输入", "err");
-      focusByKey("say");
+      focusByKey(target);
       return;
     }
     if (ui.micState !== "idle") return;
+    ui.micFor = target;
     ui.holding = true;
     ui.micState = "starting";
     attachRelease();
@@ -2105,8 +2315,26 @@ function receiptStrip(view) {
       const text = await transcribe(blob);
       if (disposed) return;
       ui.micState = "idle";
-      ui.draft = text;
-      pendingFocus = "draft";
+      if (ui.micFor === "person") {
+        const box = root.querySelector(".n-person-dock textarea");
+        if (box) {
+          const prev = textOf(box.value).trim();
+          box.value = prev ? prev + "，" + text : text;
+          box.focus();
+        }
+        ui.micFor = "";
+        paintMic();
+        return;
+      }
+      if (ui.micFor === "composer") {
+        const prev = textOf(ui.recordDraft).trim();
+        ui.recordDraft = prev ? prev + "，" + text : text;
+        pendingFocus = "record";
+      } else {
+        ui.draft = text;
+        pendingFocus = "draft";
+      }
+      ui.micFor = "";
       render();
     } catch (err) {
       if (disposed) return;
@@ -2178,6 +2406,14 @@ function receiptStrip(view) {
       render();
     } else if (action === "day-today") {
       loadDay(todayIso());
+    } else if (action === "person") {
+      openPerson(hit.getAttribute("data-n-bed"), hit.getAttribute("data-n-day") || todayIso());
+    } else if (action === "person-prev") {
+      shiftPersonDay(-1);
+    } else if (action === "person-next") {
+      shiftPersonDay(1);
+    } else if (action === "person-today") {
+      if (ui.person.bed) loadPerson(ui.person.bed, todayIso());
     } else if (action === "pick") {
       pickPerson(hit.getAttribute("data-n-bed"));
     } else if (action === "roster-clear") {
@@ -2229,6 +2465,7 @@ function receiptStrip(view) {
     else if (kind === "note") submitNote(form);
     else if (kind === "relief") submitRelief(form);
     else if (kind === "ai") submitAi(form);
+    else if (kind === "person") submitPersonNote(form);
   }
 
   function submitAi(form) {
@@ -2245,10 +2482,10 @@ function receiptStrip(view) {
   function onKeyDown(ev) {
     const target = ev.target;
     if (!target || !target.closest) return;
-    const mic = target.closest("[data-n-mic]");
+    const mic = target.closest("[data-n-mic], [data-n-cmic]");
     if (mic && (ev.key === " " || ev.key === "Enter")) {
       ev.preventDefault();
-      beginTalk();
+      beginTalk(mic.hasAttribute("data-n-cmic") ? "composer" : "say");
       return;
     }
     if (ev.key === "Escape" && ui.editing >= 0) {
@@ -2272,19 +2509,58 @@ function receiptStrip(view) {
   function onKeyUp(ev) {
     const target = ev.target;
     if (!target || !target.closest) return;
-    const mic = target.closest("[data-n-mic]");
+    const mic = target.closest("[data-n-mic], [data-n-cmic]");
     if (mic && (ev.key === " " || ev.key === "Enter")) {
       ev.preventDefault();
       endTalk();
     }
   }
 
+  function applySideW(w, save) {
+    sideW = clampSideW(w);
+    const shell = root.querySelector(".n-shell");
+    if (shell) shell.style.setProperty("--n-side-w", sideW + "px");
+    if (save) {
+      try { localStorage.setItem(SIDEW_KEY, String(sideW)); } catch (exc) { /* noop */ }
+    }
+  }
+
+  function startSideResize(ev) {
+    const shell = root.querySelector(".n-shell");
+    if (!shell || ui.sideOff) return;
+    ev.preventDefault();
+    const startX = ev.clientX;
+    const startW = sideW;
+    shell.classList.add("n-resizing");
+    function move(e) {
+      applySideW(startW + (e.clientX - startX), false);
+    }
+    function stop() {
+      shell.classList.remove("n-resizing");
+      applySideW(sideW, true);
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", stop);
+      window.removeEventListener("pointercancel", stop);
+    }
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", stop);
+    window.addEventListener("pointercancel", stop);
+  }
+
   function onPointerDown(ev) {
-    const mic = ev.target.closest && ev.target.closest("[data-n-mic]");
+    const grip = ev.target.closest && ev.target.closest("[data-n-grip]");
+    if (grip && root.contains(grip)) {
+      if (ev.pointerType === "mouse" && ev.button !== 0) return;
+      startSideResize(ev);
+      return;
+    }
+    const mic = ev.target.closest && ev.target.closest("[data-n-mic], [data-n-cmic]");
     if (!mic || !root.contains(mic)) return;
     if (ev.pointerType === "mouse" && ev.button !== 0) return;
     ev.preventDefault();
-    beginTalk();
+    beginTalk(mic.hasAttribute("data-n-cmic")
+      ? (mic.closest(".n-person-dock") ? "person" : "composer")
+      : "say");
   }
 
   function onChange(ev) {
@@ -2335,6 +2611,13 @@ function receiptStrip(view) {
     }
   }
 
+  root.addEventListener("dblclick", (ev) => {
+    const grip = ev.target.closest && ev.target.closest("[data-n-grip]");
+    if (grip && root.contains(grip)) {
+      applySideW(SIDEW_DEFAULT, true);
+      toast("侧栏宽度已恢复");
+    }
+  });
   root.addEventListener("click", onClick);
   root.addEventListener("submit", onSubmit);
   root.addEventListener("keydown", onKeyDown);

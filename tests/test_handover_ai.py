@@ -127,3 +127,34 @@ class HandoverAiTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DayViewTest(unittest.TestCase):
+    """按天/按人翻记录：日历点一天、花名册点一个人，看到的是同一条数据。"""
+
+    def setUp(self):
+        fixture.isolated_db(self)
+        fixture.boot()
+        self.who = {"id": "s1", "role": "nurse", "name": "李秀莲", "title": "早班护理员"}
+
+    def tearDown(self):
+        fixture.cleanup(self)
+
+    def test_nurse_record_lands_in_day_and_person_views(self):
+        state.apply("nurse", self.who, "nurse.record",
+                    {"bed": 5, "text": "五床刘秀英早饭只吃了半个馒头，血糖 8.2"})
+        today = state.stamp_iso()[:10]
+        recs = state.day_records(today)
+        self.assertIn(5, recs)
+        self.assertTrue(any("半个馒头" in r["text"] for r in recs[5]))
+        self.assertEqual(state.calendar_counts(today[:7]).get(today), len(recs[5]))
+        got = handover_ai.summary(beds=[5], day=today)
+        self.assertTrue(any("半个馒头" in p["t"] for p in got["beds"][0]["points"]))
+
+    def test_collect_keeps_verbatim_and_splits_known_parts(self):
+        got = state.nurse_collect(7, "七床孙尽忠今天自己下床，差点摔了，扶回床上了", self.who)
+        self.assertEqual(got["bed"], 7)
+        self.assertTrue(any(i["k"] == "九防" for i in got["items"]))
+        self.assertTrue(any("差点摔了" in i["t"] or "差点摔了" in got["text"] for i in got["items"]))
+        self.assertTrue(state.STATE["collect"])
+        self.assertTrue(any("护理记录" == e.get("type") for e in state.STATE["events"]))

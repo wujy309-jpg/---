@@ -1303,6 +1303,30 @@
 .n-send svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
 .n-send:hover { background: var(--clay-deep); }
 .n-send:disabled { opacity: .55; }
+
+/* 输入栏里的麦克风：按住说话，松手把字填进输入框，不自动发出去 */
+.n-cmic {
+  flex: none;
+  width: 40px; height: 40px;
+  display: grid; place-items: center;
+  border: 1px solid var(--line-2);
+  border-radius: 50%;
+  background: var(--paper-2);
+  color: var(--ink-2);
+  touch-action: none;
+}
+.n-cmic svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.n-cmic:hover { border-color: var(--clay); color: var(--clay-deep); }
+.n-cmic.n-rec {
+  background: var(--clay); border-color: var(--clay); color: #FFF6EE;
+  animation: n-mic-pulse 1s ease-in-out infinite;
+}
+.n-cmic.n-busy { opacity: .6; }
+@keyframes n-mic-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(154, 90, 44, .35); }
+  50% { box-shadow: 0 0 0 7px rgba(154, 90, 44, 0); }
+}
+.n-cmic.n-off { opacity: .5; }
 .n-composer-hint { font-size: 12px; color: var(--faint); text-align: center; }
 
 .n-collect { list-style: none; margin: 0 0 6px; padding: 0; display: grid; gap: 6px; font-size: 14.5px; }
@@ -1354,11 +1378,12 @@
 /* ── 侧栏合成一块面板：日历、花名册、主界面都放在同一个侧边栏里 ── */
 .n-shell {
   width: 100%;
-  grid-template-columns: 292px minmax(0, 1fr);
+  grid-template-columns: var(--n-side-w, 292px) minmax(0, 1fr);
   gap: 0;
   padding: 0;
   max-width: none;
   align-items: stretch;
+  position: relative;
 }
 .n-side {
   position: sticky;
@@ -1391,6 +1416,7 @@
   align-items: center;
   gap: 10px;
   width: 100%;
+  min-height: 46px;
   padding: 8px 10px;
   border: 0;
   background: none;
@@ -1880,4 +1906,181 @@
   .n-meal-k { width: 44px; }
   .n-meal-g input { width: 42px; }
   .n-meal-done { font-size: 12px; }
+
+/* ── 「这个人 · 这一天」：从花名册 / 日历点进来的一页 ── */
+.n-pane-person { display: flex; flex-direction: column; min-height: 0; }
+.n-person-h { flex-wrap: wrap; align-items: baseline; gap: 8px 12px; }
+/* 这一行三段（返回、床号姓名、病名年龄）字号统一，靠粗细区分层级 */
+.n-pane-person .n-back { font-size: 15px; }
+.n-pane-person .n-person-h h2 { font-size: 15.5px; }
+.n-pane-person .n-person-h .n-sub { font-size: 15px; }
+.n-back {
+  border: 0; background: none; padding: 0; cursor: pointer;
+  color: var(--clay-deep); font: inherit; font-size: 13px;
+}
+.n-back:hover { color: var(--ink); }
+.n-pday {
+  display: flex; align-items: center; gap: 10px;
+  padding: 10px 20px 0;
+}
+.n-pday-b {
+  width: 26px; height: 26px; padding: 0;
+  border: 1px solid var(--line); border-radius: 8px;
+  background: var(--card); color: var(--ink-2);
+  font: inherit; font-size: 15px; line-height: 1; cursor: pointer;
+}
+.n-pday-b:hover:not(:disabled) { border-color: var(--clay); color: var(--clay-deep); }
+.n-pday-b:disabled { opacity: .35; cursor: default; }
+.n-pday-d { font-size: 14px; }
+.n-person-scroll {
+  flex: 1; min-height: 0; overflow: auto;
+  padding: 12px 20px 16px;
+  display: flex; flex-direction: column; gap: 10px;
+}
+.n-person-dock {
+  flex: none;
+  padding: 8px 20px 12px;
+  border-top: 1px solid var(--line-2);
+  background: var(--paper);
+}
+.n-person-dock .n-composer-box { width: 100%; }
+.n-day-bed[role="button"] { cursor: pointer; }
+.n-day-bed[role="button"]:hover { border-color: var(--clay); }
+
+@media (max-width: 820px) {
+  .n-pane-person { min-height: 0; }
+  .n-pday { padding: 10px 13px 0; }
+  .n-person-scroll { padding: 10px 13px 96px; }
+  .n-person-dock { box-shadow: 0 -8px 20px rgba(46, 37, 29, .06); }
+  .n-person-dock { padding: 8px 13px 10px; position: sticky; bottom: 0; }
+}
+
+
+/* 交接单独立成页：主界面只留输入，交班的人点侧栏进来看单子 */
+.n-pane-handover { display: flex; flex-direction: column; min-height: 0; }
+.n-handover-scroll { flex: 1; min-height: 0; overflow: auto; padding: 12px 20px 16px; }
+.n-handover-scroll .n-sec { border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+/* 页头已经写了「交接单」，里面那张卡的标题就不重复了 */
+.n-handover-scroll .n-sec-h { display: none; }
+@media (max-width: 820px) {
+  .n-handover-scroll { padding: 10px 13px 16px; }
+}
+
+
+/* 单人页里的两块清单：原来一行挨一行，读起来挤；
+   现在每条上下留 9–10px、中间一条虚线，标签列固定宽，正文对齐成一列 */
+.n-person-ai .n-ai-points { gap: 0; padding: 4px 14px 8px; }
+.n-person-ai .n-ai-points li {
+  align-items: flex-start;
+  gap: 10px;
+  padding: 9px 0;
+  font-size: 15px;
+  line-height: 1.65;
+  border-bottom: 1px dashed var(--line-2);
+}
+.n-person-ai .n-ai-points li:last-child { border-bottom: 0; padding-bottom: 3px; }
+.n-person-ai .n-ai-k { flex: none; width: 54px; text-align: center; }
+.n-person-ai .n-ai-t { padding-top: 1px; }
+
+.n-recs { gap: 0; padding: 3px 14px 7px; }
+.n-recs li {
+  grid-template-columns: 48px 66px minmax(0, 1fr) auto;
+  gap: 10px;
+  padding: 10px 0;
+  font-size: 14.5px;
+  line-height: 1.65;
+  border-top: 1px dashed var(--line-2);
+}
+.n-recs li:first-child { border-top: 0; padding-top: 3px; }
+.n-rec-t { font-size: 13px; }
+.n-rec-k { font-size: 13px; color: var(--clay-deep); }
+.n-rec-w { align-self: start; padding-top: 2px; }
+.n-person-scroll { gap: 12px; }
+.n-person-ai .n-card-h { padding: 11px 14px; }
+
+
+/* 手机上窄：原话那条去掉「谁记的」一列，字体小一点，别挤成一团 */
+@media (max-width: 820px) {
+  .n-recs li { grid-template-columns: 44px 56px minmax(0, 1fr); gap: 8px; padding: 9px 0; font-size: 14px; }
+  .n-rec-w { display: none; }
+  .n-person-ai .n-ai-k { min-width: 46px; font-size: 12px; }
+  .n-person-ai .n-ai-points li { font-size: 14.5px; gap: 8px; }
+}
+
+
+/* 单人页的输入栏跟主界面一致：一块圆角卡片，里面同样的输入框 + 麦克风 + ↑ */
+@media (min-width: 821px) {
+  .n-person-dock {
+    margin: 0 20px 12px;
+    padding: 10px 16px 12px;
+    border: 1px solid var(--line);
+    border-radius: 16px;
+    box-shadow: 0 10px 26px rgba(46, 37, 29, .06);
+  }
+}
+@media (max-width: 820px) {
+  .n-person-dock { border-radius: 16px 16px 0 0; }
+}
+
+
+/* 换页：新页面从一侧滑进来一点并淡入。只动 transform / opacity，
+   不进布局、不触发重排，手机上也是整段合成层在跑。 */
+@keyframes n-pane-fwd { from { opacity: 0; transform: translateX(12px); } to { opacity: 1; transform: none; } }
+@keyframes n-pane-back { from { opacity: 0; transform: translateX(-12px); } to { opacity: 1; transform: none; } }
+.n-pane-in { animation: n-pane-fwd .2s cubic-bezier(.22, .7, .24, 1) both; }
+.n-pane-back { animation: n-pane-back .2s cubic-bezier(.22, .7, .24, 1) both; }
+@media (prefers-reduced-motion: reduce) {
+  .n-pane-in, .n-pane-back { animation: none; }
+}
+
+
+.n-pane-person .n-pane-h { padding: 0 20px; }
+@media (max-width: 820px) { .n-pane-person .n-pane-h { padding: 0 13px; } }
+
+/* 日期导航并到标题行右侧：与返回、姓名、病名同一条基线 */
+.n-person-h .n-pday {
+  margin-left: auto;
+  padding: 0;
+  gap: 6px;
+  flex-wrap: nowrap;
+}
+.n-person-h .n-pday-d { font-size: 15px; font-weight: 600; }
+.n-person-h .n-pday-b { width: 24px; height: 24px; }
+@media (max-width: 820px) {
+  .n-person-h .n-pday { margin-left: 0; width: 100%; justify-content: flex-start; padding-top: 2px; }
+}
+
+
+/* ── 侧栏调宽：右边缘一条抓手，拖动改宽度，双击回默认 ── */
+.n-side-grip { display: none; }
+@media (min-width: 821px) {
+  .n-side-grip {
+    display: block;
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: calc(var(--n-side-w, 292px) - 5px);
+    width: 11px;
+    z-index: 6;
+    cursor: col-resize;
+    touch-action: none;
+  }
+  .n-side-grip::after {
+    content: "";
+    position: absolute;
+    left: 4px;
+    top: 14px;
+    bottom: 14px;
+    width: 2px;
+    border-radius: 2px;
+    /* 常亮一条很淡的线：不抢眼，但让人知道这里能拖 */
+    background: rgba(46, 37, 29, .10);
+    transition: background .15s ease;
+  }
+  .n-side-grip:hover::after,
+  .n-shell.n-resizing .n-side-grip::after { background: rgba(46, 37, 29, .30); }
+  /* 拖动时关掉收起动画，否则宽度会跟着 260ms 的过渡走，手感发黏 */
+  .n-shell.n-resizing { transition: none; cursor: col-resize; user-select: none; }
+  .n-shell.n-resizing .n-side { transition: none; }
+  .n-shell.n-side-off .n-side-grip { display: none; }
 }

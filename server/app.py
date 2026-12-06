@@ -422,6 +422,20 @@ class Handler(BaseHTTPRequestHandler):
                         or self._stale(link.get("viewed_at"), 600):
                     org.mark_family_viewed(int(who["id"]), count)
             return self._json(200, {"ok": True, "view": self._decorate(who, self._with_area(who, view))})
+        if path == "/api/person":
+            who = self._require(("nurse", "relief", "admin"))
+            raw_bed = ((q.get("bed") or [""])[0] or "").strip()
+            try:
+                bed = int(raw_bed)
+            except ValueError:
+                raise ApiError(400, "哪一位？说个床号")
+            day = _day_arg((q.get("date") or [""])[0])
+            with state.LOCK:
+                recs = state.day_records(day).get(bed) or []
+                ai = handover_ai.summary(beds=[bed], day=day)
+                person = next((r for r in state.residents() if r.get("bed") == bed), None)
+            return self._json(200, {"ok": True, "bed": bed, "day": day,
+                                    "person": person, "records": recs, "ai": ai})
         if path == "/api/day":
             who = self._require(("nurse", "relief", "admin"))
             day = _day_arg((q.get("date") or [""])[0])
