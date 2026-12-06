@@ -1378,11 +1378,12 @@
 /* ── 侧栏合成一块面板：日历、花名册、主界面都放在同一个侧边栏里 ── */
 .n-shell {
   width: 100%;
-  grid-template-columns: 292px minmax(0, 1fr);
+  grid-template-columns: var(--n-side-w, 292px) minmax(0, 1fr);
   gap: 0;
   padding: 0;
   max-width: none;
   align-items: stretch;
+  position: relative;
 }
 .n-side {
   position: sticky;
@@ -1926,4 +1927,39 @@
 .n-person-h .n-pday-b { width: 24px; height: 24px; }
 @media (max-width: 820px) {
   .n-person-h .n-pday { margin-left: 0; width: 100%; justify-content: flex-start; padding-top: 2px; }
+}
+
+
+/* ── 侧栏调宽：右边缘一条抓手，拖动改宽度，双击回默认 ── */
+.n-side-grip { display: none; }
+@media (min-width: 821px) {
+  .n-side-grip {
+    display: block;
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: calc(var(--n-side-w, 292px) - 5px);
+    width: 11px;
+    z-index: 6;
+    cursor: col-resize;
+    touch-action: none;
+  }
+  .n-side-grip::after {
+    content: "";
+    position: absolute;
+    left: 4px;
+    top: 14px;
+    bottom: 14px;
+    width: 2px;
+    border-radius: 2px;
+    /* 常亮一条很淡的线：不抢眼，但让人知道这里能拖 */
+    background: rgba(46, 37, 29, .10);
+    transition: background .15s ease;
+  }
+  .n-side-grip:hover::after,
+  .n-shell.n-resizing .n-side-grip::after { background: rgba(46, 37, 29, .30); }
+  /* 拖动时关掉收起动画，否则宽度会跟着 260ms 的过渡走，手感发黏 */
+  .n-shell.n-resizing { transition: none; cursor: col-resize; user-select: none; }
+  .n-shell.n-resizing .n-side { transition: none; }
+  .n-shell.n-side-off .n-side-grip { display: none; }
 }

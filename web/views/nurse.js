@@ -915,6 +915,22 @@ export function mount(root) {
   let micTimer = 0;
 
   const SIDE_KEY = "jieban.nurse.side";
+  const SIDEW_KEY = "jieban.nurse.sidew";
+  const SIDEW_DEFAULT = 292;
+  const SIDEW_MIN = 220;
+  const SIDEW_MAX = 460;
+  function clampSideW(w) {
+    return Math.max(SIDEW_MIN, Math.min(SIDEW_MAX, Math.round(w)));
+  }
+  function readSideW() {
+    try {
+      const v = parseInt(localStorage.getItem(SIDEW_KEY) || "", 10);
+      return isFinite(v) ? clampSideW(v) : SIDEW_DEFAULT;
+    } catch (exc) {
+      return SIDEW_DEFAULT;
+    }
+  }
+  let sideW = readSideW();
 
   function readSideOff() {
     try { return window.localStorage.getItem(SIDE_KEY) === "off"; } catch (err) { return false; }
@@ -1661,8 +1677,9 @@ function receiptStrip(view) {
       : (tab === "handover" ? handoverPane(view, ui) : homePane(view, ui))));
     return '<div class="n-view n-view-v2">' +
       shiftBar(view) +
-      '<div class="n-shell' + (ui.sideOff ? " n-side-off" : "") + '">' +
+      '<div class="n-shell' + (ui.sideOff ? " n-side-off" : "") + '" style="--n-side-w:' + sideW + 'px">' +
         sidebar(view, ui) +
+        '<div class="n-side-grip" data-n-grip title="拖动调整宽度，双击恢复默认"></div>' +
         '<div class="n-main">' +
           (ui.sideOff ? railBar(ui) : "") +
           alertStrip(view) +
@@ -2212,7 +2229,44 @@ function receiptStrip(view) {
     }
   }
 
+  function applySideW(w, save) {
+    sideW = clampSideW(w);
+    const shell = root.querySelector(".n-shell");
+    if (shell) shell.style.setProperty("--n-side-w", sideW + "px");
+    if (save) {
+      try { localStorage.setItem(SIDEW_KEY, String(sideW)); } catch (exc) { /* noop */ }
+    }
+  }
+
+  function startSideResize(ev) {
+    const shell = root.querySelector(".n-shell");
+    if (!shell || ui.sideOff) return;
+    ev.preventDefault();
+    const startX = ev.clientX;
+    const startW = sideW;
+    shell.classList.add("n-resizing");
+    function move(e) {
+      applySideW(startW + (e.clientX - startX), false);
+    }
+    function stop() {
+      shell.classList.remove("n-resizing");
+      applySideW(sideW, true);
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", stop);
+      window.removeEventListener("pointercancel", stop);
+    }
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", stop);
+    window.addEventListener("pointercancel", stop);
+  }
+
   function onPointerDown(ev) {
+    const grip = ev.target.closest && ev.target.closest("[data-n-grip]");
+    if (grip && root.contains(grip)) {
+      if (ev.pointerType === "mouse" && ev.button !== 0) return;
+      startSideResize(ev);
+      return;
+    }
     const mic = ev.target.closest && ev.target.closest("[data-n-mic], [data-n-cmic]");
     if (!mic || !root.contains(mic)) return;
     if (ev.pointerType === "mouse" && ev.button !== 0) return;
@@ -2257,6 +2311,13 @@ function receiptStrip(view) {
     }
   }
 
+  root.addEventListener("dblclick", (ev) => {
+    const grip = ev.target.closest && ev.target.closest("[data-n-grip]");
+    if (grip && root.contains(grip)) {
+      applySideW(SIDEW_DEFAULT, true);
+      toast("侧栏宽度已恢复");
+    }
+  });
   root.addEventListener("click", onClick);
   root.addEventListener("submit", onSubmit);
   root.addEventListener("keydown", onKeyDown);
