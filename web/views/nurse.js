@@ -1436,19 +1436,27 @@ export function mount(root) {
     shell.classList.toggle("n-side-off", off);
     const main = shell.querySelector(".n-main");
     if (!main) return;
-    const strip = main.querySelector(".n-side-open");
-    if (off && !strip) {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "n-side-open";
-      btn.setAttribute("data-n-act", "side-fold");
-      btn.title = "展开侧栏";
-      btn.setAttribute("aria-label", "展开侧栏");
-      btn.textContent = "工作区";
-      main.insertBefore(btn, main.firstChild);
-    } else if (!off && strip) {
-      strip.remove();
+    const rail = main.querySelector(".n-rail");
+    if (off && !rail) {
+      main.insertAdjacentHTML("afterbegin", railBar(ui));
+    } else if (!off && rail) {
+      rail.remove();
     }
+  }
+
+  function railBar(ui) {
+    const today = todayIso();
+    const item = (o) => '<button type="button" class="n-rail-b' + (o.on ? " n-on" : "") + '"' +
+      (o.act === "tab" ? ' data-n-act="tab" data-n-tab="' + o.tab + '"' : "") +
+      (o.act === "day" ? ' data-n-act="day" data-n-day="' + today + '"' : "") +
+      (o.act === "fold" ? ' data-n-act="side-fold"' : "") +
+      ' title="' + esc(o.title) + '" aria-label="' + esc(o.title) + '">' + o.icon + "</button>";
+    return '<nav class="n-rail" aria-label="工作区">' +
+      item({ act: "fold", icon: ICON.panel, title: "展开侧栏" }) +
+      item({ act: "day", icon: ICON.cal, title: "日历", on: ui.tab === "day" }) +
+      item({ act: "tab", tab: "roster", icon: ICON.people, title: "花名册", on: ui.tab === "roster" }) +
+      item({ act: "tab", tab: "home", icon: ICON.home, title: "主界面", on: ui.tab === "home" }) +
+    "</nav>";
   }
 
   function nurseView(view) {
@@ -1459,7 +1467,7 @@ export function mount(root) {
       '<div class="n-shell' + (ui.sideOff ? " n-side-off" : "") + '">' +
         sidebar(view, ui) +
         '<div class="n-main">' +
-          (ui.sideOff ? '<button type="button" class="n-side-open" data-n-act="side-fold" title="展开侧栏" aria-label="展开侧栏">工作区</button>' : "") +
+          (ui.sideOff ? railBar(ui) : "") +
           alertStrip(view) +
           pane +
         "</div>" +
