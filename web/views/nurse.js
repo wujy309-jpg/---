@@ -1168,7 +1168,20 @@ export function mount(root) {
     return (d.getMonth() + 1) + " 月 " + d.getDate() + " 日 · 周" + week.charAt(d.getDay());
   }
 
-  function calCard(view, ui) {
+  function areaShort(view) {
+    const a = (view && view.area) || null;
+    if (!a) return "";
+    if (a.building && a.floorName) return a.building + " 号楼 " + a.floorName;
+    return a.label ? String(a.label).split(" · ")[0] : "";
+  }
+
+  const ICON = {
+    cal: '<svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="4.5" width="14" height="12" rx="2.5"/><path d="M3 8.5h14M7 3v3M13 3v3"/></svg>',
+    people: '<svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="7.5" cy="7" r="2.6"/><path d="M3 16c0-2.6 2-4.2 4.5-4.2S12 13.4 12 16"/><path d="M13.5 5.2a2.4 2.4 0 0 1 0 4.6M14 16c0-1.7-.6-3-1.6-3.8"/></svg>',
+    home: '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3.5 8.8 10 3.5l6.5 5.3V16a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1z"/><path d="M8 17v-4.6h4V17"/></svg>'
+  };
+
+  function calBlock(view, ui) {
     const month = ui.cal.month || monthOf(todayIso());
     const y = +month.slice(0, 4);
     const m = +month.slice(5, 7);
@@ -1182,7 +1195,7 @@ export function mount(root) {
       const d = new Date(start.getFullYear(), start.getMonth(), start.getDate() + i);
       const iso = isoOf(d);
       const own = d.getMonth() === m - 1;
-      if (!own && (i > 34 || i < 7)) continue; // 只留能凑满六行的边角
+      if (!own && (i > 34 || i < 7)) continue;
       const has = !!days[iso];
       cells += '<button type="button" class="n-cal-d' + (own ? "" : " n-cal-out") +
         (iso === today ? " n-cal-today" : "") + (iso === selected ? " n-cal-on" : "") +
@@ -1190,47 +1203,50 @@ export function mount(root) {
         "<span>" + d.getDate() + "</span>" +
         (has ? '<i class="n-cal-dot" aria-hidden="true"></i>' : "") + "</button>";
     }
-    return '<section class="n-card n-cal' + (ui.cal.open ? " n-cal-open" : "") + '" aria-label="日历">' +
-      '<div class="n-card-h">' +
-        '<button type="button" class="n-cal-nav" data-n-act="cal-prev" aria-label="上个月">‹</button>' +
-        "<b>" + m + " 月 · " + y + "</b>" +
-        '<button type="button" class="n-cal-nav" data-n-act="cal-next" aria-label="下个月">›</button>' +
+    return '<div class="n-cal">' +
+      '<div class="n-cal-h">' +
+        '<b>' + m + " 月 · " + y + "</b>" +
         '<button type="button" class="n-cal-toggle" data-n-act="cal-toggle">' +
           (ui.cal.open ? "收起" : "展开") + "</button>" +
+        '<span class="n-cal-navs">' +
+          '<button type="button" class="n-cal-nav" data-n-act="cal-prev" aria-label="上个月">‹</button>' +
+          '<button type="button" class="n-cal-nav" data-n-act="cal-next" aria-label="下个月">›</button>' +
+        "</span>" +
       "</div>" +
       '<div class="n-cal-week"><span>日</span><span>一</span><span>二</span><span>三</span>' +
         "<span>四</span><span>五</span><span>六</span></div>" +
       '<div class="n-cal-grid">' + cells + "</div>" +
-      '<div class="n-cal-foot">有记录的日子带一个点</div>' +
-    "</section>";
+      '<div class="n-cal-foot">有记录的日子带一个点，点一天看那天的记录</div>' +
+    "</div>";
   }
 
-  function rosterCard(view, ui) {
-    const people = asList(view.residents).length;
-    const q = textOf(ui.roster.q).trim();
-    return '<button type="button" class="n-card n-card-btn' + (ui.tab === "roster" ? " n-card-on" : "") +
-      '" data-n-act="tab" data-n-tab="roster">' +
-      '<span class="n-card-t">花名册</span>' +
-      '<span class="n-card-s">' + people + " 位" + (q ? " · 在搜「" + esc(q) + "」" : " · 搜床号或名字") + "</span>" +
-    "</button>";
-  }
-
-  function homeCard(view, ui) {
-    const picked = ui.pick || activeBedOf(view);
-    const who = picked ? residentOf(view, picked) : null;
-    return '<button type="button" class="n-card n-card-btn' + (ui.tab === "home" ? " n-card-on" : "") +
-      '" data-n-act="tab" data-n-tab="home">' +
-      '<span class="n-card-t">主界面</span>' +
-      '<span class="n-card-s">' + (who ? "记 " + esc(who.name) : "说一句，记下来") + "</span>" +
+  function sideItem(o) {
+    return '<button type="button" class="n-side-item' + (o.on ? " n-on" : "") + '"' +
+      ' data-n-act="tab" data-n-tab="' + o.tab + '">' +
+      '<span class="n-side-ico">' + o.icon + "</span>" +
+      '<span class="n-side-txt"><b>' + esc(o.title) + "</b>" +
+        (o.sub ? "<i>" + esc(o.sub) + "</i>" : "") + "</span>" +
     "</button>";
   }
 
   function sidebar(view, ui) {
-    return '<aside class="n-side" aria-label="模块">' +
-      calCard(view, ui) + rosterCard(view, ui) + homeCard(view, ui) +
+    const people = asList(view.residents).length;
+    const q = textOf(ui.roster.q).trim();
+    const picked = ui.pick || activeBedOf(view);
+    const who = picked ? residentOf(view, picked) : null;
+    const dayOn = ui.tab === "day" && ui.day && ui.day.date;
+    return '<aside class="n-side" aria-label="工作区">' +
+      '<div class="n-side-h"><span>工作区</span><i>' + esc(areaShort(view)) + "</i></div>" +
+      '<div class="n-side-cal' + (ui.cal.open ? " n-cal-open" : "") + '">' + calBlock(view, ui) + "</div>" +
+      '<div class="n-side-sep"></div>' +
+      sideItem({ tab: "roster", icon: ICON.people, title: "花名册",
+                 sub: people + " 位" + (q ? " · 搜「" + q + "」" : " · 搜床号或名字"), on: ui.tab === "roster" }) +
+      sideItem({ tab: "home", icon: ICON.home, title: "主界面",
+                 sub: who ? "记 " + who.name : "说一句，记下来", on: ui.tab === "home" }) +
+      (dayOn ? sideItem({ tab: "day", icon: ICON.cal, title: dayText(ui.day.date),
+                          sub: "那天的记录", on: true }) : "") +
     "</aside>";
   }
-
   function statRow(view) {
     const s = (view && view.summary) || {};
     const openCount = asList(view && view.open).filter((o) => !o.closed).length;
