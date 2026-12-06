@@ -1477,7 +1477,7 @@
      输入栏改成贴在屏幕底部，像聊天框一样随时能说 */
   .n-pane-home { height: auto; min-height: 0; }
   .n-home-scroll { overflow: visible; padding: 0 0 8px; }
-  .n-main { padding-bottom: 132px; }
+  .n-main { padding-bottom: 118px; }
   .n-rdock-wrap {
     position: fixed;
     left: 0; right: 0; bottom: 0;

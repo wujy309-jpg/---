@@ -150,7 +150,6 @@ function shiftBar(view) {
       ? '<div class="n-area" title="今天的在岗范围"><span class="n-area-k">工作区</span>' +
         '<span class="n-area-v">' + esc(areaLine) + "</span></div>"
       : "") +
-    '<div class="n-shift-note">' + esc(confirmedLine) + "</div>" +
   "</section>";
 }
 
@@ -1229,7 +1228,6 @@ export function mount(root) {
       '<div class="n-cal-week"><span>日</span><span>一</span><span>二</span><span>三</span>' +
         "<span>四</span><span>五</span><span>六</span></div>" +
       '<div class="n-cal-grid">' + cells + "</div>" +
-      '<div class="n-cal-foot">有记录的日子带一个点，点一天看那天的记录</div>' +
     "</div>";
   }
 
@@ -1301,9 +1299,6 @@ export function mount(root) {
         '" data-n-act="pick" data-n-bed="' + num(row.bed) + '" aria-pressed="' +
         (num(row.bed) === num(picked) ? "true" : "false") + '">' +
         num(row.bed) + " 床" + "</button>").join("");
-    const hint = who
-      ? "记 " + esc(who.name) + " · 一句话说完按 ↑ 记下来"
-      : "先在左边花名册点一个人，再说她今天的情况";
     return '<div class="n-composer" data-n-collect="' + (ui.collectBusy ? "1" : "") + '">' +
       '<div class="n-composer-pick">' + chips + "</div>" +
       '<form class="n-composer-box" data-n-form="record">' +
@@ -1313,7 +1308,6 @@ export function mount(root) {
         '<button class="n-send" type="submit" aria-label="记下来"' + (ui.collectBusy ? " disabled" : "") +
           '><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 16V4.6M5.4 9.2 10 4.4l4.6 4.8" /></svg></button>' +
       "</form>" +
-      '<div class="n-composer-hint">' + hint + "</div>" +
     "</div>";
   }
 
