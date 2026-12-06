@@ -913,6 +913,16 @@ export function mount(root) {
   let releaseAttached = false;
   let micTimer = 0;
 
+  const SIDE_KEY = "jieban.nurse.side";
+
+  function readSideOff() {
+    try { return window.localStorage.getItem(SIDE_KEY) === "off"; } catch (err) { return false; }
+  }
+
+  function saveSideOff(off) {
+    try { window.localStorage.setItem(SIDE_KEY, off ? "off" : "on"); } catch (err) { /* 无痕模式下存不了就只管这次 */ }
+  }
+
   const ui = {
     meName: (store.me && store.me.name) || "我",
     editing: -1,
@@ -929,6 +939,8 @@ export function mount(root) {
     ai: { loading: false, data: null, error: "", ask: null },
     // 左侧三块：日历 / 花名册 / 主界面。tab 决定右边显示哪一块。
     tab: "home",
+    // 侧栏收起后右栏占满；状态记在 localStorage，刷新还认得
+    sideOff: readSideOff(),
     pick: null,
     recordDraft: "",
     collectBusy: false,
@@ -1236,7 +1248,8 @@ export function mount(root) {
     const who = picked ? residentOf(view, picked) : null;
     const dayOn = ui.tab === "day" && ui.day && ui.day.date;
     return '<aside class="n-side" aria-label="工作区">' +
-      '<div class="n-side-h"><span>工作区</span><i>' + esc(areaShort(view)) + "</i></div>" +
+      '<div class="n-side-h"><span>工作区</span><i>' + esc(areaShort(view)) + "</i>" +
+        '<button type="button" class="n-side-fold" data-n-act="side-fold" title="收起侧栏" aria-label="收起侧栏">‹</button></div>' +
       '<div class="n-side-cal' + (ui.cal.open ? " n-cal-open" : "") + '">' + calBlock(view, ui) + "</div>" +
       '<div class="n-side-sep"></div>' +
       sideItem({ tab: "roster", icon: ICON.people, title: "花名册",
@@ -1387,7 +1400,13 @@ export function mount(root) {
     const pane = tab === "roster" ? rosterPane(view, ui) : (tab === "day" ? dayPane(view, ui) : homePane(view, ui));
     return '<div class="n-view n-view-v2">' +
       shiftBar(view) + alertStrip(view) +
-      '<div class="n-shell">' + sidebar(view, ui) + '<div class="n-main">' + pane + "</div>" + "</div>" +
+      '<div class="n-shell' + (ui.sideOff ? " n-side-off" : "") + '">' +
+        (ui.sideOff ? "" : sidebar(view, ui)) +
+        '<div class="n-main">' +
+          (ui.sideOff ? '<button type="button" class="n-side-open" data-n-act="side-fold" title="展开侧栏" aria-label="展开侧栏">工作区</button>' : "") +
+          pane +
+        "</div>" +
+      "</div>" +
     "</div>";
   }
 
@@ -1815,6 +1834,10 @@ export function mount(root) {
       loadCal(monthShift(ui.cal.month || monthOf(todayIso()), -1));
     } else if (action === "cal-next") {
       loadCal(monthShift(ui.cal.month || monthOf(todayIso()), 1));
+    } else if (action === "side-fold") {
+      ui.sideOff = !ui.sideOff;
+      saveSideOff(ui.sideOff);
+      render();
     } else if (action === "cal-toggle") {
       ui.cal.open = !ui.cal.open;
       render();
