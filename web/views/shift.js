@@ -211,7 +211,7 @@ async function kiosk() {
       '<div class="shift-done">' +
         '<div class="shift-check">✓</div>' +
         "<b>" + esc(me.name || "") + " 已下班</b>" +
-        "<span>" + esc(at) + " · 本班记录已归档</span>" +
+        "<span>" + esc(at) + " · 本班记录已保存</span>" +
       "</div>" +
       '<div class="shift-tip shift-tip-strong">请下一位护理员扫脸打卡上班</div>' +
       '<div class="shift-list"><div class="shift-empty">正在读取本班人员…</div></div>' +
