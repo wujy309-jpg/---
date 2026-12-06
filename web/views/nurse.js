@@ -1441,7 +1441,7 @@ export function mount(root) {
         '<button type="button" class="n-side-fold" data-n-act="side-fold" title="收起侧栏" aria-label="收起侧栏">' +
           ICON.panel + "</button></div>" +
       '<div class="n-side-cal n-block' + (ui.cal.open ? " n-cal-open" : "") + '">' + calBlock(view, ui) + "</div>" +
-      sideItem({ tab: "roster", icon: ICON.people, title: "花名册", on: ui.tab === "roster" }) +
+      sideItem({ tab: "roster", icon: ICON.people, title: "花名册", on: ui.tab === "roster" || ui.tab === "person" }) +
       sideItem({ tab: "home", icon: ICON.home, title: "主界面", on: ui.tab === "home" }) +
       sideItem({ tab: "handover", icon: ICON.sheet, title: "交接单", on: ui.tab === "handover" }) +
     "</aside>";
@@ -1817,7 +1817,7 @@ function receiptStrip(view) {
     return '<nav class="n-rail" aria-label="工作区">' +
       item({ act: "fold", icon: ICON.panel, title: "展开侧栏" }) +
       item({ act: "day", icon: ICON.cal, title: "日历", on: ui.tab === "day" }) +
-      item({ act: "tab", tab: "roster", icon: ICON.people, title: "花名册", on: ui.tab === "roster" }) +
+      item({ act: "tab", tab: "roster", icon: ICON.people, title: "花名册", on: ui.tab === "roster" || ui.tab === "person" }) +
       item({ act: "tab", tab: "home", icon: ICON.home, title: "主界面", on: ui.tab === "home" }) +
     "</nav>";
   }
