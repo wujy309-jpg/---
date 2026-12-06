@@ -24,6 +24,7 @@ from . import clock
 from . import engine
 from . import memory
 from . import agent
+from . import meal
 
 from .core import (  # noqa: F401
     DAY, LOCK, PERIOD, STATE, WEEKDAY, _COND, _REV, _bed_key, _beds_in, _blank_session,
@@ -81,6 +82,10 @@ def apply(role, who, action, payload, pre=None, bed=None, key=None):
         note_care(payload.get("bed") or bed, payload.get("text"), payload.get("kind"), who)
     elif action == "nurse.record":
         nurse_collect(payload.get("bed") or bed, payload.get("text"), who)
+    elif action == "nurse.meal":
+        meal.record(payload.get("bed") or bed, payload.get("slot"), payload.get("eaten"),
+                    payload.get("items"), payload.get("note"), who,
+                    engine=payload.get("engine") or "manual")
     elif action == "elder.say":
         elder_say(payload.get("text"), bed=bed)
     elif action == "elder.call":

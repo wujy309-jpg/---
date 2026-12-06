@@ -147,6 +147,27 @@ class ArchitectureTest(unittest.TestCase):
         for bad in NETWORK:
             self.assertNotIn(bad, src)
 
+    def test_meal_rules_have_no_network(self):
+        """进食规则和 engine 一样是确定性代码：换算、分类、落账，不联网。
+
+        看图是另一条路（agent.meal_proposal → llm.vision_chat），
+        不能让规则层顺手也持有网络能力。
+        """
+        src = read(os.path.join(SERVER, "domain", "meal.py"))
+        for bad in NETWORK:
+            self.assertNotIn(bad, src, "meal.py 不该出现 %s" % bad)
+
+    def test_meal_photo_is_capped_before_it_reaches_the_model(self):
+        """一张照片进来，先过角色、体积、类型三道闸，再谈认不认。
+
+        没有上限的话，一把 key 被一个人用一张 30MB 的原图打穿只是时间问题。
+        """
+        src = read(os.path.join(SERVER, "app.py"))
+        self.assertIn("config.MEAL_MAX_BYTES", src)
+        self.assertIn('"image/jpeg", "image/png", "image/webp"', src)
+        self.assertIn("_meal_allow(", src, "拍照接口没有限速")
+        self.assertIn("这个端不能拍照记餐", src)
+
     def test_frontend_has_no_demo_shortcuts(self):
         """前端不许再出现「换 token 进另一种身份」的入口。"""
         app_js = read(os.path.join(ROOT, "web", "app.js"))

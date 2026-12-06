@@ -26,7 +26,9 @@ ROLE_LABEL = {
 # 每个角色能调用哪些临床动作。不在表里的一律 403。
 ALLOWED = {
     "nurse": {"nurse.say", "nurse.skip", "nurse.next", "nurse.edit", "nurse.note",
-              "nurse.record", "open.close"},
+              "nurse.record", "nurse.meal", "open.close"},
+    # 替班现在只有问询与确认。拍照记一餐的界面只在护理端有，
+    # 所以这里先不授——授了也没有入口，等于一条查不出问题的空权限。
     "relief": {"relief.ask", "nurse.confirm", "open.close"},
     "elder": {"elder.say", "elder.call"},
     "family": {"family.change", "family.open", "family.undo", "family.resolve",

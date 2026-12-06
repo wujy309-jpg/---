@@ -40,6 +40,8 @@ from domain import memory                        # noqa: E402
 from domain import state                         # noqa: E402
 from domain import asr                            # noqa: E402
 from domain import handover_ai                    # noqa: E402
+from domain import agent                          # noqa: E402
+from domain import meal                           # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WEB = os.path.join(ROOT, "web")
@@ -75,6 +77,12 @@ _LOGIN_FAILS = {}
 _LOGIN_LOCK = threading.Lock()
 LOGIN_WINDOW, LOGIN_MAX = 300, 10
 
+# 拍照识餐：一把 key 全楼层共用，得防着被一个人点完。
+# 10 分钟 20 张，够一个班用；超了让她手填。
+_MEAL_HITS = {}
+_MEAL_LOCK = threading.Lock()
+MEAL_WINDOW, MEAL_MAX = 600, 20
+
 
 class ApiError(Exception):
     def __init__(self, status, message):
@@ -105,6 +113,22 @@ def _note_fail(ip):
 def _clear_fail(ip):
     with _LOGIN_LOCK:
         _LOGIN_FAILS.pop(ip, None)
+
+
+def _meal_allow(key):
+    """滑动窗口限速。返回 False = 这一张别拍了。"""
+    with _MEAL_LOCK:
+        now = _now()
+        hits = [t for t in _MEAL_HITS.get(key, []) if now - t < MEAL_WINDOW]
+        if len(hits) >= MEAL_MAX:
+            _MEAL_HITS[key] = hits
+            return False
+        hits.append(now)
+        _MEAL_HITS[key] = hits
+        if len(_MEAL_HITS) > 500:
+            for stale in [k for k, v in _MEAL_HITS.items() if not v or now - v[-1] > MEAL_WINDOW]:
+                _MEAL_HITS.pop(stale, None)
+        return True
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -282,11 +306,12 @@ class Handler(BaseHTTPRequestHandler):
     def _static(self, path):
         if path == "/favicon.svg":
             full = os.path.join(WEB, "assets", "favicon.svg")
-        elif path == "/app.js" or path.startswith(("/lib/", "/views/")):
+        elif path == "/app.js" or path == "/sw.js" or path.startswith(("/lib/", "/views/")):
             full = os.path.normpath(os.path.join(WEB, path.lstrip("/")))
             if not (full.startswith(os.path.join(WEB, "lib") + os.sep)
                     or full.startswith(os.path.join(WEB, "views") + os.sep)
-                    or full == os.path.join(WEB, "app.js")):
+                    or full == os.path.join(WEB, "app.js")
+                    or full == os.path.join(WEB, "sw.js")):
                 return self._send(404, "404")
         elif path.startswith("/assets/"):
             rel = path[len("/assets/"):]
@@ -345,7 +370,7 @@ class Handler(BaseHTTPRequestHandler):
             if path in PAGES or path in ("/index.html",):
                 return self._page()
             if (path.startswith(("/assets/", "/lib/", "/views/")) or path == "/favicon.svg"
-                    or path == "/app.js"):
+                    or path == "/app.js" or path == "/sw.js"):
                 return self._static(path)
             return self._send(404, "404")
         except ApiError as exc:
@@ -394,21 +419,21 @@ class Handler(BaseHTTPRequestHandler):
                     org.mark_family_viewed(int(who["id"]), count)
             return self._json(200, {"ok": True, "view": self._decorate(who, self._with_area(who, view))})
         if path == "/api/day":
-            who = self._require("nurse", "relief", "admin")
+            who = self._require(("nurse", "relief", "admin"))
             day = _day_arg((q.get("date") or [""])[0])
             with state.LOCK:
                 records = state.day_records(day)
                 ai = handover_ai.summary(day=day)
             return self._json(200, {"ok": True, "day": day, "records": records, "ai": ai})
         if path == "/api/calendar":
-            who = self._require("nurse", "relief", "admin")
+            who = self._require(("nurse", "relief", "admin"))
             month = ((q.get("month") or [""])[0] or "").strip()[:7]
             if not _RE_MONTH.match(month):
                 month = datetime.now().strftime("%Y-%m")
             return self._json(200, {"ok": True, "month": month,
                                     "days": state.calendar_counts(month)})
         if path == "/api/ai/summary":
-            who = self._require("nurse", "relief", "admin")
+            who = self._require(("nurse", "relief", "admin"))
             beds = None
             raw = ((q.get("beds") or [""])[0] or "").strip()
             if raw:
@@ -586,12 +611,14 @@ class Handler(BaseHTTPRequestHandler):
             return self._admin(path[len("/api/admin/"):], who)
         if path == "/api/asr":
             return self._asr(who)
+        if path == "/api/meal/photo":
+            return self._meal_photo(who)
         raise ApiError(404, "没有这个接口")
 
     def _with_area(self, who, view):
         """护理端顶部要显示「哪个楼、几楼、哪几间」，挂在视图上，缺了就空着。"""
         try:
-            inst = org.instance()
+            inst = org.current()
             if not inst:
                 return view
             view["area"] = org.staff_area(inst["id"], who["id"])
@@ -919,6 +946,51 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as exc:
             log.error("asr.failed", error=str(exc)[:300])
             return self._json(200, {"ok": False, "error": "语音识别没成功，请再用键盘说一遍"})
+
+
+    # ── 拍照记一餐 ──
+    def _meal_photo(self, who):
+        """一张餐盘照片 → 一餐的建议。**只回建议，不写状态、不落盘。**
+
+        落账走 /api/act 的 nurse.meal，和手填同一条路；这条接口唯一的产出
+        就是「护理员接下来要看一眼的那几行」。图不留、不进库：认完就丢。
+        """
+        if who["role"] not in ("nurse", "relief"):
+            raise ApiError(403, "这个端不能拍照记餐")
+        if not _meal_allow("%s:%s" % (who["role"], who["id"])):
+            self._drain_body()
+            raise ApiError(429, "拍得太勤了，过十分钟再试；也可以直接手填")
+
+        length = self._content_length()
+        if length <= 0:
+            raise ApiError(400, "空的照片")
+        limit = config.MEAL_MAX_BYTES
+        if length > limit:
+            self._drain_body()
+            raise ApiError(413, "照片超过 %dMB，重拍一张" % (limit // (1024 * 1024)))
+
+        ctype = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+        if ctype not in ("image/jpeg", "image/png", "image/webp"):
+            self._drain_body()
+            raise ApiError(415, "只收 JPEG / PNG / WebP")
+
+        raw = self._read_body(limit)
+        got = agent.meal_proposal(raw, mime=ctype)
+        actor = "%s/%s" % (who["role"], who["name"])
+        if not got.get("ok"):
+            # 「没配视觉模型」是正常状态，不是错误：记一条 info 就够了，别刷 error。
+            log.info("meal.photo.miss", actor=actor, reason=(got.get("error") or "")[:80])
+            return self._json(200, {"ok": False, "error": got.get("error"),
+                                    "fallback": got.get("fallback") or "manual"})
+
+        items = meal.clean(got.get("dishes") or [])
+        if not items:
+            log.info("meal.photo.empty", actor=actor)
+            return self._json(200, {"ok": False, "fallback": "manual",
+                                    "error": "这一张里没认出吃的，换个角度再拍，或者手填"})
+        log.info("meal.photo.ok", actor=actor, items=len(items))
+        return self._json(200, {"ok": True, "engine": "vision", "model": got.get("model"),
+                                "note": got.get("note") or "", "items": items})
 
 
 def _refresh_roster():

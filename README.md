@@ -133,6 +133,7 @@ server/
     agent.py      智能体：只能写意图白板，动不了状态
     handover_ai.py 交接助手：只读的摘要与问询（规则优先，模型只润色）
     llm.py        唯一的模型客户端
+    meal.py       进食记录：每 100 克换算、结构/质地标签、落账（不联网）
     asr.py        语音转写
     memory.py     SQLite 落库
 web/
@@ -213,6 +214,10 @@ web/
 | `DEMO_MODE` | `0` | 开发/演示模式：登录页显示「演示账号」；**正式部署必须为 0** |
 | `DEEPSEEK_API_KEY` / `OPENAI_API_KEY` | 空 | 模型 key；不设则纯规则 |
 | `LLM_BASE_URL` / `LLM_MODEL` | deepseek | 任意 OpenAI 兼容端点 |
+| `LLM_VISION_MODEL` | 空 | **拍照识餐**用的视觉模型。留空 = 没有视觉能力，入口退化成手填；不借用主力模型 |
+| `LLM_VISION_BASE_URL` / `LLM_VISION_API_KEY` | 跟随上面 | 视觉模型可能在另一家；不填就沿用 `LLM_BASE_URL` / `LLM_API_KEY` |
+| `LLM_VISION_TIMEOUT` | `60` | 看图比抽字段慢，单独给超时 |
+| `MEAL_MAX_BYTES` | 4MB | 一张照片的硬上限（前端已压到 1280 / JPEG 82，约 200KB） |
 | `ASR_PROVIDER` | `auto` | `auto / local / openai / off` |
 | `ASR_BASE_URL` / `ASR_API_KEY` / `ASR_MODEL` | 空 | 云转写 |
 | `WHISPER_BIN` / `WHISPER_MODEL` / `WHISPER_FW_DIR` | 见 `setup-voice.sh` | 本地转写 |
@@ -297,6 +302,43 @@ curl.exe -s http://127.0.0.1:8430/api/ai/summary  # 需先登录拿 cookie
 跑 `python -m unittest discover -s tests` 里 `tests/test_handover_ai.py` 的 9 条：
 空库不出结论、出处真实、问不到就说没有、问询不改状态、无 key 走规则、
 随手记的一条护理记录也进摘要。
+
+---
+
+## 拍照记一餐（`/api/meal/photo` + `nurse.meal`）
+
+护理端的输入栏有三个入口：**麦克风**（她说的）、**键盘**（她打的）、**相机**（她看见的）。
+拍一张餐盘，模型认出这一餐是什么、每道菜大概多少克，护理员改克数、选「吃了多少」，
+点一下写进护理记录——家属端的时间线立刻就有这一句，不用给它加接口。
+
+落点在哪：
+- `server/domain/agent.py` → `meal_proposal()`：提示词与解析（**不碰状态**，只回建议）
+- `server/domain/meal.py`：每 100 克换算、结构/质地标签、落账（**不联网**，有测试盯着）
+- `server/domain/memory.py`：`meals` 一张表；一天一查，不塞进 events 的文本里
+- `web/views/nurse.js`：输入栏的相机、那张可改的卡片、克数步进
+
+四条刻意划的边界：
+
+- **照片证明不了吃了多少**。所以「全部 / 大半 / 少量 / 没吃」由人选，折算比 `1 / .7 / .3 / 0`。
+  选了「少量」还按整盘算，这个功能就是骗人的。
+- **不做营养评分、不下诊断**。只输出「这一餐缺蔬菜 / 没有优质蛋白 / 油脂偏高」这种**结构**。
+- **质地只是提示，不是判定**。吃了年糕不等于噎食；九防仍然只由 `engine.py` 的口述规则判。
+  提示会挂在这位老人档案里的「噎食」标签旁边，不额外造一个风险事件。
+- **没配视觉模型不是错误**。`LLM_VISION_MODEL` 留空时相机仍在，认不出来就切成手填，
+  记录照记。一条护理记录不该被一个 key 卡住。
+
+吃得少会自动有人管：**正在交这一位**时进这一班的异常格；**连着两餐**都少，
+开一条未闭合事项「需评估营养风险」，关掉要写处理结果。
+
+```bash
+# 认一张图（需先登录拿 cookie 与 CSRF）
+curl -s -X POST http://127.0.0.1:8430/api/meal/photo \
+  -b cookie.txt -H "X-CSRF-Token: <csrf>" -H "Content-Type: image/jpeg" \
+  --data-binary @lunch.jpg
+```
+
+`tests/test_meal.py` 22 条：一份换每百克、改克数不漂、数值夹范围、「吃了大半」真的折算、
+结构标签、质地只做提示、连续两餐开一条且不重复开、家属端看得到、重启之后还在。
 
 ---
 

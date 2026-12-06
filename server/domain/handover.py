@@ -27,9 +27,11 @@ from .core import STATE, _beds_in, _discussed_beds, _it, _sheet_count, activate,
 # ─────────────────────────── 1 交班 ───────────────────────────
 def _agent_snapshot():
     """给智能体的只读快照。必须在锁外算，见 app.py 的 prepare。"""
+    from . import meal as _meal          # 局部 import：免得和 meal → handover 打结
     guess = bed_num(STATE["nurse"]["slots"].get("bed"))
     return {"clock": stamp(), "facts": list(STATE["facts"]), "events": list(STATE["events"]),
             "pending": list(STATE["pending"]), "slots": dict(STATE["nurse"]["slots"]),
+            "meals": _meal.today_rows(),
             "visit": visit_of(guess) if guess else "",
             "guess_bed": guess, "step": STATE["nurse"]["step"] + 1}
 

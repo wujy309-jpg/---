@@ -82,6 +82,18 @@ LLM_KEY = _first("DEEPSEEK_API_KEY", "OPENAI_API_KEY")
 LLM_MODEL = env("LLM_MODEL", "deepseek-chat")
 LLM_TIMEOUT = int_env("LLM_TIMEOUT", 30)
 
+# 看图是另一件事，另配一个模型。别为了识图把交班抽取的主力模型换掉：
+# 那个跑得好好的，而能收图的模型未必擅长 function calling。
+# 留空 = 没有视觉能力：拍照入口退化成手选/手填，不是报错。
+LLM_VISION_BASE = (env("LLM_VISION_BASE_URL") or LLM_BASE).rstrip("/")
+LLM_VISION_KEY = _first("LLM_VISION_API_KEY", "DEEPSEEK_API_KEY", "OPENAI_API_KEY")
+LLM_VISION_MODEL = env("LLM_VISION_MODEL")
+LLM_VISION_TIMEOUT = int_env("LLM_VISION_TIMEOUT", 60)
+
+# 一餐一张图。前端会压到 1280 / JPEG 82（一般 150–250 KB），
+# 4MB 是给「没压过的大图」留的余量，也是这个接口的硬上限。
+MEAL_MAX_BYTES = int_env("MEAL_MAX_BYTES", 4 * 1024 * 1024)
+
 # ── 通知通道（outbox.py）──
 # console = 只记录、不发送（内网与联调用）；webhook = 交给短信/服务号中转。
 OUTBOX_CHANNEL = env("OUTBOX_CHANNEL", "console").strip().lower()

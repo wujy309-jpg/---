@@ -10,7 +10,9 @@
 风险判定例外：九防标签**永远以规则层为准**，模型只是补充。
 "我们没有让模型决定一件事算不算风险。"
 """
+import base64
 import json
+import re
 
 from . import llm
 
@@ -62,6 +64,8 @@ SYSTEM = """你是养老机构的交接班智能体。护理员下班前用口�
 4. 如果缺的那一格会让下一班不知道怎么办（尤其是「④ 要你跟什么」），用 ask_caregiver 问一句，**一次只问一个**。
 5. 值得长期留存的才 write_fact；当班安排不要写成长期事实。
 6. 都齐了就 finish。
+7. 你能看到照片记下的进食（read_memory 里「今天照片记下的进食」）。它和你听到的不一致时，
+   指出来，并且说明「照片上看」——照片是观察，不是护理员说过的话。
 
 硬性约束：
 - 你**不能**做医疗判断，不能建议用药，不能下诊断。
@@ -81,11 +85,19 @@ def _snapshot_text(ctx, bed):
             lines.append("  - %s（%s，%s）" % (text, f.get("src"), f.get("badge") or "未标注"))
     else:
         lines.append("长期档案：这位老人还没有长期记录。")
-    today = [e for e in ctx["events"] if str(bed) in e.get("text", "")][-6:]
+    today = [e for e in ctx["events"]
+             if e.get("bed") == bed or (e.get("bed") is None and str(bed) in (e.get("text") or ""))][-6:]
     if today:
         lines.append("今天已经记过的：")
         for e in today:
             lines.append("  - %s %s" % (e.get("t"), e.get("text")))
+    meals = [m for m in (ctx.get("meals") or []) if m.get("bed") == bed][-4:]
+    if meals:
+        lines.append("今天照片记下的进食：")
+        for m in meals:
+            what = m.get("summary") or m.get("note") or "没记菜名"
+            extra = "，约 %d kcal" % m.get("kcal", 0) if m.get("items") else ""
+            lines.append("  - %s %s（%s%s）" % (m.get("slotLabel"), what, m.get("eatenLabel"), extra))
     pend = [p for p in ctx.get("pending", []) if str(bed) in (p.get("text") or "")]
     if pend:
         lines.append("待确认（与档案冲突，不当事实用）：")
@@ -151,3 +163,111 @@ def run(text, ctx):
                 return board
 
     return board
+
+
+# ─────────────────────── 第二只耳朵之外：眼睛 ───────────────────────
+# 交班智能体只听得见。这一层让它看得见一餐：照片 → 结构化的一餐。
+# 它仍然**碰不到状态**：只返回建议，由护理员确认后才走 state.apply。
+MEAL_SYSTEM = """
+你是帮养老机构护理员记进食的营养助手。看这张餐盘照片，认出能吃的东西，一道一行。
+
+每道菜给这些字段：
+- name     中文家常叫法（清蒸鲈鱼、白粥、炒青菜）。拿不准就写最像的那个，别写「未知食物」。
+- kind     staple 谷薯 / protein 肉蛋鱼豆 / veg 蔬菜 / fruit 水果 / dairy 奶 /
+           fat 油脂 / soup 汤 / drink 饮料 / snack 点心
+- grams    这一份「能吃的部分」的估计克数，不含骨头、壳、包装、餐具。
+           锚：一碗米饭约 200 克；一小盘炒菜约 150 克；一个鸡蛋约 50 克；一杯奶约 250 克；
+           一条鱼的可食部分约为整条的一半。
+- kcal     这一份的热量（千卡）；protein / carb / fat 是这一份的克数。
+           三个数要能对上热量：蛋白×4 + 碳水×4 + 脂肪×9。
+- texture  soft 软烂 / normal 普通 / dry 干硬 / sticky 黏糯 / bony 带骨刺 / whole 整颗圆滑
+- certain  0 到 1，你对这道菜的把握
+
+规则：
+1. 餐具、餐巾、桌布、包装袋不算；蘸料只有明显一大碗时才单列。
+2. 看不清是什么就少列一道，不要凑数。
+3. 照片里没有食物，dishes 给空数组。
+4. 只输出 JSON，不要解释、不要 Markdown：
+   {"dishes":[{"name":"米饭","kind":"staple","grams":200,"kcal":232,"protein":5,
+               "carb":52,"fat":1,"texture":"normal","certain":0.9}],
+    "note":"这餐里哪一项估得最不准，一句话"}
+"""
+
+
+def _json_block(raw):
+    """模型偶尔会裹一层 markdown 代码块，剥掉再解析。"""
+    text = (raw or "").strip()
+    if text.startswith("```"):
+        text = re.sub(r"^```[A-Za-z]*\s*", "", text)
+        text = text.rsplit("```", 1)[0]
+    start, end = text.find("{"), text.rfind("}")
+    if start < 0 or end <= start:
+        return None
+    try:
+        return json.loads(text[start:end + 1])
+    except ValueError:
+        return None
+
+
+def _vision_error(raw):
+    """把模型的错误翻成护理员能懂的一句话。别把 400 原文甩到她脸上。"""
+    text = str(raw or "")
+    code = 0
+    hit = re.search(r"HTTP\s+(\d{3})", text)
+    if hit:
+        code = int(hit.group(1))
+    if code == 401:
+        return "识别服务的 key 不对或已失效（401）。"
+    if code == 402:
+        return "识别服务的余额不够了（402）。"
+    if code == 413:
+        return "照片太大了，重拍一张。"
+    if code == 429:
+        return "拍得太勤或者问得太快（429），过一会儿再试。"
+    if code in (400, 404, 422) and re.search(r"image|vision|content|modal", text, re.I):
+        return "这个模型看不了图（%d），换一个支持图片的模型，或者手填。" % code
+    if 500 <= code < 600:
+        return "识别服务出错了（%d），等会儿再试。" % code
+    if re.search(r"timed? ?out|timeout", text, re.I):
+        return "等太久了：网络慢或者照片太大。"
+    return "识别没成功：%s" % (text[:80] or "未知原因")
+
+
+def meal_proposal(jpeg, mime="image/jpeg", timeout=None):
+    """一张图 → 一餐的建议。只返回建议，**不写状态**。
+
+    返回 {"ok": True, "dishes": [...], "note": str, "model": str}
+      或 {"ok": False, "error": str, "fallback": "manual"}
+    「没配视觉模型」不是异常，是一种正常状态：前端据此切成手填。
+    """
+    if not llm.vision_available():
+        return {"ok": False, "fallback": "manual",
+                "error": "还没配会看图的模型（LLM_VISION_MODEL），可以手填。"}
+    if not jpeg:
+        return {"ok": False, "fallback": "manual", "error": "这张照片读不出来，换一张。"}
+
+    encoded = base64.b64encode(jpeg).decode("ascii")
+    messages = [
+        {"role": "system", "content": MEAL_SYSTEM},
+        {"role": "user", "content": [
+            {"type": "text", "text": "这是这一餐，帮我看看都是什么、大概多少。"},
+            {"type": "image_url",
+             "image_url": {"url": "data:%s;base64,%s" % (mime or "image/jpeg", encoded)}},
+        ]},
+    ]
+    try:
+        got = llm.vision_chat(messages, timeout=timeout)
+    except llm.LLMError as exc:
+        return {"ok": False, "fallback": "manual", "error": _vision_error(str(exc))}
+
+    data = _json_block(got.get("content") or "")
+    if not data:
+        return {"ok": False, "fallback": "manual",
+                "error": "模型没按格式回答，再试一次，或者手填。"}
+    dishes = data.get("dishes")
+    if dishes is None:
+        dishes = data.get("items") or []
+    if not isinstance(dishes, list):
+        dishes = []
+    return {"ok": True, "dishes": dishes, "note": str(data.get("note") or "")[:120],
+            "model": llm.VISION_MODEL}

@@ -4,7 +4,7 @@
    数据只读 store.view，动作只走 store.act；语音只上传 /api/asr。
    页面整体重渲染，但用户正在输入框里打字时跳过；自己发起的动作例外（否则回包不显示）。 */
 import { store } from "../lib/store.js";
-import { get, post } from "../lib/api.js";
+import { get, post, postBytes } from "../lib/api.js";
 import { esc } from "../lib/dom.js";
 import { toast, confirmBox, ask as askBox } from "../lib/ui.js";
 import { Rec } from "../lib/recorder.js";
@@ -385,6 +385,147 @@ function voiceRow(view, ui) {
     '<div class="n-micnote" data-n-micnote>' + esc(micNote(ui)) + "</div>";
 }
 
+/* ───────────────────────── 拍照记一餐 ─────────────────────────
+   相机是这一屏的第三种输入：麦克风是「她说的」，键盘是「她打的」，
+   相机是「她看见的」。三种都落成同一种记录，只是拍照这条要先给她看一眼
+   ——模型认菜，人认份量。
+
+   三个刻意的取舍：
+     1. **图不上传第二遍、也不落盘**：服务端认完就丢，只把结构化结果回给她。
+     2. **吃了多少由人选**：照片证明不了盘子里剩了多少。
+     3. 没配视觉模型 / 认不出来，都不是死路 —— 切成手填，记录照样记。 */
+
+const MEAL_SLOTS = ["早餐", "午餐", "晚餐", "加餐"];
+const MEAL_EATEN = ["全部", "大半", "少量", "没吃"];
+const MEAL_RATIO = [1, 0.7, 0.3, 0];
+const MEAL_KIND = {
+  staple: "谷薯", protein: "肉蛋鱼豆", veg: "蔬菜", fruit: "水果", dairy: "奶类",
+  fat: "油脂", soup: "汤", drink: "饮料", snack: "点心", other: "其他",
+};
+
+function mealSlotNow() {
+  const hour = new Date().getHours();
+  return hour < 10 ? 0 : hour < 15 ? 1 : hour < 21 ? 2 : 3;
+}
+
+function mealBedLabel(bed) {
+  const row = residentOf(store.view, bed);
+  return num(bed) + " 床" + (row && row.name ? " · " + textOf(row.name) : "");
+}
+
+function mealTotals(items, eaten) {
+  const ratio = MEAL_RATIO[eaten] == null ? 1 : MEAL_RATIO[eaten];
+  const sum = (key) => Math.round(
+    (items || []).reduce((acc, it) => acc + (num(it[key]) * num(it.grams)) / 100, 0) * ratio
+  );
+  return { kcal: sum("kcal100"), protein: sum("protein100"), carb: sum("carb100"), fat: sum("fat100") };
+}
+
+/* 压到最长边 1280、JPEG 82：一般 150–250 KB，手机流量和模型那边都划算。
+   顺带把 EXIF 一并重编码掉——不是额外做的防护，是 canvas 重画的副产品。 */
+function shrinkImage(file, maxSide) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      try {
+        const w0 = img.naturalWidth || 0;
+        const h0 = img.naturalHeight || 0;
+        if (!w0 || !h0) { reject(new Error("empty")); return; }
+        const scale = Math.min(1, (maxSide || 1280) / Math.max(w0, h0));
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.max(1, Math.round(w0 * scale));
+        canvas.height = Math.max(1, Math.round(h0 * scale));
+        const ctx = canvas.getContext("2d");
+        if (!ctx) { reject(new Error("no canvas")); return; }
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("encode"))),
+                      "image/jpeg", 0.82);
+      } catch (err) { reject(err); }
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error("decode")); };
+    img.src = url;
+  });
+}
+
+function mealItemRow(item, index) {  const kcal = Math.round((num(item.kcal100) * num(item.grams)) / 100);
+  return '<li class="n-meal-item">' +
+    '<span class="n-meal-name">' + esc(textOf(item.name)) +
+      (MEAL_KIND[item.kind] ? "<i>" + esc(MEAL_KIND[item.kind]) + "</i>" : "") + "</span>" +
+    '<span class="n-meal-g">' +
+      '<button type="button" class="n-meal-step" data-n-act="meal-step" data-n-i="' + index +
+        '" data-n-d="-10" aria-label="减十克">−</button>' +
+      '<input type="number" inputmode="numeric" data-n-grams="' + index + '" value="' + num(item.grams) +
+        '" min="5" max="3000" step="10" aria-label="多少克">' +
+      '<button type="button" class="n-meal-step" data-n-act="meal-step" data-n-i="' + index +
+        '" data-n-d="10" aria-label="加十克">+</button>' +
+    "</span>" +
+    '<span class="n-meal-k">' + kcal + "<em>kcal</em></span>" +
+    '<button type="button" class="n-meal-del" data-n-act="meal-del" data-n-i="' + index +
+      '" aria-label="删掉这一道">删</button>' +
+  "</li>";
+}
+
+function mealCard(ui) {
+  const m = ui.meal;
+  if (!m) return "";
+  const head = '<header class="n-meal-h"><b>' + esc(m.bedLabel || "") + "</b>" +
+    '<span class="n-meal-sub">' + esc(MEAL_SLOTS[mealSlotNow()]) +
+      (m.engine === "vision" ? " · 照片认的，可以改" : " · 手填") + "</span>" +
+    '<button type="button" class="n-meal-x" data-n-act="meal-cancel" aria-label="算了，不记这餐">×</button>' +
+  "</header>";
+
+  if (m.stage === "busy") {
+    return '<div class="n-meal n-meal-busy" role="status" aria-live="polite">' + head +
+      '<div class="n-meal-wait"><span class="n-meal-dot" aria-hidden="true"></span>正在看这张照片…</div>' +
+    "</div>";
+  }
+  if (m.stage === "failed") {
+    return '<div class="n-meal n-meal-failed">' + head +
+      '<p class="n-meal-err">' + esc(m.error || "识别没成功") + "</p>" +
+      '<div class="n-meal-acts">' +
+        (m.blob ? '<button type="button" class="btn ghost sm" data-n-act="meal-retry">用这张再试</button>' : "") +
+        '<button type="button" class="btn ghost sm" data-n-act="meal-manual">改成手填</button>' +
+      "</div>" +
+    "</div>";
+  }
+
+  const items = asList(m.items);
+  const list = items.length
+    ? '<ul class="n-meal-list">' + items.map(mealItemRow).join("") + "</ul>"
+    : '<div class="n-meal-empty">没认出菜。写一句「午饭吃了半碗粥」也行。</div>';
+  const t = mealTotals(items, m.eaten);
+  const eats = MEAL_EATEN.map((label, i) =>
+    '<button type="button" class="n-meal-eat-btn' + (m.eaten === i ? " n-on" : "") +
+    '" data-n-act="meal-eaten" data-n-eaten="' + i + '" aria-pressed="' +
+    (m.eaten === i ? "true" : "false") + '">' + label + "</button>"
+  ).join("");
+
+  return '<div class="n-meal">' + head + list +
+    (items.length
+      ? '<div class="n-meal-sum">约 <b>' + t.kcal + "</b> kcal · 蛋白 <b>" + t.protein +
+        "</b> g · 碳水 <b>" + t.carb + "</b> g · 脂肪 <b>" + t.fat + "</b> g</div>"
+      : "") +
+    '<div class="n-meal-eat"><span>吃了多少</span><div class="n-meal-eats">' + eats + "</div></div>" +
+    '<input class="n-meal-note" name="meal-note" data-n-meal-note value="' + esc(textOf(m.note)) +
+      '" placeholder="补一句，例如「鱼刺多」（可不填）" maxlength="120" autocomplete="off">' +
+    '<div class="n-meal-acts">' +
+      '<button type="button" class="btn ghost sm" data-n-act="meal-cancel">算了</button>' +
+      '<button type="button" class="btn" data-n-act="meal-save">记下这一餐</button>' +
+    "</div>" +
+  "</div>";
+}
+
+function lastMealLine(ui) {
+  const m = ui.lastMeal;
+  if (!m) return "";
+  const tags = asList(m.tags).slice(0, 2).join(" · ");
+  return '<div class="n-meal-done">已记下 · ' + esc(textOf(m.bedLabel)) + " " +
+    esc(textOf(m.slotLabel)) + " · 约 " + num(m.kcal) + " kcal" +
+    (tags ? " · " + esc(tags) : "") + "</div>";
+}
+
 function dock(view, ui) {
   const empty = asList(view && view.residents).length === 0;
   if (empty) {
@@ -397,6 +538,8 @@ function dock(view, ui) {
     '<form class="n-sayform" data-n-form="say" autocomplete="off">' +
       '<input name="text" data-n-focus="say" placeholder="' + esc(placeholder) + '" ' +
         'autocomplete="off" spellcheck="false" enterkeyhint="send" aria-label="说一句交班内容">' +
+      '<button class="n-cam" type="button" data-n-act="meal-shot" ' +
+        'aria-label="拍一张餐盘，认出这一餐" title="拍照记一餐">拍照</button>' +
       '<button class="btn n-send" type="submit">发</button>' +
     "</form>" +
     voiceRow(view, ui) +
@@ -931,6 +1074,9 @@ export function mount(root) {
     noteKind: "act",
     noteDraft: "",
     lastNote: null,
+    // 拍照记一餐：null = 没有正在编的卡片，否则 { stage, bed, items, eaten, … }
+    meal: null,
+    lastMeal: null,
     micState: "idle",
     asrOff: false,
     asrNote: "",
@@ -1305,6 +1451,12 @@ export function mount(root) {
         '<textarea name="text" rows="1" data-n-focus="record" data-n-record-bed="' + num(picked || "") +
           '" placeholder="' + esc(who ? "说 " + who.name + " 今天的情况…" : "说点什么…") + '">' +
           esc(ui.recordDraft || "") + "</textarea>" +
+        '<button class="n-cam" type="button" data-n-act="meal-shot" ' +
+          'aria-label="拍一张餐盘，认出这一餐" title="拍照记一餐">' +
+          '<svg viewBox="0 0 20 20" aria-hidden="true">' +
+            '<path d="M3 7.4h2.5l1.2-1.9h6.6l1.2 1.9H17v8.4H3z"/>' +
+            '<circle cx="10" cy="11.4" r="2.5"/>' +
+          "</svg></button>" +
         '<button class="n-send" type="submit" aria-label="记下来"' + (ui.collectBusy ? " disabled" : "") +
           '><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 16V4.6M5.4 9.2 10 4.4l4.6 4.8" /></svg></button>' +
       "</form>" +
@@ -1338,7 +1490,8 @@ function receiptStrip(view) {
         aiSection(view, ui) +
         handoverSection(view, ui) +
       "</div>" +
-      '<div class="n-rdock-wrap">' + recordDock(view, ui) + "</div>" +
+      '<div class="n-rdock-wrap">' + mealCard(ui) + lastMealLine(ui) +
+        recordDock(view, ui) + "</div>" +
     "</div>";
   }
 
@@ -1517,6 +1670,113 @@ function receiptStrip(view) {
     // 又记了一句，摘要就旧了。规则重算很便宜，重取一次；模型只在有 key 时才会跑。
     if (ok && action === "nurse.say" && ui.ai.data) loadAi(true);
     return ok;
+  }
+
+  /* ── 拍照记一餐：拿图 → 认 → 她确认 ── */
+
+  function mealFail(message, blob) {
+    if (!ui.meal) return;
+    ui.meal = Object.assign({}, ui.meal, {
+      stage: "failed", error: message, blob: blob || ui.meal.blob || null,
+    });
+    render();
+  }
+
+  async function startMeal(source, bed) {
+    ui.lastMeal = null;
+    ui.meal = {
+      stage: "busy", bed: num(bed), bedLabel: mealBedLabel(bed),
+      items: [], note: "", eaten: 1, engine: "vision", error: "", blob: null,
+    };
+    render();
+
+    let blob = null;
+    if (source instanceof Blob && source.name) {
+      // 相机/相册给的原始文件：压一遍。读不出来就退回原图，别因为压图失败就没有下文。
+      try { blob = await shrinkImage(source); } catch (err) { blob = source; }
+    } else if (source instanceof Blob) {
+      blob = source;                       // 重试：已经是压好的那张
+    }
+    if (!blob) { mealFail("这张照片读不出来，换一张，或者手填。"); return; }
+    ui.meal.blob = blob;
+
+    let res = null;
+    try {
+      res = await postBytes("/api/meal/photo", blob, "image/jpeg");
+    } catch (err) {
+      mealFail((err && err.message) || "识别没成功", blob);
+      return;
+    }
+    if (!ui.meal) return;                  // 过程中被取消了
+    if (!res || !res.ok) {
+      mealFail((res && res.error) || "识别没成功", blob);
+      return;
+    }
+    ui.meal = {
+      stage: "ready", bed: num(bed), bedLabel: mealBedLabel(bed),
+      items: asList(res.items), note: textOf(res.note), eaten: 1,
+      engine: "vision", error: "", blob,
+    };
+    render();
+  }
+
+  function takeMealPhoto() {
+    // ui.pick 是「刚点的那个人」，比服务端四格里的 bed 更即时：
+    // 她点完人就地拍一张，这时四格可能还没轮到这一位。
+    const bed = num(ui.pick) || activeBedOf(store.view);
+    if (!bed) {
+      toast("先在排队或花名册里点一位，再拍", "err");
+      return;
+    }
+    const input = document.createElement("input");
+    input.type = "file";
+    input.accept = "image/*";
+    input.capture = "environment";
+    input.style.position = "fixed";
+    input.style.left = "-9999px";
+    input.addEventListener("change", () => {
+      const file = input.files && input.files[0];
+      if (input.parentNode) input.parentNode.removeChild(input);
+      if (file) startMeal(file, bed);
+    }, { once: true });
+    document.body.appendChild(input);
+    // 必须是同步的 click：异步之后浏览器就不再把它当用户手势，相机不给开
+    input.click();
+  }
+
+  function stepGrams(index, delta) {
+    const m = ui.meal;
+    const item = m && m.items && m.items[index];
+    if (!item) return;
+    const grams = Math.max(5, Math.min(3000, num(item.grams) + delta));
+    m.items[index] = Object.assign({}, item, { grams });
+    render();
+  }
+
+  async function saveMeal() {
+    const m = ui.meal;
+    if (!m || m.stage !== "ready" || busy) return;
+    const items = asList(m.items).map((it) => ({
+      name: textOf(it.name), kind: textOf(it.kind), grams: num(it.grams),
+      kcal100: num(it.kcal100), protein100: num(it.protein100),
+      carb100: num(it.carb100), fat100: num(it.fat100), texture: textOf(it.texture),
+    }));
+    if (!items.length && !textOf(m.note).trim()) {
+      toast("写一句再记，或者先把菜加上", "err");
+      return;
+    }
+    const bed = num(m.bed);
+    const ok = await runAction("nurse.meal", {
+      bed, slot: mealSlotNow(), eaten: m.eaten, items,
+      note: textOf(m.note), engine: m.engine === "vision" ? "vision" : "manual",
+    });
+    if (!ok) return;
+    const rows = asList(store.view && store.view.meals);
+    const last = rows.filter((row) => num(row.bed) === bed).slice(-1)[0] || null;
+    ui.meal = null;
+    ui.lastMeal = last ? Object.assign({ bedLabel: mealBedLabel(bed) }, last) : null;
+    render();
+    toast("记下了", "ok");
   }
 
   function findOpen(id) {
@@ -1924,6 +2184,33 @@ function receiptStrip(view) {
       ui.roster.q = "";
       pendingFocus = "roster";
       render();
+    } else if (action === "meal-shot") {
+      takeMealPhoto();
+    } else if (action === "meal-cancel") {
+      ui.meal = null;
+      render();
+    } else if (action === "meal-eaten") {
+      const eaten = parseInt(hit.getAttribute("data-n-eaten"), 10);
+      if (ui.meal && Number.isInteger(eaten)) { ui.meal.eaten = eaten; render(); }
+    } else if (action === "meal-step") {
+      const index = parseInt(hit.getAttribute("data-n-i"), 10);
+      const delta = parseInt(hit.getAttribute("data-n-d"), 10);
+      if (Number.isInteger(index) && Number.isInteger(delta)) stepGrams(index, delta);
+    } else if (action === "meal-del") {
+      const index = parseInt(hit.getAttribute("data-n-i"), 10);
+      if (ui.meal && Number.isInteger(index)) { ui.meal.items.splice(index, 1); render(); }
+    } else if (action === "meal-retry") {
+      if (ui.meal && ui.meal.blob) startMeal(ui.meal.blob, ui.meal.bed);
+      else takeMealPhoto();
+    } else if (action === "meal-manual") {
+      if (ui.meal) {
+        ui.meal = Object.assign({}, ui.meal, {
+          stage: "ready", items: [], engine: "manual", error: "",
+        });
+        render();
+      }
+    } else if (action === "meal-save") {
+      saveMeal();
     } else if (action === "reload") {
       load();
     }
@@ -2003,6 +2290,19 @@ function receiptStrip(view) {
   function onChange(ev) {
     const target = ev.target;
     if (!target || !target.getAttribute) return;
+    if (target.hasAttribute("data-n-grams") && ui.meal) {
+      const index = parseInt(target.getAttribute("data-n-grams"), 10);
+      const grams = Math.max(5, Math.min(3000, num(target.value) || 5));
+      if (ui.meal.items && ui.meal.items[index]) {
+        ui.meal.items[index] = Object.assign({}, ui.meal.items[index], { grams });
+        render();
+      }
+      return;
+    }
+    if (target.hasAttribute("data-n-meal-note") && ui.meal) {
+      ui.meal.note = target.value;
+      return;                            // 不重绘：这里正在打字
+    }
     if (target.getAttribute("data-n-focus") === "note-bed") {
       ui.noteBed = target.value;
       ui.noteBedPicked = true;

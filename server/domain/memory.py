@@ -73,6 +73,29 @@ CREATE TABLE IF NOT EXISTS open_items (
   closed_at TEXT,
   closed_label TEXT
 );
+CREATE TABLE IF NOT EXISTS meals (
+  seq     INTEGER PRIMARY KEY AUTOINCREMENT,
+  bed     INTEGER NOT NULL,
+  day     TEXT,
+  slot    INTEGER,
+  at      TEXT,
+  at_iso  TEXT,
+  by_name TEXT,
+  by_id   TEXT,
+  eaten   INTEGER,
+  ratio   REAL,
+  kcal    INTEGER,
+  protein INTEGER,
+  carb    INTEGER,
+  fat     INTEGER,
+  items   TEXT,
+  tags    TEXT,
+  textures TEXT,
+  summary TEXT,
+  note    TEXT,
+  engine  TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_meals_day ON meals(day, bed);
 CREATE TABLE IF NOT EXISTS session (
   id   INTEGER PRIMARY KEY CHECK (id = 1),
   blob TEXT NOT NULL
@@ -85,6 +108,15 @@ def connect():
     conn = sqlite3.connect(DB_PATH, check_same_thread=False)
     conn.row_factory = sqlite3.Row
     return conn
+
+
+def _json_list(raw):
+    """库里存的 JSON 数组读回来。坏数据不该让整个启动失败。"""
+    try:
+        got = json.loads(raw or "[]")
+    except (TypeError, ValueError):
+        return []
+    return got if isinstance(got, list) else []
 
 
 def _migrate(conn):
@@ -119,7 +151,7 @@ def init():
 def clear():
     with _LOCK:
         conn = connect()
-        for t in ("facts", "events", "pending", "audit", "open_items", "session"):
+        for t in ("facts", "events", "pending", "audit", "open_items", "meals", "session"):
             conn.execute("DELETE FROM " + t)
         conn.commit()
         conn.close()
@@ -134,6 +166,7 @@ def save(state):
         conn.execute("DELETE FROM pending")
         conn.execute("DELETE FROM audit")
         conn.execute("DELETE FROM open_items")
+        conn.execute("DELETE FROM meals")
         conn.executemany(
             "INSERT INTO facts(id,bed,text,dyn,src,when_at,badge,changed) VALUES(?,?,?,?,?,?,?,?)",
             [(f["id"], f["bed"], f.get("text"), 1 if f.get("dyn") else 0,
@@ -164,11 +197,25 @@ def save(state):
               o.get("by_id"), o.get("kind"), o.get("resolution"), o.get("closed_at"), o.get("closedLabel"))
              for o in state["open"]],
         )
+        # 进食记录单独成表：要按天、按人求和，塞进 events 的文本里就再也查不出来了。
+        conn.executemany(
+            "INSERT INTO meals(bed,day,slot,at,at_iso,by_name,by_id,eaten,ratio,kcal,protein,"
+            "carb,fat,items,tags,textures,summary,note,engine) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            [(m.get("bed"), m.get("day"), m.get("slot"), m.get("at"), m.get("atISO"),
+              m.get("by"), m.get("byId"), m.get("eaten"), m.get("ratio"), m.get("kcal"),
+              m.get("protein"), m.get("carb"), m.get("fat"),
+              json.dumps(m.get("items") or [], ensure_ascii=False),
+              json.dumps(m.get("tags") or [], ensure_ascii=False),
+              json.dumps(m.get("textures") or [], ensure_ascii=False),
+              m.get("summary"), m.get("note"), m.get("engine"))
+             for m in (state.get("meals") or [])],
+        )
         # nurse / handover 是「当前在交的那位」「当前这张交接单」的别名，
         # 真身分别在 sessions / handovers 里。存两遍就会漂移，所以只存真身。
         blob = json.dumps({k: v for k, v in state.items()
                            if k not in ("facts", "events", "pending", "audit", "open",
-                                        "nurse", "handover")},
+                                        "meals", "nurse", "handover")},
                           ensure_ascii=False)
         conn.execute("INSERT OR REPLACE INTO session(id, blob) VALUES(1, ?)", (blob,))
         conn.commit()
@@ -207,5 +254,16 @@ def load():
              "resolution": r["resolution"], "closed_at": r["closed_at"],
              "closedLabel": r["closed_label"]}
             for r in conn.execute("SELECT * FROM open_items ORDER BY rowid")]
+        state["meals"] = [
+            {"bed": r["bed"], "day": r["day"], "slot": r["slot"], "at": r["at"],
+             "atISO": r["at_iso"], "by": r["by_name"], "byId": r["by_id"],
+             "eaten": r["eaten"], "eatenLabel": ("全部", "大半", "少量", "没吃")[r["eaten"]]
+             if r["eaten"] is not None and 0 <= r["eaten"] < 4 else "",
+             "ratio": r["ratio"], "kcal": r["kcal"], "protein": r["protein"],
+             "carb": r["carb"], "fat": r["fat"],
+             "items": _json_list(r["items"]), "tags": _json_list(r["tags"]),
+             "textures": _json_list(r["textures"]),
+             "summary": r["summary"], "note": r["note"], "engine": r["engine"]}
+            for r in conn.execute("SELECT * FROM meals ORDER BY seq")]
         conn.close()
         return state

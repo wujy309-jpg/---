@@ -47,6 +47,32 @@ async function request(method, path, body) {
 export function get(path) { return request("GET", path); }
 export function post(path, body) { return request("POST", path, body || {}); }
 
+/* 二进制上传（照片、音频）。和 request 的区别只有两点：
+   1. body 是 Blob，不是 JSON；
+   2. **不把 ok:false 当成 HTTP 错误** —— 拍照识餐「没认出来」是 200 + ok:false，
+      调用方要拿到那句话自己决定怎么显示，不能直接抛成异常。 */
+export async function postBytes(path, blob, type) {
+  const headers = { "Content-Type": type || blob.type || "application/octet-stream" };
+  if (csrfToken) headers["X-CSRF-Token"] = csrfToken;
+
+  let res;
+  try {
+    res = await fetch(path, { method: "POST", headers, credentials: "same-origin", body: blob });
+  } catch (exc) {
+    throw new ApiError(0, "网络不通：请确认服务器还在运行", "offline");
+  }
+
+  let data = null;
+  try { data = await res.json(); } catch (exc) { /* 非 JSON */ }
+
+  if (!res.ok) {
+    const message = (data && data.error) || "请求失败（HTTP " + res.status + "）";
+    if (res.status === 401 && onUnauthorized) onUnauthorized();
+    throw new ApiError(res.status, message, data && data.code);
+  }
+  return data || {};
+}
+
 /* 长轮询：拿着版本号问，服务端有变化才回答。断网时退化成慢轮询。 */
 export function waitForChange(rev, stopped) {
   const path = "/api/wait?rev=" + encodeURIComponent(rev);

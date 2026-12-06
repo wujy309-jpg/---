@@ -18,6 +18,7 @@ from . import clock
 from . import engine
 from . import memory
 from . import agent
+from . import meal
 
 from .core import STATE, _it, _sheet_count, _visit_fid, care_events, care_kind, changed_beds, clock_dt, contact_of, cur, date_full, day_key, elder_state, fact, family_state, handover_for, item_text, pending_beds, relief_state, resident_label, resident_name, residents, shift_info, stamp, stamp_iso, visit_of, _is_today, _sheet_day, today_confirmed, today_handovers
 from .handover import fact_count, handover_count, oral_count
@@ -347,6 +348,9 @@ def view_for(role, who, bed=None, key=None):
             "elderAsks": sum(e.get("asks", 0) for e in (STATE.get("elders") or {}).values()),
             "pendingCount": len(STATE["pending"]),
             "collect": STATE.get("collect"),
+            # 今天记过的每一餐：护理员自己看得到「刚才记的那条进没进去」，
+            # 也顺便把「连续两餐进食偏少」这件事摆在她眼前。
+            "meals": meal.today_rows(),
             "summary": {"total": len(residents()),
                         "changed": len(changed_beds()),
                         "remaining": len(queue_rows()),
