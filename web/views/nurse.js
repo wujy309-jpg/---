@@ -1332,6 +1332,40 @@ export function mount(root) {
     "</div>";
   }
 
+  function rosterList(view, q) {
+    const rows = asList(view && view.residents);
+    const key = textOf(q).trim().toLowerCase();
+    const hit = rows.filter((row) => {
+      if (!key) return true;
+      const bed = textOf(row.bed);
+      const name = textOf(row.name).toLowerCase();
+      const room = textOf(row.room).toLowerCase();
+      return bed === key || bed.indexOf(key) === 0 || name.indexOf(key) >= 0 || room.indexOf(key) >= 0;
+    });
+    if (!hit.length) {
+      return '<div class="n-empty n-roster-empty">' +
+        (rows.length ? "没找到「" + esc(key) + "」。换个床号或名字试试。" : "本工作区还没有老人档案。") +
+        "</div>";
+    }
+    const cards = hit.map((row) => {
+      const bed = num(row.bed);
+      const status = textOf(row.status) || "待交班";
+      const done = status.indexOf("已") === 0;
+      const meta = [];
+      if (textOf(row.tag)) meta.push(textOf(row.tag));
+      if (textOf(row.age)) meta.push(textOf(row.age) + " 岁");
+      if (textOf(row.room)) meta.push(textOf(row.room));
+      return '<button type="button" class="n-person-card" data-n-act="pick" data-n-bed="' + bed + '" ' +
+          'title="选中 ' + esc(dash(row.name)) + '，回主界面记录">' +
+        '<span class="n-pc-top"><i class="n-pc-bed">' + bed + " 床</i>" +
+          '<i class="n-pc-st ' + (done ? "is-done" : "is-todo") + '">' + esc(status) + "</i></span>" +
+        '<b class="n-pc-name">' + esc(dash(row.name)) + "</b>" +
+        '<span class="n-pc-meta">' + esc(meta.length ? meta.join(" · ") : "档案未填") + "</span>" +
+      "</button>";
+    }).join("");
+    return '<div class="n-people">' + cards + "</div>";
+  }
+
   function rosterPane(view, ui) {
     return '<div class="n-pane n-pane-roster">' +
       '<div class="n-pane-h"><h2>花名册</h2><span class="n-sub">' + asList(view.residents).length + " 位 · 本工作区</span></div>" +
