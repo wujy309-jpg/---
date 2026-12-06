@@ -1,9 +1,11 @@
 package com.jieban.family;
 
+import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.net.Uri;
@@ -16,6 +18,8 @@ import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.webkit.PermissionRequest;
+import android.webkit.WebChromeClient;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
@@ -65,6 +69,7 @@ public class MainActivity extends Activity {
     private final Handler ui = new Handler(Looper.getMainLooper());
     private boolean pageDone = false;
     private static final int CONNECT_TIMEOUT_MS = 15000;
+    private static final int CAMERA_REQUEST = 0x0CA1;
 
     @Override
     protected void onCreate(Bundle saved) {
@@ -92,6 +97,14 @@ public class MainActivity extends Activity {
             openFamily();
         } else {
             showSetup("第一次打开，先填这台服务器的地址。\n它和护理站的那台电脑在同一个 Wi-Fi 里。", false);
+        }
+        ensureCameraPermission();
+    }
+
+    /** 端内扫码要用相机。先问一次，后面 WebView 的 getUserMedia 才拿得到权限。 */
+    private void ensureCameraPermission() {
+        if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.CAMERA}, CAMERA_REQUEST);
         }
     }
 
@@ -305,6 +318,31 @@ public class MainActivity extends Activity {
             }
         });
 
+        // 端内扫码：页面里的 getUserMedia 会先走到这里；只有拿到系统相机权限才放行。
+        web.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public void onPermissionRequest(final PermissionRequest request) {
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        boolean wantsVideo = false;
+                        for (String resource : request.getResources()) {
+                            if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(resource)) {
+                                wantsVideo = true;
+                                break;
+                            }
+                        }
+                        if (wantsVideo && checkSelfPermission(Manifest.permission.CAMERA)
+                                == PackageManager.PERMISSION_GRANTED) {
+                            request.grant(new String[]{PermissionRequest.RESOURCE_VIDEO_CAPTURE});
+                        } else {
+                            request.deny();
+                        }
+                    }
+                });
+            }
+        });
+
         // 便利：接上电脑时可以用 chrome://inspect 调这个 WebView
         WebView.setWebContentsDebuggingEnabled(true);
 
@@ -368,6 +406,15 @@ public class MainActivity extends Activity {
             return true;
         }
         return super.onKeyDown(keyCode, event);
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == CAMERA_REQUEST && (grantResults.length == 0
+                || grantResults[0] != PackageManager.PERMISSION_GRANTED)) {
+            Toast.makeText(this, "没有相机权限，扫码时请手动输入邀请码", Toast.LENGTH_LONG).show();
+        }
     }
 
     private int dp(int v) {

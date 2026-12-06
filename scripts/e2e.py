@@ -305,6 +305,28 @@ def main():
         status, data, _ = family.act("family.undo")
         check("家属能撤销", status == 200 and data["view"]["visit"] == "周三上午")
 
+        print("家属扫码绑定")
+        status, data, _ = admin.post("/api/admin/families", {
+            "op": "elder_code", "resident_id": resident_id(admin)}, csrf=admin.csrf)
+        scan_code = data.get("code")
+        check("按老人生成短时绑定码", status == 200 and bool(scan_code) and scan_code.startswith("eb_"),
+              data)
+        scan = Client(base)
+        status, data, _ = scan.post("/api/auth/join", {"code": scan_code})
+        check("扫码先确认绑到哪位老人、要家属填身份",
+              status == 200 and data.get("needsProfile") is True and data.get("bed") == 3, data)
+        check("没填身份之前不发会话", not scan.cookie)
+        status, data, _ = scan.post("/api/auth/join", {
+            "code": scan_code, "name": "王强", "relation": "儿子"})
+        check("填完身份才绑定成功", status == 200 and bool(scan.cookie), data)
+        status, data = scan.me()
+        check("扫码家属绑定到同一位老人",
+              data.get("session", {}).get("bed") == 3
+              and data.get("session", {}).get("residentName") == "王秀兰", data)
+        status, data, _ = admin.get(
+            "/api/admin/families/qr?code=" + scan_code, raw=True)
+        check("绑定码能出二维码", status == 200 and "<svg" in data, status)
+
         print("床边设备")
         status, data, _ = admin.post("/api/admin/kiosks",
                                      {"op": "pair_code", "bed_id": bed_ids[3], "minutes": 15},

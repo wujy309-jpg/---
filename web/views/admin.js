@@ -297,7 +297,7 @@ function headInfo() {
     return { title: "员工", sub: "账号和角色。院长管名册，护理员交班，替班接班确认——权限由角色决定，不在这里勾。" };
   }
   if (tab === "family") {
-    return { title: "家属与设备", sub: "家属凭邀请码免注册进入；床边设备绑的是床位，一台设备只绑一张床。" };
+    return { title: "家属与设备", sub: "家属可凭短时扫码绑定码现场加入，也可发 7 天邀请链接；床边设备绑的是床位，一台设备只绑一张床。" };
   }
   return { title: "审计与发件箱", sub: "每一次名册写操作都有记录；每一条家属通知的投递结果都留在发件箱里。" };
 }
@@ -936,7 +936,7 @@ function familyPanel() {
     '<section class="section">' +
       '<div class="a-toolbar">' +
         "<h2>家属绑定</h2>" +
-        '<span class="a-hint">' + links.length + " 条在用 · 邀请默认 7 天有效</span>" +
+        '<span class="a-hint">' + links.length + " 条在用 · 扫码绑定码 5 分钟有效 / 邀请链接 7 天有效</span>" +
         '<div class="a-toolbar-right"><span class="a-hint">一个老人可以绑多位家属</span></div>' +
       "</div>" +
       (residents.length
@@ -1073,6 +1073,7 @@ function handleAct(act, el) {
     return openStaffSheet(staff);
   }
   if (act === "staff-off") return deactivateStaff(el);
+  if (act === "family-code") return issueFamilyCode(el);
   if (act === "family-invite") return inviteFamily(el);
   if (act === "family-reissue") return reissueFamily(el);
   if (act === "family-revoke") return revokeFamily(el);
@@ -1559,6 +1560,33 @@ async function deactivateStaff(el) {
 
 /* ─────────────────────────── 交互：家属 ─────────────────────────── */
 
+async function issueFamilyCode(el) {
+  if (!roster) return;
+  const resident = findResident(el.dataset.resident);
+  if (!resident) return missingRow();
+  if (!resident.bed_code) {
+    toast("这位老人还没分床，家属端要按床位看内容；先到「老人档案」分配一张床", "err");
+    return;
+  }
+  try {
+    const result = await withBtn(el, "生成中", () => post("/api/admin/families", {
+      op: "elder_code",
+      resident_id: resident.id,
+    }));
+    if (!result || !result.code) throw new Error("服务端没有返回绑定码");
+    await afterWrite("家属绑定码已生成");
+    showLink(
+      "家属扫码绑定",
+      "5 分钟内有效，最多 5 位家属；每位家属首次进入填自己的姓名和关系。过期或人没到齐，再点一次「扫码绑定」。",
+      result.code,
+      { label: "绑定码", urlLabel: "绑定链接",
+        footer: "链接里的绑定码只对应这一位老人，5 分钟内有效；家属扫一下或点开链接，填姓名/关系后进入。" }
+    );
+  } catch (exc) {
+    toast(exc && exc.message ? exc.message : "生成绑定码失败", "err");
+  }
+}
+
 async function inviteFamily(el) {
   if (!roster) return;
   const resident = findResident(el.dataset.resident);
@@ -1645,7 +1673,12 @@ async function revokeFamily(el) {
   }
 }
 
-function showLink(title, note, code) {
+function showLink(title, note, code, opts) {
+  const o = opts || {};
+  const label = o.label || "邀请码";
+  const urlLabel = o.urlLabel || "邀请链接";
+  const footer = o.footer
+    || "链接里的邀请码只绑这一位老人。家属扫一下或点开链接就进入家属端，不用账号密码。";
   const link = location.origin + "/join?code=" + encodeURIComponent(code);
   return openDialog({
     title: title,
@@ -1654,12 +1687,12 @@ function showLink(title, note, code) {
       '<div class="a-secret">' +
         '<div class="a-invite">' +
           '<div class="a-invite-main">' +
-            '<div class="a-secret-label">邀请链接</div>' +
+            '<div class="a-secret-label">' + esc(urlLabel) + "</div>" +
             '<div class="a-linkbox">' +
               '<span class="code a-url">' + esc(link) + "</span>" +
               '<button type="button" class="btn sm ghost" data-copy="' + esc(link) + '">复制链接</button>' +
             "</div>" +
-            '<div class="a-secret-note">邀请码 <span class="code">' + esc(code) + "</span></div>" +
+            '<div class="a-secret-note">' + esc(label) + ' <span class="code">' + esc(code) + "</span></div>" +
           "</div>" +
           '<figure class="a-invite-qr">' +
             '<img alt="家属扫码进入" width="132" height="132" src="/api/admin/families/qr?code=' +
@@ -1667,7 +1700,7 @@ function showLink(title, note, code) {
             '<figcaption>让家属扫这个</figcaption>' +
           "</figure>" +
         "</div>" +
-        '<div class="a-secret-note">链接里的邀请码只绑这一位老人。家属扫一下或点开链接就进入家属端，不用账号密码。</div>' +
+        '<div class="a-secret-note">' + esc(footer) + "</div>" +
       "</div>",
     okLabel: "关闭",
   });

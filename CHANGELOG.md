@@ -1,5 +1,76 @@
 # 变更记录
 
+## 2026-12-06 · 护理端装到主屏幕：加一层 PWA（不改任何业务代码）
+
+护理员每天在浏览器里输网址、被地址栏占掉一条屏幕；弱网一刷新就白屏。
+这次加的是「像 App」的那一半，不动发版形态，也不动任何一个视图：
+
+- **清单** `web/manifest.webmanifest`：四个端共用，`start_url` 是 `/`，
+  进来之后照旧由 `app.js` 按身份路由；`display: standalone` 去掉地址栏。
+- **图标**：从现有 favicon 那三道账目线生成四张（192 / 512 / maskable / apple-touch），
+  不引第三方图形库。
+- **Service Worker** `web/sw.js`：**网络优先**。这一条是刻意的——缓存优先会悄悄
+  破掉「服务端一更新、手机刷新就能看到」这条既有契约，护理员刷到旧页面还以为没生效。
+  `/api/` 一律不碰（带身份、带 CSRF），`sw.js` 自己也不缓存。
+- **服务端**：`/manifest.webmanifest` 走 `application/manifest+json`；`/sw.js` 额外发
+  `Service-Worker-Allowed: /`（一个 SW 管四个端）和 `no-cache`（否则改了 sw 要等一天）。
+- **只在安全上下文注册**：`web/lib/pwa.js` 先看 `isSecureContext`，内网 `http://` 下静默
+  跳过。注册失败只 console.warn，绝不因为装不上 SW 让人交不了班。
+
+顺手记一条既有事实：护理端的语音走 `getUserMedia`，内网 `http://` 下**本来就是灰的**，
+之前只是优雅降级成「用键盘输入」，没人注意到。TLS 不是加固项，是语音的前置条件。
+
+验证：`tests/test_pwa.py` 13 项（清单可安装、图标尺寸与声明一致、预缓存路径都存在、
+不缓存 `/api/`、网络优先而非缓存优先、服务端两个头都对）→ 全量 177 单测 + `make e2e`
++ JS 语法全过。真机路径用无头 Chromium 实测：`/manifest.webmanifest` 与两张图标均 200；
+`/sw.js` 带 `accept: service-worker` 返回 200，随后 SW 自己发起 10 个预缓存请求全部 200。
+
+## 2026-12-06 · 家属端 APK 2.3：端内扫一扫，不再依赖系统相机
+
+外部相机扫二维码在不同手机上表现不一致（有的识别慢、有的跳浏览器、有的
+拿着 `127.0.0.1` 的链接打不开）。这次把扫码做进家属端 App：
+
+- **端内相机**：家属端点「扫一扫」，WebView 里直接开相机识别；不再依赖系统
+  相机和 `/join` 深链。
+
+- **本地解码**：vendored jsQR 1.4.0（Apache-2.0，`web/lib/jsqr.js` + LICENSE），
+  画面只在手机本地解码，不上传、不落盘；扫码只取 `code`，仍用 App 当前连接的
+  服务器（因此二维码里写的是 `127.0.0.1` 也不影响，只要 App 连的是对的服务器）。
+
+- **APK 权限**：`AndroidManifest.xml` 加 `CAMERA`；`MainActivity` 启动时请求
+  运行时相机权限，并用 `WebChromeClient.onPermissionRequest` 放行 WebView 的
+  `getUserMedia`。版本升到 versionCode 4 / 2.3。
+
+- **限制**：浏览器安全策略只允许 HTTPS 或 localhost 调用相机；LAN 的
+  `http://<内网 IP>:8430` 打不开相机，页面会提示改用手动输入。生产环境走
+  `https://jieban.saidao.asia` 不受影响。
+
+APK 用 `android/build.sh` 重打完成：`android/jieban-family.apk`（25K，debug 签名）。
+验证：`make check`（164 单测 + 88 e2e + JS 语法）全过；APK 用 `aapt2 dump badging`
+确认 `CAMERA` 权限与 versionCode 4；jsQR 在浏览器里用真实二维码解码通过。
+
+## 2026-12-06 · 家属扫码绑定：按老人发短时码，不再为每位家属填表
+
+上一版家属只能走「院长按家属生成邀请码」：每位家属都要院长填一次姓名/关系/电话，
+再把链接发过去；第二位家属还得再来一遍。现在院长端每位老人多了一个「扫码绑定」：
+
+- **按老人发码**：点一下就给这位老人生成一张 `eb_` 开头的短时码（默认 5 分钟、最多
+  5 位家属），弹窗里直接出二维码。家属用系统相机扫，现有 APK 的 `/join` 深链直接打开，
+  不用重打 APK。
+- **家属自己填身份**：扫码后先确认「绑到 3 床 · 王秀兰」，再填自己的姓名、关系
+  （手机号可选）；服务端收到姓名后才消耗绑定码、建 `family_links`。没填身份之前
+  不发会话，也不泄露视图。
+- **仍然是一次性/短时凭证**：码过期、次数用完、老人转出都会失效；同一位老人重新生成
+  时旧码立刻作废。绑定后仍可在院长端点「解除」，会话立刻失效。
+- **审计**：新增 `family.elder_code`（生成绑定码）和 `family.claim`（家属扫码绑定）
+  两条记录，院长端「审计与发件箱」能看到。
+
+实现落在 `server/org.py` 的 `elder_codes` 表与 `issue_elder_code` / `claim_elder_code`，
+`server/auth.py` 的 `join_family()` 先回 `needsProfile` 再建会话，
+`web/views/auth.js` 增加「填姓名/关系」这一步；原邀请码链路保持不变。
+
+验证：164 条单测（新增 5 条）、88 条 e2e（新增 6 条）、`node --check` 全过。
+
 ## 2026-12-06 · 院长端收尾：跨天不换单、空班不报红、班次行补主语
 
 上一轮把院长端的口径修平了，但有一处根子在领域层没动：`handovers` 只按床位做 key，

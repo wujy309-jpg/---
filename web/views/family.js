@@ -8,6 +8,19 @@ import { toast } from "../lib/ui.js";
 
 const CARE_KINDS = ["meal", "vital", "rest", "act", "talk"];
 
+/* 20×20 线性图标：描边随字色，不引外部资源（离线 APK 里没有 CDN） */
+const ICON = {
+  sun: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 3v2.2M12 18.8V21M4.9 4.9l1.6 1.6M17.5 17.5l1.6 1.6M3 12h2.2M18.8 12H21M4.9 19.1l1.6-1.6M17.5 6.5l1.6-1.6"/></svg>',
+  moon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.5 14.6A8.6 8.6 0 0 1 9.4 3.5a8.6 8.6 0 1 0 11.1 11.1Z"/></svg>',
+  calendar: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="5.5" width="17" height="15" rx="3"/><path d="M8 3v4M16 3v4M3.5 10.2h17"/></svg>',
+  user: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8.4" r="3.7"/><path d="M4.8 20.2c.6-3.6 3.6-5.7 7.2-5.7s6.6 2.1 7.2 5.7"/></svg>',
+  clock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.6"/><path d="M12 7.3V12l3.3 2"/></svg>',
+  check: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.6l4.4 4.3L19 6.9"/></svg>',
+  pencil: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20l4.3-.9L19 8.4a2.3 2.3 0 0 0-3.3-3.3L5 15.7 4 20Z"/><path d="M14.5 6.5l3 3"/></svg>',
+  chev: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.5 5.5l6.5 6.5-6.5 6.5"/></svg>',
+  say: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.4 12.2c0 4.2-3.8 7.6-8.4 7.6-1 0-2-.2-2.9-.5L4 21l1.3-3.6a7.2 7.2 0 0 1-2.1-5.2C3.2 8 7 4.6 11.6 4.6s8.8 3.4 8.8 7.6Z"/></svg>',
+};
+
 export function mount(root) {
   let view = store.view;
   let loading = !view;
@@ -58,32 +71,81 @@ export function mount(root) {
 
   /* ─────────────────────── 渲染 ─────────────────────── */
 
+  /** 卡片抬头：图标 + 标题 + 右侧一句可省的注脚 */
+  function cardHead(icon, title, hint) {
+    return (
+      '<div class="f-card-h">' +
+        '<span class="f-ico">' + (ICON[icon] || ICON.sun) + "</span>" +
+        '<h2 class="f-kicker">' + esc(title) + "</h2>" +
+        (hint ? '<span class="f-hint">' + esc(hint) + "</span>" : "") +
+      "</div>"
+    );
+  }
+
+  function brandRow() {
+    return (
+      '<div class="f-brandrow">' +
+        '<span class="f-brand">接班</span>' +
+        '<span class="f-role">家属端</span>' +
+      "</div>"
+    );
+  }
+
   function headHtml() {
     const info = view.resident || {};
     const name = String(info.name || "").trim() ||
       (info.bed != null ? bedLabel(info.bed) : "老人档案");
-    const bits = [];
-    if (info.bed != null) bits.push(bedLabel(info.bed));
-    if (info.age) bits.push(String(info.age) + " 岁");
-    if (view.date) bits.push(String(view.date));
+    const initial = Array.from(name)[0] || "·";
+    const chips = [];
+    if (info.bed != null) chips.push(bedLabel(info.bed));
+    if (info.age) chips.push(String(info.age) + " 岁");
     return (
-      '<header class="f-head">' +
-        '<h1 class="f-name">' + esc(name) + "</h1>" +
-        (bits.length ? '<div class="f-meta">' + bits.map(esc).join(" · ") + "</div>" : "") +
+      '<header class="f-hero">' +
+        brandRow() +
+        '<div class="f-who">' +
+          '<span class="f-mono" aria-hidden="true">' + esc(initial) + "</span>" +
+          '<div class="f-who-t">' +
+            '<h1 class="f-name">' + esc(name) + "</h1>" +
+            (chips.length
+              ? '<div class="f-chips">' +
+                  chips.map(function (bit) { return '<span class="f-chip">' + esc(bit) + "</span>"; }).join("") +
+                "</div>"
+              : "") +
+            (view.date ? '<div class="f-date">' + esc(view.date) + "</div>" : "") +
+          "</div>" +
+        "</div>" +
       "</header>"
     );
   }
 
+  function timelineRows(items) {
+    return items.map(function (item) {
+      const kind = item && CARE_KINDS.indexOf(item.k) >= 0 ? item.k : "act";
+      return (
+        '<li class="f-tl-i f-k-' + kind + '">' +
+          '<span class="f-tl-t">' + esc(fmtTime(item && item.t)) + "</span>" +
+          '<span class="f-tl-mid"><span class="f-tl-dot" aria-hidden="true"></span></span>' +
+          '<span class="f-tl-x">' + esc((item && item.text) || "") + "</span>" +
+        "</li>"
+      );
+    }).join("");
+  }
+
+  /* 服务端的 today 是同一条护理记录按类别拼的一句摘要，和下面的时间线同源。
+     两样都摆，等于把同一句话读两遍；所以有时间线就只看时间线（带钟点，更好读），
+     摘要只留作时间线缺失时的兜底。 */
   function todayHtml() {
     const today = String(view.today || "").trim();
-    return (
-      '<section class="f-card">' +
-        '<h2 class="f-kicker">今天怎么样</h2>' +
-        (today
+    const items = Array.isArray(view.timeline) ? view.timeline : [];
+    const hint = view.handoverAt
+      ? fmtTime(view.handoverAt) + " 交接"
+      : (items.length ? items.length + " 条记录" : "");
+    const body = items.length
+      ? '<ol class="f-tl">' + timelineRows(items) + "</ol>"
+      : (today
           ? '<p class="f-text">' + esc(today) + "</p>"
-          : '<p class="f-none">今天还没有护理记录</p>') +
-      "</section>"
-    );
+          : '<p class="f-none">今天还没有护理记录。</p>');
+    return '<section class="f-card">' + cardHead("sun", "今天怎么样", hint) + body + "</section>";
   }
 
   function watchHtml() {
@@ -93,7 +155,7 @@ export function mount(root) {
       : "今天的交班记录还没生成，晚一点再来看。";
     return (
       '<section class="f-card">' +
-        '<h2 class="f-kicker">今晚安排</h2>' +
+        cardHead("moon", "今晚安排") +
         (watch
           ? '<p class="f-text">' + esc(watch) + "</p>"
           : '<p class="f-none">' + esc(empty) + "</p>") +
@@ -101,37 +163,41 @@ export function mount(root) {
     );
   }
 
-  function timelineHtml() {
-    const items = Array.isArray(view.timeline) ? view.timeline : [];
-    // 上面「今天怎么样」已经说过没有记录；没有再摆一张同样空的卡片。
-    if (!items.length) return "";
-    const rows = items.map(function (item) {
-      const kind = item && CARE_KINDS.indexOf(item.k) >= 0 ? item.k : "act";
-      return (
-        '<li class="f-tl-i f-k-' + kind + '">' +
-          '<span class="f-tl-dot" aria-hidden="true"></span>' +
-          '<span class="f-tl-t">' + esc(fmtTime(item && item.t)) + "</span>" +
-          '<span class="f-tl-x">' + esc((item && item.text) || "") + "</span>" +
-        "</li>"
-      );
-    }).join("");
+  /* 交班单还没出来的时候，今天/今晚/当班其实说的是同一句「还没开始」。
+     与其摆三张空卡片，不如并成一张，把页面留给真正要看的东西。 */
+  function waitingHtml() {
     return (
-      '<section class="f-card">' +
-        '<h2 class="f-kicker">今天的护理记录</h2>' +
-        '<ol class="f-tl">' + rows + "</ol>" +
+      '<section class="f-card f-wait">' +
+        cardHead("clock", "今天的交班") +
+        '<p class="f-wait-t">交班单还没生成</p>' +
+        '<p class="f-wait-x">护理员交接后，今天的情况、今晚要注意什么、谁在当班，都会出现在这里。</p>' +
       "</section>"
     );
+  }
+
+  function needsWaiting() {
+    const staff = view.staff || {};
+    return !view.handoverAt
+      && !String(view.today || "").trim()
+      && !String(view.watch || "").trim()
+      && !(Array.isArray(view.timeline) && view.timeline.length)
+      && !String(staff.name || "").trim();
   }
 
   function visitHtml() {
     const visit = String(view.visit || "").trim() || "还没定";
     return (
       '<section class="f-card">' +
-        '<h2 class="f-kicker">探视时间</h2>' +
+        cardHead("calendar", "探视时间") +
         '<div class="f-visit">' + esc(visit) + "</div>" +
-        (view.visitPending ? '<p class="f-flag">护理员改过一次，等你确认。</p>' : "") +
+        (view.visitPending
+          ? '<p class="f-flag">' + ICON.say + "护理员改过一次，等你确认。</p>"
+          : "") +
         '<div class="f-actions">' +
-          '<button class="f-btn" type="button" data-f="open">修改探视时间</button>' +
+          '<button class="f-btn f-btn-soft" type="button" data-f="open">' +
+            ICON.pencil + "修改探视时间" +
+            '<span class="f-chev" aria-hidden="true">' + ICON.chev + "</span>" +
+          "</button>" +
         "</div>" +
       "</section>"
     );
@@ -157,8 +223,8 @@ export function mount(root) {
       if (!Number.isInteger(index) || index < 0) return "";
       return (
         '<section class="f-card f-pend">' +
-          '<h2 class="f-kicker">想请你确认一句</h2>' +
-          '<p class="f-quote">她说：「' + esc((item && item.text) || "") + "」</p>" +
+          cardHead("say", "想请你确认一句") +
+          '<p class="f-quote">' + esc((item && item.text) || "") + "</p>" +
           (item && item.conflict ? '<p class="f-conflict">' + esc(item.conflict) + "</p>" : "") +
           '<p class="f-note">这一条我们没有当成事实用，等你确认。</p>' +
           '<div class="f-pend-actions">' +
@@ -183,19 +249,19 @@ export function mount(root) {
     if (done && pending <= 0) {
       return (
         '<section class="f-card f-receipt">' +
-          '<div class="f-card-t">已确认看过</div>' +
+          cardHead("check", "已确认看过") +
           '<p class="f-line">' + esc(fmtTime(r.confirmedAt) || "") +
-            " 已经确认看过这张交接单（" + esc(String(r.confirmedItems || 0)) + " 条）。</p>" +
+            " 确认看过这张交接单（" + esc(String(r.confirmedItems || 0)) + " 条）。</p>" +
         "</section>"
       );
     }
     return (
       '<section class="f-card f-receipt">' +
-        '<div class="f-card-t">' + (done ? "有新的内容" : "今天的交接") + "</div>" +
+        cardHead("check", done ? "有新的内容" : "今天的交接") +
         '<p class="f-line">' + (done
           ? "你上次看过之后又多了 " + esc(String(pending)) + " 条。"
           : "这一张单上有 " + esc(String(current)) + " 条要你看。") + "</p>" +
-        '<button class="f-btn" type="button" data-f="confirm">我看到了</button>' +
+        '<button class="f-btn f-btn-soft f-btn-soft-c" type="button" data-f="confirm">我看到了</button>' +
       "</section>"
     );
   }
@@ -206,7 +272,7 @@ export function mount(root) {
     if (!name) {
       return (
         '<section class="f-card">' +
-          '<h2 class="f-kicker">今天谁在当班</h2>' +
+          cardHead("user", "今天谁在当班") +
           '<p class="f-none">今天的交接单还没生成，暂时看不到当班的人。</p>' +
         "</section>"
       );
@@ -214,7 +280,7 @@ export function mount(root) {
     const initial = Array.from(name)[0] || "";
     return (
       '<section class="f-card">' +
-        '<h2 class="f-kicker">今天谁在当班</h2>' +
+        cardHead("user", "今天谁在当班") +
         '<div class="f-staff">' +
           '<div class="f-avatar" aria-hidden="true">' + esc(initial) + "</div>" +
           '<div class="f-staff-info">' +
@@ -227,6 +293,15 @@ export function mount(root) {
           ? '<p class="f-note">交接单 ' + esc(fmtTime(view.handoverAt)) + " 生成。</p>"
           : "") +
       "</section>"
+    );
+  }
+
+  function footHtml() {
+    return (
+      '<footer class="f-foot">' +
+        "<p>这里只写观察到什么、已经做了什么；不显示用药明细，也不做医疗判断。</p>" +
+        '<div class="f-foot-mark">接班 · 家属端</div>' +
+      "</footer>"
     );
   }
 
@@ -252,7 +327,7 @@ export function mount(root) {
       '<div class="f-sheet" role="dialog" aria-modal="true" aria-labelledby="fSheetTitle">' +
         '<div class="f-sheet-bar" aria-hidden="true"></div>' +
         '<h2 class="f-sheet-title" id="fSheetTitle">下次探视改到什么时候？</h2>' +
-        '<p class="f-sheet-sub">现在安排的是「' + esc(visit) + "」。</p>" +
+        '<p class="f-sheet-sub">现在是「' + esc(visit) + "」。</p>" +
         '<div class="f-opts">' + opts + "</div>" +
         '<form class="f-sheet-form" novalidate>' +
           '<label class="f-sheet-label" for="fRaw">也可以直接说一句</label>' +
@@ -267,32 +342,33 @@ export function mount(root) {
     );
   }
 
+  function bodyHtml() {
+    const waiting = needsWaiting();
+    return (
+      (waiting ? waitingHtml() : todayHtml() + watchHtml()) +
+      receiptHtml() +
+      visitHtml() +
+      readbackHtml() +
+      pendingHtml() +
+      (waiting ? "" : staffHtml())
+    );
+  }
+
   function pageHtml() {
     return (
       '<div class="f-page">' +
-        '<div class="f-bar"><b>接班</b><span>家属端</span></div>' +
-        '<div class="f-body">' +
-          headHtml() +
-          todayHtml() +
-          watchHtml() +
-          timelineHtml() +
-          visitHtml() +
-          readbackHtml() +
-          receiptHtml() +
-          pendingHtml() +
-          staffHtml() +
-          '<p class="f-foot">这里只写观察到什么、已经做了什么；不显示用药明细，也不做医疗判断。</p>' +
-        "</div>" +
+        headHtml() +
+        '<div class="f-body">' + bodyHtml() + footHtml() + "</div>" +
         sheetHtml() +
       "</div>"
     );
   }
 
   function standaloneHtml() {
-    const bar = '<div class="f-bar"><b>接班</b><span>家属端</span></div>';
+    const head = '<header class="f-hero f-hero-solo">' + brandRow() + "</header>";
     if (loading) {
       return (
-        '<div class="f-page">' + bar +
+        '<div class="f-page">' + head +
           '<div class="f-body"><p class="f-none f-center">正在打开…</p></div>' +
         "</div>"
       );
@@ -303,7 +379,7 @@ export function mount(root) {
       ? "请让院里的工作人员重新发一条家属邀请。"
       : (loadError || "网络好像不太顺，等一会儿再试。");
     return (
-      '<div class="f-page">' + bar +
+      '<div class="f-page">' + head +
         '<div class="f-body">' +
           '<div class="f-empty">' +
             "<h1>" + esc(title) + "</h1>" +

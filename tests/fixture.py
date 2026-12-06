@@ -61,7 +61,7 @@ def cleanup(cls):
 def wipe():
     """清空机构与账号相关的表，测试之间互不影响。"""
     conn = memory.connect()
-    for table in ("sessions", "admin_audit", "family_links", "kiosks", "residents",
+    for table in ("sessions", "admin_audit", "elder_codes", "family_links", "kiosks", "residents",
                   "staff", "teams", "beds", "floors", "organizations"):
         conn.execute("DELETE FROM " + table)
     conn.commit()

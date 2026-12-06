@@ -10,8 +10,12 @@ export function famCard(r, links) {
         "<b>" + esc(r.name) + "</b>" +
         '<span class="a-fam-bed">' + (r.bed_code ? esc(r.bed_code) + " 床" : "未分床") + "</span>" +
         (r.bed_code
-          ? '<button type="button" class="btn sm ghost" data-act="family-invite" data-resident="' + num(r.id) + '"' +
-            ' data-name="' + esc(r.name) + '">生成邀请</button>'
+          ? '<div class="a-fam-acts">' +
+              '<button type="button" class="btn sm" data-act="family-code" data-resident="' + num(r.id) + '"' +
+                ' data-name="' + esc(r.name) + '" title="生成 5 分钟有效的家属绑定码">扫码绑定</button>' +
+              '<button type="button" class="btn sm ghost" data-act="family-invite" data-resident="' + num(r.id) + '"' +
+                ' data-name="' + esc(r.name) + '">生成邀请</button>' +
+            "</div>"
           : '<span class="a-fam-note" title="家属端按床位进入，没有床位链接打不开">先分床才能邀请</span>') +
       "</div>" +
       '<div class="a-fam-body">' +
@@ -19,7 +23,7 @@ export function famCard(r, links) {
         (links.length
           ? links.map((f) => famLinkRow(f, !!r.bed_code)).join("")
           : (r.bed_code
-            ? '<div class="a-fam-empty">还没有家属绑定 —— 点「生成邀请」，把链接发给家属（7 天内有效）。</div>'
+            ? '<div class="a-fam-empty">还没有家属绑定 —— 点「扫码绑定」让家属现场扫（5 分钟有效），或点「生成邀请」发一条 7 天有效的链接。</div>'
             : "")) +
       "</div>" +
     "</div>"

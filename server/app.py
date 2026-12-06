@@ -268,6 +268,10 @@ class Handler(BaseHTTPRequestHandler):
     def _static(self, path):
         if path == "/favicon.svg":
             full = os.path.join(WEB, "assets", "favicon.svg")
+        elif path in ("/manifest.webmanifest", "/sw.js"):
+            # PWA 的两个入口都放在 web/ 根上。sw.js 必须在根，
+            # 否则默认 scope 只盖得住它所在的那一层目录。
+            full = os.path.join(WEB, path.lstrip("/"))
         elif path == "/app.js" or path.startswith(("/lib/", "/views/")):
             full = os.path.normpath(os.path.join(WEB, path.lstrip("/")))
             if not (full.startswith(os.path.join(WEB, "lib") + os.sep)
@@ -288,6 +292,10 @@ class Handler(BaseHTTPRequestHandler):
         # 没有构建流程、没有内容哈希，就不能让浏览器缓存 5 分钟：
         # 改完前端要用户按强制刷新才生效，是很容易踩的坑。每次都回源验证。
         extra = {"Cache-Control": "no-cache"}
+        if path == "/sw.js":
+            # 显式放开 scope 到 /：一个 SW 管四个端。
+            # 同时 no-cache 是必须的——缓存住的 sw.js 会让前端更新晚一天才生效。
+            extra["Service-Worker-Allowed"] = "/"
         self.send_response(200)
         self.send_header("Content-Type", CTYPE.get(os.path.splitext(full)[1], "application/octet-stream"))
         self.send_header("Content-Length", str(len(body)))
@@ -331,7 +339,7 @@ class Handler(BaseHTTPRequestHandler):
             if path in PAGES or path in ("/index.html",):
                 return self._page()
             if (path.startswith(("/assets/", "/lib/", "/views/")) or path == "/favicon.svg"
-                    or path == "/app.js"):
+                    or path == "/app.js" or path in ("/manifest.webmanifest", "/sw.js")):
                 return self._static(path)
             return self._send(404, "404")
         except ApiError as exc:
@@ -502,9 +510,20 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/api/auth/join":
             data = self._body()
-            got = auth.join_family((data.get("code") or "").strip(), self.headers.get("User-Agent") or "", ip)
+            got = auth.join_family((data.get("code") or "").strip(),
+                                   self.headers.get("User-Agent") or "", ip,
+                                   name=data.get("name") or "",
+                                   relation=data.get("relation") or "",
+                                   phone=data.get("phone") or "")
             if not got:
-                raise ApiError(401, "邀请码无效或已过期，请联系家属重新获取")
+                raise ApiError(401, "邀请码或绑定码无效/已过期，请让机构或护理站重新生成")
+            if got.get("needsProfile"):
+                # 扫码绑定：先告诉家属「绑到哪位老人」，不建会话、不消耗绑定码。
+                return self._json(200, {"ok": True, "needsProfile": True,
+                                        "residentName": got.get("residentName") or "",
+                                        "bed": got.get("bed")})
+            # 新家属加入后，领域层的 contacts 投影要立刻认识她（探视更正/回执会用到）。
+            _refresh_roster()
             self._json_with_cookie(200, {"ok": True, "home": "/family", "csrf": got["csrf"]},
                                    got["sid"], config.FAMILY_TTL)
             return
@@ -771,6 +790,23 @@ class Handler(BaseHTTPRequestHandler):
                 self._after_roster(touch=True)
                 inst2 = org.current()
                 return self._json(200, {"ok": True, "code": code,
+                                        "counts": org.counts(inst2["id"])})
+            if op == "elder_code":
+                # 按「老人」发一张短时码：院长不用为每位家属填姓名/关系，
+                # 家属扫码后自己填；一张码默认 5 分钟、最多 5 位家属。
+                rid = int(data.get("resident_id", 0))
+                minutes = int(data.get("minutes") or 5)
+                uses = int(data.get("uses") or 5)
+                if minutes < 1 or minutes > 30:
+                    raise ValueError("绑定码有效期要在 1–30 分钟之间")
+                if uses < 1 or uses > 50:
+                    raise ValueError("绑定码可用次数要在 1–50 之间")
+                code = "eb_" + secrets.token_urlsafe(16)
+                expires_at = org.now_plus(minutes * 60)
+                org.issue_elder_code(org_id, rid, code, expires_at, uses, actor)
+                self._after_roster(touch=True)
+                inst2 = org.current()
+                return self._json(200, {"ok": True, "code": code, "expiresAt": expires_at,
                                         "counts": org.counts(inst2["id"])})
             if op in ("reissue", "revoke"):
                 link_id = int(data.get("id", 0))

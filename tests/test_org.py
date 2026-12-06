@@ -94,11 +94,13 @@ class OrgTest(unittest.TestCase):
         rid = org.create_resident(self.org_id, {"name": "王秀兰", "bed_id": bed}, "张院长")
         link = org.invite_family(self.org_id, rid, {"name": "王芳", "relation": "女儿"},
                                  "code123456", org.now_plus(86400), "张院长")
+        org.issue_elder_code(self.org_id, rid, "eb_discharge", org.now_plus(300), 5, "张院长")
         org.issue_pair_code(self.org_id, bed, "123456", org.now_plus(900), "张院长")
         org.discharge_resident(self.org_id, rid, "张院长")
         self.assertEqual(org.residents(self.org_id), [])
         self.assertEqual(org.residents(self.org_id, include_out=True)[0]["status"], "out")
         self.assertFalse(org.family_link(link)["active"])
+        self.assertIsNone(org.elder_code("eb_discharge"), "转出后扫码绑定码也失效")
         self.assertEqual(org.kiosks(self.org_id), [])
         self.assertEqual(org.beds(self.org_id)[0]["resident_id"], None, "床位应重新可选")
 
@@ -142,6 +144,58 @@ class OrgTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             org.invite_family(self.org_id, rid, {"name": "家属"}, "nobed12345",
                               org.now_plus(86400), "张院长")
+
+    def test_elder_code_requires_a_bed(self):
+        rid = org.create_resident(self.org_id, {"name": "还没分床"}, "张院长")
+        with self.assertRaises(ValueError):
+            org.issue_elder_code(self.org_id, rid, "eb_nobed123", org.now_plus(300), 5, "张院长")
+
+    def test_elder_code_claim_creates_one_link_per_use(self):
+        bed = org.create_bed(self.org_id, 20, "120", None, None, "张院长")
+        rid = org.create_resident(self.org_id, {"name": "王秀兰", "bed_id": bed}, "张院长")
+        org.issue_elder_code(self.org_id, rid, "eb_scan123", org.now_plus(300), 2, "张院长")
+
+        row = org.elder_code("eb_scan123")
+        self.assertTrue(org.elder_code_usable(row))
+        self.assertEqual(row["resident_name"], "王秀兰")
+        self.assertEqual(row["bed_code"], 20)
+
+        first = org.claim_elder_code("eb_scan123", {"name": "王芳", "relation": "女儿"}, "家属/王芳")
+        second = org.claim_elder_code("eb_scan123", {"name": "王强", "relation": "儿子"}, "家属/王强")
+        self.assertGreater(first, 0)
+        self.assertGreater(second, 0)
+        self.assertNotEqual(first, second, "同一位老人的两位家属是两条绑定")
+
+        link = org.family_link(first)
+        self.assertEqual(link["resident_id"], rid)
+        self.assertEqual(link["name"], "王芳")
+        self.assertTrue(link["joined_at"])
+        self.assertIsNone(link["invite_code"])
+
+        # 2 次用完，码自动停用：第三次扫码查不到。
+        self.assertIsNone(org.elder_code("eb_scan123"))
+        self.assertIsNone(org.claim_elder_code("eb_scan123",
+                                               {"name": "王敏"}, "家属/王敏"))
+
+        actions = [row["action"] for row in org.audit(self.org_id)]
+        self.assertIn("family.elder_code", actions)
+        self.assertIn("family.claim", actions)
+
+    def test_elder_code_expiry_and_reissue(self):
+        bed = org.create_bed(self.org_id, 21, "121", None, None, "张院长")
+        rid = org.create_resident(self.org_id, {"name": "陈桂兰", "bed_id": bed}, "张院长")
+        org.issue_elder_code(self.org_id, rid, "eb_old", org.now_plus(300), 5, "张院长")
+        org.issue_elder_code(self.org_id, rid, "eb_new", org.now_plus(300), 5, "张院长")
+        self.assertIsNone(org.elder_code("eb_old"), "重新生成后旧码立刻失效")
+        self.assertIsNotNone(org.elder_code("eb_new"))
+
+        with self.assertRaises(ValueError):
+            org.claim_elder_code("eb_new", {"name": " "}, "家属/家属")
+
+        org.issue_elder_code(self.org_id, rid, "eb_expired", org.now_plus(-10), 5, "张院长")
+        self.assertFalse(org.elder_code_usable(org.elder_code("eb_expired")))
+        self.assertIsNone(org.claim_elder_code("eb_expired",
+                                               {"name": "家属"}, "家属/家属"))
 
     def test_removing_unknown_kiosk_is_an_error(self):
         with self.assertRaises(ValueError):

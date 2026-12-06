@@ -178,7 +178,9 @@
 .a-fam-hd b { font-size: 14.5px; }
 .a-fam-bed { font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .a-fam-note { margin-left: auto; font-size: 12px; color: var(--faint); }
-.a-fam-hd .btn { margin-left: auto; }
+.a-fam-acts { margin-left: auto; display: flex; gap: 6px; flex-wrap: wrap; }
+.a-fam-acts .btn { margin-left: 0; }
+.a-fam-hd > .btn { margin-left: auto; }
 .a-fam-body { padding: 0 14px 2px; }
 .a-fam-empty { padding: 10px 0; font-size: 13px; color: var(--muted); }
 
@@ -399,8 +401,8 @@
 .a-invite-main { flex: 1; min-width: 0; }
 .a-invite-qr { margin: 0; flex: none; text-align: center; }
 .a-invite-qr img {
-  display: block; width: 132px; height: 132px;
-  padding: 6px; background: #fff; border: 1px solid var(--line-2); border-radius: 10px;
+  display: block; width: 176px; height: 176px;
+  padding: 8px; background: #fff; border: 1px solid var(--line-2); border-radius: 10px;
 }
 .a-invite-qr figcaption { margin-top: 6px; font-size: 12px; color: var(--muted); }
 @media (max-width: 520px) {

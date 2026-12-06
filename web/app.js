@@ -3,6 +3,7 @@
 import { get } from "./lib/api.js";
 import { store } from "./lib/store.js";
 import { esc } from "./lib/dom.js";
+import { initPwa } from "./lib/pwa.js";
 import * as auth from "./views/auth.js";
 import * as nurse from "./views/nurse.js";
 import * as elder from "./views/elder.js";
@@ -150,4 +151,5 @@ async function boot() {
 }
 
 window.addEventListener("popstate", () => { boot(); });
+initPwa();
 boot();

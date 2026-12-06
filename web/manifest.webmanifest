@@ -1,0 +1,48 @@
+{
+  "id": "/",
+  "name": "接班 · 养老机构交接班",
+  "short_name": "接班",
+  "description": "护理员说一段话，系统把它拆成交接单；老人、家属、院长各看自己那一份。",
+  "lang": "zh-CN",
+  "dir": "ltr",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "display_override": ["standalone", "minimal-ui"],
+  "orientation": "portrait",
+  "background_color": "#FBF6EC",
+  "theme_color": "#2A231D",
+  "categories": ["medical", "productivity"],
+  "icons": [
+    {
+      "src": "/assets/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/assets/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/assets/icons/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "护理端 · 交班",
+      "short_name": "交班",
+      "url": "/nurse"
+    },
+    {
+      "name": "院长端",
+      "short_name": "院长",
+      "url": "/admin"
+    }
+  ]
+}
