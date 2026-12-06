@@ -1370,6 +1370,8 @@
   background: var(--paper-2);
   border-right: 1px solid var(--line);
   padding: 8px 10px 18px;
+  /* 侧栏是浮在纸面上的一块，给一层很轻的投影，跟右栏拉开 */
+  box-shadow: 0 4px 10px rgba(46, 37, 29, .10), 0 20px 48px rgba(46, 37, 29, .16);
 }
 .n-main { padding: 16px 20px 30px; }
 .n-side-h {
@@ -1613,7 +1615,7 @@
 .n-side-txt i { font-size: 12.5px; margin-top: 2px; }
 
 @media (max-width: 820px) {
-  .n-side { padding: 6px 7px 10px; }
+  .n-side { padding: 6px 7px 10px; border-radius: 12px; border: 1px solid var(--line); }
   .n-side-item { min-height: 56px; padding: 10px 11px; }
   .n-side-cal { padding: 0 4px 8px; }
 }
@@ -1637,6 +1639,7 @@
     border: 1px solid var(--line);
     border-radius: var(--radius);
     overflow: auto;
+    box-shadow: 0 4px 10px rgba(46, 37, 29, .10), 0 20px 48px rgba(46, 37, 29, .16);
   }
   .n-main {
     display: flex;
