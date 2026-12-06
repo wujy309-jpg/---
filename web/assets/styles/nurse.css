@@ -1731,3 +1731,18 @@
 @media (max-width: 520px) {
   .n-people { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* 输入栏这块本身也做成圆角块：桌面上是一张浮在底部的卡，手机上贴底只圆上面两个角 */
+@media (min-width: 821px) {
+  .n-rdock-wrap {
+    margin: 0 0 12px;
+    padding: 10px 16px 12px;
+    border: 1px solid var(--line);
+    border-radius: 16px;
+    background: var(--paper);
+    box-shadow: 0 10px 26px rgba(46, 37, 29, .06);
+  }
+}
+@media (max-width: 820px) {
+  .n-rdock-wrap { border-radius: 16px 16px 0 0; }
+}
