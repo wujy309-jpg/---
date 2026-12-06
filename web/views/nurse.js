@@ -1247,7 +1247,6 @@ export function mount(root) {
     const q = textOf(ui.roster.q).trim();
     const picked = ui.pick || activeBedOf(view);
     const who = picked ? residentOf(view, picked) : null;
-    const dayOn = ui.tab === "day" && ui.day && ui.day.date;
     return '<aside class="n-side" aria-label="工作区">' +
       '<div class="n-side-h"><span class="n-side-h-ico" aria-hidden="true">' + ICON.cal + "</span>" +
         '<button type="button" class="n-side-fold" data-n-act="side-fold" title="收起侧栏" aria-label="收起侧栏">' +
@@ -1257,8 +1256,6 @@ export function mount(root) {
                  sub: people + " 位" + (q ? " · 搜「" + q + "」" : " · 搜床号或名字"), on: ui.tab === "roster" }) +
       sideItem({ tab: "home", icon: ICON.home, title: "主界面",
                  sub: who ? "记 " + who.name : "说一句，记下来", on: ui.tab === "home" }) +
-      (dayOn ? sideItem({ tab: "day", icon: ICON.cal, title: dayText(ui.day.date),
-                          sub: "那天的记录", on: true }) : "") +
     "</aside>";
   }
   function statRow(view) {
