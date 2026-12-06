@@ -1188,7 +1188,8 @@ export function mount(root) {
     cal: '<svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="4.5" width="14" height="12" rx="2.5"/><path d="M3 8.5h14M7 3v3M13 3v3"/></svg>',
     people: '<svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="7.5" cy="7" r="2.6"/><path d="M3 16c0-2.6 2-4.2 4.5-4.2S12 13.4 12 16"/><path d="M13.5 5.2a2.4 2.4 0 0 1 0 4.6M14 16c0-1.7-.6-3-1.6-3.8"/></svg>',
     home: '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3.5 8.8 10 3.5l6.5 5.3V16a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1z"/><path d="M8 17v-4.6h4V17"/></svg>',
-    panel: '<svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2.6" y="3.4" width="14.8" height="13.2" rx="2.8"/><path d="M7.7 3.4v13.2"/></svg>'
+    panel: '<svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2.6" y="3.4" width="14.8" height="13.2" rx="2.8"/><path d="M7.7 3.4v13.2"/></svg>',
+    sheet: '<svg viewBox="0 0 20 20" aria-hidden="true"><rect x="4" y="2.8" width="12" height="14.4" rx="2.2"/><path d="M7 7h6M7 10.2h6M7 13.4h3.6"/></svg>'
   };
 
   function calBlock(view, ui) {
@@ -1252,6 +1253,9 @@ export function mount(root) {
                  sub: people + " 位" + (q ? " · 搜「" + q + "」" : " · 搜床号或名字"), on: ui.tab === "roster" }) +
       sideItem({ tab: "home", icon: ICON.home, title: "主界面",
                  sub: who ? "记 " + who.name : "说一句，记下来", on: ui.tab === "home" }) +
+      sideItem({ tab: "handover", icon: ICON.sheet, title: "交接单",
+                 sub: asList(view.handovers).length ? "本班 " + asList(view.handovers).length + " 张" : "还没有生成",
+                 on: ui.tab === "handover" }) +
     "</aside>";
   }
   function statRow(view) {
@@ -1326,13 +1330,21 @@ function receiptStrip(view) {
     '<span class="n-receipts-label">家属回执</span>' + items + "</div>";
 }
 
+  /* 交接单从主界面挪出来，单独一页：主界面只负责说。 */
+  function handoverPane(view, ui) {
+    return '<div class="n-pane n-pane-handover">' +
+      '<div class="n-pane-h"><h2>交接单</h2><span class="n-sub">' +
+        esc(asList(view.handovers).length ? "本班已交 " + asList(view.handovers).length + " 位 · " +
+            num(view.count) + " 项" : "还没有生成") + "</span></div>" +
+      '<div class="n-handover-scroll">' + handoverSection(view, ui) + "</div>" +
+    "</div>";
+  }
+
   // 主界面只留「说一句」和交接单。统计、待交名单、助手整理都不在这儿露脸——
   // 助手在后台整理，结果去日历和花名册里看。空着是有意的：别让护理员盯着数字。
   function homePane(view, ui) {
     return '<div class="n-pane n-pane-home">' +
-      '<div class="n-home-scroll n-home-blank">' +
-        handoverSection(view, ui) +
-      "</div>" +
+      '<div class="n-home-scroll n-home-blank"></div>' +
       '<div class="n-rdock-wrap">' + recordDock(view, ui) + "</div>" +
     "</div>";
   }
@@ -1601,7 +1613,8 @@ function receiptStrip(view) {
     const tab = ui.tab || "home";
     const pane = tab === "roster" ? rosterPane(view, ui)
       : (tab === "day" ? dayPane(view, ui)
-      : (tab === "person" ? personPane(view, ui) : homePane(view, ui)));
+      : (tab === "person" ? personPane(view, ui)
+      : (tab === "handover" ? handoverPane(view, ui) : homePane(view, ui))));
     return '<div class="n-view n-view-v2">' +
       shiftBar(view) +
       '<div class="n-shell' + (ui.sideOff ? " n-side-off" : "") + '">' +

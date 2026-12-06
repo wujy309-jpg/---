@@ -1803,3 +1803,14 @@
   .n-person-dock { box-shadow: 0 -8px 20px rgba(46, 37, 29, .06); }
   .n-person-dock { padding: 8px 13px 10px; position: sticky; bottom: 0; }
 }
+
+
+/* 交接单独立成页：主界面只留输入，交班的人点侧栏进来看单子 */
+.n-pane-handover { display: flex; flex-direction: column; min-height: 0; }
+.n-handover-scroll { flex: 1; min-height: 0; overflow: auto; padding: 12px 20px 16px; }
+.n-handover-scroll .n-sec { border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+/* 页头已经写了「交接单」，里面那张卡的标题就不重复了 */
+.n-handover-scroll .n-sec-h { display: none; }
+@media (max-width: 820px) {
+  .n-handover-scroll { padding: 10px 13px 16px; }
+}
