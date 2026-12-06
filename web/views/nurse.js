@@ -1290,47 +1290,33 @@ export function mount(root) {
         '" data-n-act="pick" data-n-bed="' + num(row.bed) + '" aria-pressed="' +
         (num(row.bed) === num(picked) ? "true" : "false") + '">' +
         num(row.bed) + " 床" + "</button>").join("");
-    return '<form class="n-rdock" data-n-form="record" data-n-collect="' + (ui.collectBusy ? "1" : "") + '">' +
-      '<div class="n-rdock-pick">' + chips + "</div>" +
-      '<div class="n-rdock-row">' +
-        '<textarea name="text" rows="2" data-n-focus="record" data-n-record-bed="' + num(picked || "") +
-          '" placeholder="' + esc(who ? "说 " + who.name + " 今天的情况…" : "先在左栏点一个人，再说她今天的情况…") + '">' +
+    const hint = who
+      ? "记 " + esc(who.name) + " · 一句话说完按 ↑ 记下来"
+      : "先在左边花名册点一个人，再说她今天的情况";
+    return '<div class="n-composer" data-n-collect="' + (ui.collectBusy ? "1" : "") + '">' +
+      '<div class="n-composer-pick">' + chips + "</div>" +
+      '<form class="n-composer-box" data-n-form="record">' +
+        '<textarea name="text" rows="1" data-n-focus="record" data-n-record-bed="' + num(picked || "") +
+          '" placeholder="' + esc(who ? "说 " + who.name + " 今天的情况…" : "说点什么…") + '">' +
           esc(ui.recordDraft || "") + "</textarea>" +
-        '<button class="n-rsend" type="submit"' + (ui.collectBusy ? " disabled" : "") + ">记下来</button>" +
-      "</div>" +
-    "</form>";
+        '<button class="n-send" type="submit" aria-label="记下来"' + (ui.collectBusy ? " disabled" : "") +
+          '><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 16V4.6M5.4 9.2 10 4.4l4.6 4.8" /></svg></button>' +
+      "</form>" +
+      '<div class="n-composer-hint">' + hint + "</div>" +
+    "</div>";
   }
 
   function homePane(view, ui) {
     return '<div class="n-pane n-pane-home">' +
-      statRow(view) +
-      queueRow(view, ui) +
+      '<div class="n-home-scroll">' +
+        statRow(view) +
+        queueRow(view, ui) +
+        collectCard(view, ui) +
+        aiSection(view, ui) +
+        handoverSection(view, ui) +
+      "</div>" +
       '<div class="n-rdock-wrap">' + recordDock(view, ui) + "</div>" +
-      collectCard(view, ui) +
-      aiSection(view, ui) +
-      handoverSection(view, ui) +
     "</div>";
-  }
-
-  function rosterList(view, q) {
-    const rows = asList(view.residents);
-    const needle = textOf(q).trim();
-    const hit = rows.filter((row) => {
-      if (!needle) return true;
-      return String(num(row.bed)).indexOf(needle) >= 0 || textOf(row.name).indexOf(needle) >= 0;
-    });
-    if (!hit.length) {
-      return '<p class="n-empty">没找到「' + esc(needle) + "」。床号和名字都能搜。</p>";
-    }
-    return '<ul class="n-people">' + hit.map((row) => {
-      const done = asList(view.handovers).some((h) => num(h.bed) === num(row.bed));
-      return '<li><button type="button" class="n-person" data-n-act="pick" data-n-bed="' + num(row.bed) + '">' +
-        '<span class="n-person-bed">' + num(row.bed) + " 床</span>" +
-        '<span class="n-person-name">' + esc(row.name || "") + "</span>" +
-        '<span class="n-person-meta">' + esc(row.tag || "") + (row.age ? " · " + num(row.age) + " 岁" : "") + "</span>" +
-        '<span class="n-person-st' + (done ? " n-st-ok" : "") + '">' + (done ? "已交" : "待交") + "</span>" +
-      "</button></li>";
-    }).join("") + "</ul>";
   }
 
   function rosterPane(view, ui) {

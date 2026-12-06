@@ -1218,56 +1218,93 @@
 .n-rec-k { color: var(--clay-deep); font-size: 12.5px; }
 .n-rec-w { color: var(--faint); font-size: 12px; }
 
-/* 主界面底下的输入栏 */
-.n-rdock-wrap { position: static; padding-top: 2px; }
-.n-rdock {
-  display: grid;
-  gap: 8px;
-  background: var(--card);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  padding: 10px 12px 12px;
-  box-shadow: var(--shadow);
+/* 主界面底部的输入栏：照聊天输入框的样子，贴在内容区底部 */
+.n-rdock-wrap { position: static; }
+
+/* 右栏做成「内容滚动 + 输入栏插在底」的一块：跟聊天框一样 */
+.n-main { padding: 0; }
+.n-pane-home {
+  display: flex;
+  flex-direction: column;
+  height: calc(100vh - 300px);
+  min-height: 420px;
+  gap: 0;
 }
-.n-rdock-pick {
+.n-home-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 14px 20px 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.n-home-scroll > * { flex: none; }
+.n-rdock-wrap { flex: none; padding: 10px 20px 16px; border-top: 1px solid var(--line); background: var(--paper); }
+.n-composer { max-width: 860px; margin: 0 auto; display: grid; gap: 8px; }
+.n-composer-pick {
   display: flex; gap: 6px;
   overflow-x: auto;
   scrollbar-width: none;
-  padding-bottom: 2px;
+  padding: 0 2px;
 }
-.n-rdock-pick::-webkit-scrollbar { display: none; }
+.n-composer-pick::-webkit-scrollbar { display: none; }
 .n-rpick {
   flex: none;
   border: 1px solid var(--line);
   background: var(--paper-2);
   border-radius: 999px;
-  padding: 4px 10px;
+  padding: 4px 11px;
   font-size: 12.5px;
   color: var(--ink-2);
 }
 .n-rpick.n-on { border-color: var(--clay); background: var(--clay); color: #fff; }
-.n-rdock-row { display: flex; gap: 8px; align-items: flex-end; }
-.n-rdock-row textarea {
-  flex: 1; min-width: 0;
-  resize: none;
-  padding: 9px 11px;
+.n-composer-box {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  padding: 11px 11px 11px 16px;
+  background: var(--card);
   border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--paper);
-  font-size: 15px;
-  line-height: 1.5;
+  border-radius: 18px;
+  box-shadow: 0 6px 20px rgba(46, 37, 29, .07);
+  transition: border-color .15s, box-shadow .15s;
 }
-.n-rsend {
-  flex: none;
-  height: 44px;
-  padding: 0 16px;
+.n-composer-box:focus-within {
+  border-color: var(--clay);
+  box-shadow: 0 6px 24px rgba(46, 37, 29, .11);
+}
+.n-composer-box textarea {
+  flex: 1;
+  min-width: 0;
+  resize: none;
   border: 0;
-  border-radius: 10px;
+  background: none;
+  padding: 5px 0;
+  font: inherit;
+  font-size: 15.5px;
+  line-height: 1.6;
+  min-height: 28px;
+  max-height: 132px;
+  color: var(--ink);
+}
+.n-composer-box textarea:focus { outline: none; }
+.n-send {
+  flex: none;
+  width: 40px; height: 40px;
+  border: 0;
+  border-radius: 50%;
   background: var(--clay);
   color: #fff;
-  font-size: 15px;
+  display: grid;
+  place-items: center;
+  transition: background .15s;
 }
-.n-rsend:disabled { opacity: .6; }
+.n-send svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+.n-send:hover { background: var(--clay-deep); }
+.n-send:disabled { opacity: .55; }
+.n-composer-hint { font-size: 12px; color: var(--faint); text-align: center; }
+
 .n-collect { list-style: none; margin: 0 0 6px; padding: 0; display: grid; gap: 6px; font-size: 14.5px; }
 .n-collect-k { color: var(--clay-deep); font-size: 12px; margin-right: 6px; }
 .n-collect-note { margin: 0; font-size: 12.5px; color: var(--muted); line-height: 1.65; }
@@ -1430,4 +1467,23 @@
   .n-side-cal:not(.n-cal-open) .n-cal-week,
   .n-side-cal:not(.n-cal-open) .n-cal-grid,
   .n-side-cal:not(.n-cal-open) .n-cal-foot { display: none; }
+}
+
+
+@media (max-width: 820px) {
+  /* 手机上侧栏在主内容上方，右栏没法自己撑满一屏：
+     输入栏改成贴在屏幕底部，像聊天框一样随时能说 */
+  .n-pane-home { height: auto; min-height: 0; }
+  .n-home-scroll { overflow: visible; padding: 0 0 8px; }
+  .n-main { padding-bottom: 132px; }
+  .n-rdock-wrap {
+    position: fixed;
+    left: 0; right: 0; bottom: 0;
+    z-index: 40;
+    padding: 8px 12px calc(10px + env(safe-area-inset-bottom));
+    background: var(--paper);
+    border-top: 1px solid var(--line);
+    box-shadow: 0 -8px 20px rgba(46, 37, 29, .06);
+  }
+  .n-composer-hint { font-size: 11.5px; }
 }
