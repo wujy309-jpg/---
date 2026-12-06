@@ -1062,10 +1062,7 @@ export function mount(root) {
       ui.pick = bed;
       if (store.setView && data && data.view) store.setView(data.view);
       toast("记下了", "ok");
-      if (data && data.view && data.view.collect) {
-        ui.ai.data = null;
-        loadAi(true);
-      }
+      if (data && data.view && data.view.collect) ui.ai.data = null;
     } catch (err) {
       toast((err && err.message) || "没记上", "err");
     } finally {
@@ -1128,7 +1125,6 @@ export function mount(root) {
       ui.noteBed = bed && rows.some((row) => num(row.bed) === bed) ? bed : "";
     }
     if (!ui.meName && store.me) ui.meName = store.me.name || "我";
-    if (!roleIsRelief() && !ui.ai.data && !ui.ai.loading && !ui.ai.error) loadAi();
     if (!roleIsRelief() && !ui.cal.month && !ui.cal.loading) loadCal();
 
     const active = typeof document !== "undefined" ? document.activeElement : null;
@@ -1330,14 +1326,11 @@ function receiptStrip(view) {
     '<span class="n-receipts-label">家属回执</span>' + items + "</div>";
 }
 
+  // 主界面只留「说一句」和交接单。统计、待交名单、助手整理都不在这儿露脸——
+  // 助手在后台整理，结果去日历和花名册里看。空着是有意的：别让护理员盯着数字。
   function homePane(view, ui) {
     return '<div class="n-pane n-pane-home">' +
-      '<div class="n-home-scroll">' +
-        statRow(view) +
-        queueRow(view, ui) +
-        receiptStrip(view) +
-        collectCard(view, ui) +
-        aiSection(view, ui) +
+      '<div class="n-home-scroll n-home-blank">' +
         handoverSection(view, ui) +
       "</div>" +
       '<div class="n-rdock-wrap">' + recordDock(view, ui) + "</div>" +
@@ -1403,7 +1396,6 @@ function receiptStrip(view) {
       ui.recordDraft = "";
       toast("记下了，" + ui.person.date.slice(5) + " 的记录已更新", "ok");
       await loadPerson(bed, ui.person.date);
-      loadAi(true);
     } catch (err) {
       toast((err && err.message) || "没记上，再试一次", "err");
     } finally {
@@ -1653,8 +1645,6 @@ function receiptStrip(view) {
       busy = false;
       render();
     }
-    // 又记了一句，摘要就旧了。规则重算很便宜，重取一次；模型只在有 key 时才会跑。
-    if (ok && action === "nurse.say" && ui.ai.data) loadAi(true);
     return ok;
   }
 
