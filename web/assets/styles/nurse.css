@@ -1588,7 +1588,13 @@
 .n-side-h { padding: 4px 6px 6px; }
 .n-block { border-bottom: 0; }
 /* 条目按 DSH 的样子来：整行一个圆角块，悬停/选中给一层浅底，不再用分隔线 */
-.n-side-cal { padding: 2px 6px 10px; overflow: hidden; }
+.n-side-cal {
+  padding: 8px 8px 10px;
+  margin: 0 0 6px;
+  border-radius: 9px;
+  background: rgba(46, 37, 29, .035);
+  overflow: hidden;
+}
 .n-side-item {
   min-height: 60px;
   padding: 11px 12px;
