@@ -1239,7 +1239,6 @@ export function mount(root) {
       '<span class="n-side-ico">' + o.icon + "</span>" +
       '<span class="n-side-txt"><b>' + esc(o.title) + "</b>" +
         (o.sub ? "<i>" + esc(o.sub) + "</i>" : "") + "</span>" +
-      '<span class="n-side-go" aria-hidden="true">›</span>' +
     "</button>";
   }
 

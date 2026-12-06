@@ -1580,8 +1580,6 @@
 .n-side-ico svg { width: 20px; height: 20px; }
 .n-side-txt b { font-size: 15px; }
 .n-side-txt i { font-size: 12.5px; margin-top: 2px; }
-.n-side-go { margin-left: auto; color: var(--faint); font-size: 16px; line-height: 1; }
-.n-side-item.n-on .n-side-go { color: var(--clay-deep); }
 
 @media (max-width: 820px) {
   .n-side { padding-bottom: 8px; }
