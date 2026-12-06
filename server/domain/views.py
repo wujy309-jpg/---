@@ -244,11 +244,21 @@ def _shift_pair():
     """这次交接的「交出班 / 接过班」。
 
     交接单里记着生成时刻。16:35 生成的单属于早班，不因为现在已经是夜班
-    就改口——班次条和院长端的交接链都从这里取。
+    就改口——院长端的交接链从这里取。
     """
     sheets = [h for h in today_handovers().values() if h.get("atISO")]
     at = clock.parse(sheets[-1]["atISO"]) if sheets else None
     moment = at or clock_dt()
+    return clock.shift_of(moment), clock.next_shift_of(moment)
+
+
+def _now_pair():
+    """此刻在岗的「这一班 / 下一班」。
+
+    和 _shift_pair 的区别：它看挂钟，不看交接单。早上交出去的班到晚上就该换成
+    夜班——班次条讲的是「现在是谁的班」，不是「上一张单是谁写的」。
+    """
+    moment = clock_dt()
     return clock.shift_of(moment), clock.next_shift_of(moment)
 
 
@@ -258,7 +268,7 @@ def shift_block():
     在岗人数、排班表这些没有数据源，就不写——写一个数字出去，等于制造一条
     没人能核对的陈述。
     """
-    s, nxt = _shift_pair()
+    s, nxt = _now_pair()
     conf = today_confirmed()
     return {
         "date": s["date"], "dateFull": s["dateFull"],

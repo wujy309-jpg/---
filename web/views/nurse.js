@@ -134,13 +134,18 @@ function shiftBar(view) {
       : "接班确认由替班在替班端完成，交班的人不能代签");
 
   const areaLine = areaText(view && view.area);
+  // 右格讲「交给谁」：不止交接时刻，把下一班的上下班时间也说全，
+  // 夜里接班的人才知道这一班到几点结束。
+  const nextName = dash(shift.nextName || shift.handoverTo);
+  const nextRange = shift.nextFrom && shift.nextTo
+    ? esc(shift.nextFrom) + "–" + esc(shift.nextTo)
+    : esc(dash(shift.handoverAt));
   return '<section class="n-shift" aria-label="班次">' +
     '<div class="n-shift-main">' +
       '<div class="n-si"><b>' + esc(dash(shift.name)) + " " +
         esc(dash(shift.from)) + "–" + esc(dash(shift.to)) + "</b></div>" +
       '<div class="n-si"><b>' + esc(dash(shift.date)) + "</b></div>" +
-      '<div class="n-si"><b>' + esc(dash(shift.handoverTo)) + " " +
-        esc(dash(shift.handoverAt)) + "</b></div>" +
+      '<div class="n-si"><b>' + esc(nextName) + " " + nextRange + "</b></div>" +
     "</div>" +
     '<div class="n-shift-side">' +
       '<span class="n-clock" title="服务端时间">' + esc(dash(view && view.clock)) + "</span>" +

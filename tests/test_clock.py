@@ -12,6 +12,7 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -87,7 +88,7 @@ class ClockTest(unittest.TestCase):
         self.assertIsNotNone(clock.parse(state.STATE["confirmed"]["atISO"]))
 
     def test_shift_chain_follows_the_handover_moment(self):
-        """16:20 交出来的班是早班，不因为现在是夜班就改口。"""
+        """16:20 交出来的班是早班——交接链记的是「这张单谁交的」。"""
         state.apply("nurse", "李秀莲", "nurse.say",
                     {"text": "3 床痰黄，晚上每两小时看一次"})
         state.apply("nurse", "李秀莲", "nurse.say", {"text": "都正常"})
@@ -101,8 +102,28 @@ class ClockTest(unittest.TestCase):
         self.assertEqual(rows[0]["range"], "07:00–16:30")
         self.assertEqual(rows[1]["name"], "夜班")
         self.assertEqual(rows[1]["state"], "待确认")
-        self.assertEqual(state.shift_block()["name"], "早班")
-        self.assertEqual(state.shift_block()["handoverTo"], "夜班")
+
+    def test_shift_block_follows_the_wall_clock(self):
+        """班次条讲「现在是谁的班」：交完班到了夜里，就得换成夜班。"""
+        today = state.day_key()
+        with mock.patch("domain.views.clock_dt",
+                        return_value=clock.parse(today + "T21:00:00+08:00")):
+            bar = state.shift_block()
+        self.assertEqual(bar["name"], "夜班", bar)
+        self.assertEqual(bar["from"], "16:30")
+        self.assertEqual(bar["to"], "07:00")
+        self.assertEqual(bar["handoverTo"], "早班")
+        self.assertEqual(bar["nextName"], "早班")
+        self.assertEqual(bar["nextFrom"], "07:00")
+        self.assertEqual(bar["nextTo"], "16:30")
+
+        with mock.patch("domain.views.clock_dt",
+                        return_value=clock.parse(today + "T09:00:00+08:00")):
+            bar = state.shift_block()
+        self.assertEqual(bar["name"], "早班", bar)
+        self.assertEqual(bar["nextName"], "夜班")
+        self.assertEqual(bar["nextFrom"], "16:30")
+        self.assertEqual(bar["nextTo"], "07:00")
 
     def test_handover_author_follows_the_actor(self):
         """谁在交班，交接单上就是谁。不是写死的人名。"""
