@@ -258,13 +258,24 @@ def handover_for(bed):
 # 两天前那张单上（atISO 也停在两天前），而院长端只按今天筛，于是院长端说 5 条、
 # 护理端说 6 条，一张单两个数。旧单不删，只是不再算进今天——今天第一次开口，
 # 床位上的旧单会被新单顶掉，归档留给 archive。
-def _today_key():
-    return clock.iso(clock_dt())[:10]
+#
+# 「今天」一律按班次日算，不按挂钟日：01:30 交出来的单属于前一天夜班（这是
+# clock.shift_of 的规矩，也是 day_key() 的口径）。按挂钟日算会出现两种错：
+# 夜里 0 点一过，前一晚交的单突然「不是今天的」从看板消失；往期里正在长的那
+# 一份反倒被当成旧口径藏起来。所以这里只认 `dateKey`（生成时记下的班次日），
+# 老数据没有这个字段时用 atISO 反推。
+def _sheet_day(rec):
+    """这张单算哪一天：生成时记的班次日优先，老数据退回 atISO 反推。"""
+    key = rec.get("dateKey")
+    if key:
+        return str(key)[:10]
+    dt = clock.parse(rec.get("atISO"))
+    return clock.shift_of(dt)["startsAt"][:10] if dt else None
 
 
 def _is_today(rec):
-    """这条记录是不是今天的。只看 atISO 的日期部分，不看钟点。"""
-    return bool(rec) and str(rec.get("atISO") or "")[:10] == _today_key()
+    """这条记录是不是「今天这个班次日」的。看班次，不看钟点。"""
+    return bool(rec) and _sheet_day(rec) == day_key()
 
 
 def today_handovers():
@@ -1108,6 +1119,8 @@ def build_handover():
         # 这张单属于哪个班次，生成时记下来。晚上再看，它也不会改口说自己是夜班的单。
         "shift": {"name": _shift["name"], "handoverTo": _shift["handoverTo"], "date": _shift["date"]},
         "bedLabel": (resident_label(bed) if bed else "未指定床位"),
+        # 这张单算哪一天：班次开始那天。凌晨交的单也算前一天的，跟 day_key() 一个口径。
+        "dateKey": _shift["startsAt"][:10],
         "items3": items3, "done3": sl.get("done") or "—",
         "todoMissing": n["skipped"] or not todo,
         "items5": items5, "ok": len(untouched), "okNames": [r["bed"] for r in untouched],
@@ -1475,6 +1488,8 @@ def _handovers_rows():
         rows.append({
             "bed": h.get("bed"), "bedLabel": h.get("bedLabel"),
             "by": h.get("by"), "byId": h.get("byId"), "at": h.get("at"), "atISO": h.get("atISO"),
+            # 班次日跟着行一起走：往期判断「今天这一份是不是旧口径」要用它
+            "dateKey": h.get("dateKey") or _sheet_day(h),
             "missing": bool(h.get("todoMissing")),
             # oral = 今天说了几条（不含长期事实）；items 里仍然带着事实，标注为 fact。
             "oral": len(h.get("items3") or []),
@@ -2045,10 +2060,9 @@ def _stale_today_snapshot(snap):
     里出现了不是今天的单」就一定是旧口径写的。这种快照不拿来展示，也不删——
     下一个动作会把它按新口径重写。
     """
-    today = _today_key()
+    today = day_key()
     for h in snap.get("handovers") or []:
-        at = str(h.get("atISO") or "")[:10]
-        if at and at != today:
+        if _sheet_day(h) and _sheet_day(h) != today:
             return True
     return False
 
