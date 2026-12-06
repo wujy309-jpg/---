@@ -18,14 +18,12 @@
 import json
 import os
 import re
+from datetime import datetime
 import secrets
-import socket
-import ssl
 import sys
 import threading
 import time
 import traceback
-from datetime import datetime
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
@@ -34,17 +32,31 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import auth                                      # noqa: E402
 import config                                    # noqa: E402
 import org                                       # noqa: E402
+import qr                                        # noqa: E402
 import outbox                                    # noqa: E402
 import roles                                     # noqa: E402
 from obs import log                              # noqa: E402
 from domain import memory                        # noqa: E402
 from domain import state                         # noqa: E402
-from domain import handover_ai                   # noqa: E402
 from domain import asr                            # noqa: E402
+from domain import handover_ai                    # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WEB = os.path.join(ROOT, "web")
 PORT = config.PORT
+
+_RE_DAY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_RE_MONTH = re.compile(r"^\d{4}-\d{2}$")
+
+
+def _day_arg(raw):
+    """?date= 只认 YYYY-MM-DD；不传就是今天。"""
+    raw = (raw or "").strip()[:10]
+    if not raw:
+        return datetime.now().strftime("%Y-%m-%d")
+    if not _RE_DAY.match(raw):
+        raise ApiError(400, "日期要写成 2026-12-05")
+    return raw
 
 CTYPE = {
     ".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8",
@@ -270,10 +282,6 @@ class Handler(BaseHTTPRequestHandler):
     def _static(self, path):
         if path == "/favicon.svg":
             full = os.path.join(WEB, "assets", "favicon.svg")
-        elif path in ("/sw.js", "/manifest.webmanifest"):
-            # Service Worker 必须在根作用域，manifest 也要从根引用，单独放行这两个小文件。
-            name = "sw.js" if path == "/sw.js" else os.path.join("assets", "manifest.webmanifest")
-            full = os.path.normpath(os.path.join(WEB, name))
         elif path == "/app.js" or path.startswith(("/lib/", "/views/")):
             full = os.path.normpath(os.path.join(WEB, path.lstrip("/")))
             if not (full.startswith(os.path.join(WEB, "lib") + os.sep)
@@ -326,13 +334,18 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         self._begin()
         path = urlparse(self.path).path
+        if len(path) > 1 and path.endswith("/"):
+            # 末尾多一个斜杠不该变成 404：家属端 APK 加载的就是
+            # /family/ 后面再挂查询串这种地址，浏览器也常把
+            # /join/ 带查询串的写法原样贴出来。
+            path = path.rstrip("/")
         try:
             if path.startswith("/api/"):
                 return self._api_get(path)
             if path in PAGES or path in ("/index.html",):
                 return self._page()
             if (path.startswith(("/assets/", "/lib/", "/views/")) or path == "/favicon.svg"
-                    or path == "/app.js" or path in ("/sw.js", "/manifest.webmanifest")):
+                    or path == "/app.js"):
                 return self._static(path)
             return self._send(404, "404")
         except ApiError as exc:
@@ -371,34 +384,42 @@ class Handler(BaseHTTPRequestHandler):
             who = self._require()
             with state.LOCK:
                 view = state.view_for(who["role"], who["name"], bed=who["bed"], key=who["id"])
-            return self._json(200, {"ok": True, "view": self._with_area(who, view)})
-        if path == "/api/ai/summary":
-            # 交接摘要：只读，不改状态。模型那一步在锁外，慢也不挡别人的班。
-            who = self._require(("nurse", "relief", "admin"))
-            try:
-                beds = [int(b) for b in (q.get("beds") or [""])[0].split(",") if b.strip().isdigit()]
-            except (TypeError, ValueError):
-                beds = []
-            day = _day_arg(q.get("date"))
-            data = handover_ai.summary(beds=beds or None, day=day)
-            return self._json(200, {"ok": True, "ai": data,
-                                    "role": who["role"], "name": who["name"]})
+                count = state.handover_items(who["bed"]) if who["role"] == "family" else None
+            # 写库放在 state 锁之外：org 有自己的锁，别把两把锁叠在一起。
+            if count is not None and who.get("bed"):
+                link = org.family_link(int(who["id"])) or {}
+                # 每刷新一次都写库没必要：条数变了，或者隔了 10 分钟，才记一次。
+                if int(link.get("viewed_items") or 0) != count \
+                        or self._stale(link.get("viewed_at"), 600):
+                    org.mark_family_viewed(int(who["id"]), count)
+            return self._json(200, {"ok": True, "view": self._decorate(who, self._with_area(who, view))})
         if path == "/api/day":
-            # 日历点进去的那一页：那天谁记了什么 + 助手整理过的一段
-            who = self._require(("nurse", "relief", "admin"))
-            day = _day_arg(q.get("date")) or state.day_key()
+            who = self._require("nurse", "relief", "admin")
+            day = _day_arg((q.get("date") or [""])[0])
             with state.LOCK:
                 records = state.day_records(day)
-            ai = handover_ai.summary(day=day)
+                ai = handover_ai.summary(day=day)
             return self._json(200, {"ok": True, "day": day, "records": records, "ai": ai})
         if path == "/api/calendar":
-            who = self._require(("nurse", "relief", "admin"))
-            month = (q.get("month") or [""])[0].strip()[:7]
-            if not _RE_MONTH.match(month or ""):
-                month = state.day_key()[:7]
+            who = self._require("nurse", "relief", "admin")
+            month = ((q.get("month") or [""])[0] or "").strip()[:7]
+            if not _RE_MONTH.match(month):
+                month = datetime.now().strftime("%Y-%m")
+            return self._json(200, {"ok": True, "month": month,
+                                    "days": state.calendar_counts(month)})
+        if path == "/api/ai/summary":
+            who = self._require("nurse", "relief", "admin")
+            beds = None
+            raw = ((q.get("beds") or [""])[0] or "").strip()
+            if raw:
+                try:
+                    beds = [int(x) for x in raw.split(",") if x.strip()]
+                except ValueError:
+                    raise ApiError(400, "床位号用逗号分开，比如 3,5")
             with state.LOCK:
-                days = state.calendar_counts(month)
-            return self._json(200, {"ok": True, "month": month, "days": days})
+                data = handover_ai.summary(beds=beds, day=_day_arg((q.get("date") or [""])[0]))
+            return self._json(200, {"ok": True, "ai": data,
+                                    "role": who["role"], "name": who["name"]})
         if path == "/api/wait":
             who = self._require()
             try:
@@ -435,6 +456,19 @@ class Handler(BaseHTTPRequestHandler):
                 days = [d["dateKey"] for d in state.archive_list()]
             return self._json(200, {"ok": True, "dateKey": key,
                                     "found": bool(key) and key in days, "days": days})
+        if path == "/api/admin/families/qr":
+            # 邀请链接的二维码：院长端生成邀请后直接显示，家属扫一下就能进。
+            # 只有管理员能取；码里只有「链接里那一段」，没有额外信息。
+            self._require_admin()
+            code = (q.get("code") or [""])[0].strip()
+            if not re.match(r"^[A-Za-z0-9_-]{1,40}$", code):
+                raise ApiError(400, "邀请码格式不对")
+            proto = (self.headers.get("X-Forwarded-Proto") or "").lower()
+            scheme = "https" if (proto == "https" or config.COOKIE_SECURE) else "http"
+            host = (self.headers.get("Host") or "127.0.0.1").strip()
+            body = qr.svg("%s://%s/join?code=%s" % (scheme, host, code))[0]
+            return self._send(200, body, "image/svg+xml; charset=utf-8")
+
         if path == "/api/admin/roster":
             who = self._require_admin()
             inst = org.current()
@@ -450,6 +484,8 @@ class Handler(BaseHTTPRequestHandler):
                 "kiosks": org.kiosks(inst["id"]),
                 "audit": org.audit(inst["id"], 80),
                 "outbox": list(reversed((state.STATE.get("outbox") or [])[-60:])),
+                # 院长端要看到「现在挂的是哪个通道」——console 等于只记录不外出
+                "outboxDescribe": outbox.describe(),
             }
             return self._json(200, {"ok": True, "roster": data})
         raise ApiError(404, "没有这个接口")
@@ -458,6 +494,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         self._begin()
         path = urlparse(self.path).path
+        if len(path) > 1 and path.endswith("/"):
+            path = path.rstrip("/")
         try:
             self._check_origin()
             who = self._principal()
@@ -524,31 +562,43 @@ class Handler(BaseHTTPRequestHandler):
         if not who:
             raise ApiError(401, "未登录或会话已过期")
 
-        if path == "/api/act":
-            return self._act(who)
         if path == "/api/ai/ask":
             # 追问也是只读：问完不改任何状态，不落交接单，不建未闭合。
             if who["role"] not in ("nurse", "relief", "admin"):
                 raise ApiError(403, "这个身份不能问交接记录")
             data = self._body()
-            q = (data.get("q") or "").strip()
+            qs = (data.get("q") or "").strip()
             try:
                 bed = int(data.get("bed")) if data.get("bed") not in (None, "", 0) else None
             except (TypeError, ValueError):
                 bed = None
-            if not q:
+            if not qs:
                 raise ApiError(400, "问一句再说")
-            if len(q) > 120:
+            if len(qs) > 120:
                 raise ApiError(400, "一句话太长，分开问")
-            got = handover_ai.ask(q, bed)
+            got = handover_ai.ask(qs, bed)
             log.info("ai.ask", actor="%s/%s" % (who["role"], who["name"]),
                      bed=got.get("bed"), empty=got.get("empty"), engine=got.get("engine"))
             return self._json(200, {"ok": True, "reply": got})
+        if path == "/api/act":
+            return self._act(who)
         if path.startswith("/api/admin/"):
             return self._admin(path[len("/api/admin/"):], who)
         if path == "/api/asr":
             return self._asr(who)
         raise ApiError(404, "没有这个接口")
+
+    def _with_area(self, who, view):
+        """护理端顶部要显示「哪个楼、几楼、哪几间」，挂在视图上，缺了就空着。"""
+        try:
+            inst = org.instance()
+            if not inst:
+                return view
+            view["area"] = org.staff_area(inst["id"], who["id"])
+        except Exception:
+            traceback.print_exc()
+            view["area"] = None
+        return view
 
     def _json_with_cookie(self, code, obj, sid, ttl):
         body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
@@ -626,6 +676,57 @@ class Handler(BaseHTTPRequestHandler):
                                      "org": {"name": name}}, got["sid"], config.SESSION_TTL)
 
     # ── 临床动作 ──
+    # ── 家属回执：她看过没有、确认没有 ──
+    @staticmethod
+    def _stale(stamp, seconds):
+        if not stamp:
+            return True
+        try:
+            then = datetime.fromisoformat(stamp)
+        except (TypeError, ValueError):
+            return True
+        return (datetime.now(then.tzinfo) - then).total_seconds() > seconds
+
+    def _family_receipt(self, who):
+        link = org.family_link(int(who["id"])) or {}
+        current = state.handover_items(who["bed"])
+        confirmed = int(link.get("confirmed_items") or 0)
+        return {
+            "viewedAt": link.get("viewed_at"),
+            "viewedItems": int(link.get("viewed_items") or 0),
+            "confirmedAt": link.get("confirmed_at"),
+            "confirmedItems": confirmed,
+            "currentItems": current,
+            # 还没确认过，就是把整张单都算「待她确认」
+            "pendingItems": max(0, current - confirmed) if link.get("confirmed_at") else current,
+        }
+
+    def _family_receipts(self):
+        inst = org.current()
+        if not inst:
+            return []
+        out = []
+        for row in org.family_links(inst["id"]):
+            if not row.get("active") or not row.get("joined_at"):
+                continue
+            out.append({
+                "bed": row.get("bed_code"), "name": row.get("name"),
+                "relation": row.get("relation"), "resident": row.get("resident_name"),
+                "viewedAt": row.get("viewed_at"), "confirmedAt": row.get("confirmed_at"),
+                "confirmedItems": int(row.get("confirmed_items") or 0),
+            })
+        return out
+
+    def _decorate(self, who, view):
+        """把「画面之外但该让人看见」的信息补进视图，四个端各自只补自己的。"""
+        if who["role"] == "family":
+            view = dict(view)
+            view["receipt"] = self._family_receipt(who)
+        elif who["role"] in ("nurse", "relief"):
+            view = dict(view)
+            view["familyReceipts"] = self._family_receipts()
+        return view
+
     def _act(self, who):
         data = self._body()
         action = (data.get("action") or "").strip()
@@ -636,6 +737,20 @@ class Handler(BaseHTTPRequestHandler):
         if action == "outbox.retry":
             outbox.retry(int(data.get("id", -1)))
             return self._json(200, {"ok": True, "outbox": outbox.describe()})
+        if action == "outbox.test":
+            with state.LOCK:
+                row = state.notify_test()
+                memory.save(state.STATE)
+            return self._json(200, {"ok": True, "outbox": outbox.describe(), "row": row})
+        if action == "family.confirm":
+            count = state.handover_items(who["bed"])
+            org.mark_family_confirmed(int(who["id"]), count)
+            with state.LOCK:
+                state.family_confirm(who["bed"], who["name"], count)
+                memory.save(state.STATE)
+                state.bump_rev()
+                view = state.view_for(who["role"], who["name"], bed=who["bed"], key=who["id"])
+            return self._json(200, {"ok": True, "view": self._decorate(who, view)})
         pre = None
         if action == "nurse.say":
             pre = state.prepare((data.get("text") or "").strip())
@@ -644,20 +759,7 @@ class Handler(BaseHTTPRequestHandler):
             state.apply(who["role"], who, action, data, pre=pre,
                         bed=who["bed"], key=who["id"])
             view = state.view_for(who["role"], who["name"], bed=who["bed"], key=who["id"])
-        return self._json(200, {"ok": True, "view": self._with_area(who, view)})
-
-    def _with_area(self, who, view):
-        """工作区（哪栋楼、几层、房间号段）挂在视图上，前端只负责显示。"""
-        if not isinstance(view, dict):
-            return view
-        try:
-            inst = org.current()
-            area = org.staff_area(inst["id"], who["id"]) if inst else None
-        except Exception:
-            traceback.print_exc()
-            area = None
-        view["area"] = area
-        return view
+        return self._json(200, {"ok": True, "view": self._decorate(who, view)})
 
     # ── 名册维护 ──
     def _admin(self, entity, who):
@@ -757,6 +859,18 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 raise ApiError(400, "未知操作")
             touch = True
+        elif entity == "import":
+            # 名册批量导入：一行一位老人，粘贴进来就建床 + 建档案。
+            # 幂等：同名同床跳过，别人占着的床报错，不会覆盖。
+            if op != "residents":
+                raise ApiError(400, "未知操作")
+            report = org.import_residents(org_id, data.get("text") or "",
+                                          data.get("floor_id") or None,
+                                          data.get("team_id") or None, actor)
+            self._after_roster(touch=True)
+            inst2 = org.current()
+            return self._json(200, {"ok": True, "report": report,
+                                    "counts": org.counts(inst2["id"])})
         elif entity == "kiosks":
             if op == "pair_code":
                 code = "%06d" % (secrets.randbelow(900000) + 100000)
@@ -818,44 +932,6 @@ def _refresh_roster():
     state.bump_rev()
 
 
-_RE_DAY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
-_RE_MONTH = re.compile(r"^\d{4}-\d{2}$")
-
-
-def _day_arg(raw):
-    """日历传上来的日期。不合法就当没传，绝不用它去猜。"""
-    value = (raw[0] if isinstance(raw, list) else raw) or ""
-    value = value.strip()[:10]
-    if not _RE_DAY.match(value):
-        return ""
-    try:
-        datetime.strptime(value, "%Y-%m-%d")
-    except ValueError:
-        return ""
-    return value
-
-
-def _lan_ips():
-    """本机局域网地址：启动时直接打出来，省得现场翻 ipconfig。"""
-    ips = []
-    try:
-        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
-            ip = info[4][0]
-            if not ip.startswith("127.") and ip not in ips:
-                ips.append(ip)
-    except OSError:
-        pass
-    if not ips:
-        try:
-            probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-            probe.connect(("8.8.8.8", 80))
-            ips.append(probe.getsockname()[0])
-            probe.close()
-        except OSError:
-            pass
-    return ips
-
-
 def main():
     org.init()
     auth.init()
@@ -865,20 +941,8 @@ def main():
                org.contacts(inst["id"]) if inst else {})
     outbox.start()
     srv = ThreadingHTTPServer((config.HOST, PORT), Handler)
-    tls = bool(config.TLS_CERT and config.TLS_KEY)
-    if tls:
-        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-        ctx.load_cert_chain(config.TLS_CERT, config.TLS_KEY)
-        srv.socket = ctx.wrap_socket(srv.socket, server_side=True)
-    scheme = "https" if tls else "http"
-    log.info("server.start", host=config.HOST, port=PORT, tls=tls, config=config.describe())
-    sys.stderr.write("\n接班  →  %s://%s:%d/\n" % (scheme, config.HOST, PORT))
-    if config.HOST in ("0.0.0.0", ""):
-        for ip in _lan_ips():
-            sys.stderr.write("        手机/平板：%s://%s:%d/\n" % (scheme, ip, PORT))
-        if not tls:
-            sys.stderr.write("  注意：http 下手机浏览器会禁用麦克风。"
-                             "先用 python server/devcert.py 生成证书，再带 TLS_CERT/TLS_KEY 启动。\n")
+    log.info("server.start", host=config.HOST, port=PORT, config=config.describe())
+    sys.stderr.write("\n接班  →  http://%s:%d/\n" % (config.HOST, PORT))
     if not inst:
         sys.stderr.write("首次启动：打开首页完成机构初始化。\n\n")
     try:

@@ -1311,11 +1311,29 @@ export function mount(root) {
     "</div>";
   }
 
+// 家属端的回执：她打开过、确认过，都记在这一条里。
+// 护理员交班时最怕「家属说没看到」，这一条就是给人看的证据。
+function receiptStrip(view) {
+  const rows = asList(view && view.familyReceipts)
+    .filter((r) => r && (r.confirmedAt || r.viewedAt));
+  if (!rows.length) return "";
+  const items = rows.map((r) => {
+    const who = [r.bed ? r.bed + " 床" : "", r.name || r.relation || "家属"].filter(Boolean).join(" ");
+    const at = (r.confirmedAt || r.viewedAt || "").slice(11, 16);
+    const state = r.confirmedAt ? "已确认看到" : "看过还没确认";
+    return '<span class="n-receipt' + (r.confirmedAt ? " ok" : "") + '">' +
+      esc(who + " · " + state + (at ? " " + at : "")) + "</span>";
+  }).join("");
+  return '<div class="n-receipts" title="家属端的回执：她打开过、确认过，都会记在这里">' +
+    '<span class="n-receipts-label">家属回执</span>' + items + "</div>";
+}
+
   function homePane(view, ui) {
     return '<div class="n-pane n-pane-home">' +
       '<div class="n-home-scroll">' +
         statRow(view) +
         queueRow(view, ui) +
+        receiptStrip(view) +
         collectCard(view, ui) +
         aiSection(view, ui) +
         handoverSection(view, ui) +

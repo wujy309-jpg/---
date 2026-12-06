@@ -29,9 +29,10 @@ ALLOWED = {
               "nurse.record", "open.close"},
     "relief": {"relief.ask", "nurse.confirm", "open.close"},
     "elder": {"elder.say", "elder.call"},
-    "family": {"family.change", "family.open", "family.undo", "family.resolve"},
+    "family": {"family.change", "family.open", "family.undo", "family.resolve",
+               "family.confirm"},
     # 院长在临床面上只读；运维动作（重发通知）单独给。
-    "admin": {"outbox.retry"},
+    "admin": {"outbox.retry", "outbox.test"},
 }
 
 # 每个角色登录后进哪一页。

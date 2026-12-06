@@ -210,5 +210,113 @@ class OrgTest(unittest.TestCase):
         self.assertIn("floor.create", actions)
 
 
+class ImportTest(unittest.TestCase):
+    """批量导入：一行一位老人。它是院长从「开 60 次弹窗」解放出来的那条路。"""
+
+    @classmethod
+    def setUpClass(cls):
+        fixture.isolated_db(cls)
+        org.init()
+        auth.init()
+
+    @classmethod
+    def tearDownClass(cls):
+        fixture.cleanup(cls)
+
+    def setUp(self):
+        fixture.wipe()
+        self.org_id = org.create_org("金水阳光护理院", "阳光", "金水路 1 号", "0371-000")
+
+    # ── 解析 ──
+    def test_parse_accepts_common_shapes(self):
+        rows, errors = org.parse_import(
+            "3 王秀兰 女 86 高血压\n"
+            "4床 陈桂兰\n"
+            "7, 孙尽忠, 男, 84, 髋关节术后\n"
+            "\n"
+            "# 这是一行注释\n"
+        )
+        self.assertEqual(errors, [])
+        self.assertEqual([r["code"] for r in rows], [3, 4, 7])
+        self.assertEqual(rows[0]["name"], "王秀兰")
+        self.assertEqual(rows[0]["gender"], "女")
+        self.assertEqual(rows[0]["age"], 86)
+        self.assertEqual(rows[0]["tag"], "高血压")
+        self.assertEqual((rows[1]["gender"], rows[1]["age"], rows[1]["tag"]), ("", None, ""))
+        self.assertEqual(rows[2]["tag"], "髋关节术后")
+
+    def test_parse_reports_bad_lines_without_stopping(self):
+        rows, errors = org.parse_import(
+            "张三 男 86\n"          # 第一列不是床位号
+            "3\n"                    # 缺姓名
+            "4 王秀兰 女 12\n"       # 年龄越界
+            "5 刘秀英 女 79\n"
+        )
+        self.assertEqual([r["code"] for r in rows], [5])
+        self.assertEqual([e["line"] for e in errors], [1, 2, 3])
+        self.assertIn("床位号", errors[0]["reason"])
+        self.assertIn("姓名", errors[1]["reason"])
+        self.assertIn("年龄", errors[2]["reason"])
+
+    def test_parse_rejects_same_bed_twice(self):
+        rows, errors = org.parse_import("3 王秀兰 女 86\n3 陈桂兰 女 81\n")
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(len(errors), 1)
+        self.assertIn("同一张床", errors[0]["reason"])
+
+    # ── 落库 ──
+    def test_import_creates_beds_and_residents(self):
+        report = org.import_residents(self.org_id, "3 王秀兰 女 86 高血压\n4 陈桂兰 女 81\n")
+        self.assertEqual(report["bedsCreated"], 2)
+        self.assertEqual(report["residentsCreated"], 2)
+        self.assertEqual(report["errors"], [])
+        beds = org.beds(self.org_id)
+        self.assertEqual([b["code"] for b in beds], [3, 4])
+        self.assertEqual(beds[0]["resident_name"], "王秀兰")
+        self.assertEqual(org.ward_beds(self.org_id), 2)
+
+    def test_import_is_idempotent(self):
+        org.import_residents(self.org_id, "3 王秀兰 女 86\n")
+        report = org.import_residents(self.org_id, "3 王秀兰 女 86\n")
+        self.assertEqual(report["bedsCreated"], 0)
+        self.assertEqual(report["residentsCreated"], 0)
+        self.assertEqual(len(report["skipped"]), 1)
+        self.assertEqual(len(org.residents(self.org_id)), 1)
+
+    def test_import_never_overwrites_an_occupied_bed(self):
+        org.import_residents(self.org_id, "3 王秀兰 女 86\n")
+        report = org.import_residents(self.org_id, "3 陈桂兰 女 81\n")
+        self.assertEqual(report["residentsCreated"], 0)
+        self.assertEqual(len(report["errors"]), 1)
+        self.assertIn("王秀兰", report["errors"][0]["reason"])
+        self.assertEqual([r["name"] for r in org.residents(self.org_id)], ["王秀兰"])
+
+    def test_import_puts_new_beds_on_the_chosen_team(self):
+        floor = org.create_floor(self.org_id, "一楼", "张院长")
+        team = org.create_team(self.org_id, "甲班", floor, "张院长")
+        org.import_residents(self.org_id, "3 王秀兰\n", floor_id=floor, team_id=team)
+        bed = org.beds(self.org_id)[0]
+        self.assertEqual((bed["floor_name"], bed["team_name"]), ("一楼", "甲班"))
+
+    def test_import_ignores_unknown_floor(self):
+        org.import_residents(self.org_id, "3 王秀兰\n", floor_id=999, team_id=999)
+        bed = org.beds(self.org_id)[0]
+        self.assertIsNone(bed["floor_id"])
+        self.assertIsNone(bed["team_id"])
+
+    def test_import_refuses_a_stopped_bed(self):
+        bed = org.create_bed(self.org_id, 3, "", None, None, "张院长")
+        org.delete_bed(self.org_id, bed, "张院长")
+        report = org.import_residents(self.org_id, "3 王秀兰\n")
+        self.assertEqual(report["residentsCreated"], 0)
+        self.assertEqual(len(report["errors"]), 1)
+        self.assertIn("停用", report["errors"][0]["reason"])
+
+    def test_import_is_audited(self):
+        org.import_residents(self.org_id, "3 王秀兰\n")
+        actions = [row["action"] for row in org.audit(self.org_id)]
+        self.assertIn("roster.import", actions)
+
+
 if __name__ == "__main__":
     unittest.main()

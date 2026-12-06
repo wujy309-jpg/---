@@ -23,8 +23,10 @@
 按顺序做三件事：
 
 1. **名册**：加楼层、班组、床位（床位号就是交接班时说的「3 床」）。
+   名单如果已经在 Excel 或本子上，直接用「批量导入」粘进来——一行一位老人
+   （`3 王秀兰 女 86 高血压`），不用一张床一张床地开弹窗。重复导入是安全的。
 2. **老人档案**：把在院老人放到床位上，填标签和长期注意点。
-3. **员工与家属**：给护理员/替班建账号；给家属生成邀请码；给床边平板生成配对码。
+3. **员工与家属**：给护理员/替班建账号；给家属生成邀请码（**弹窗里直接出二维码，让家属扫**）；给床边平板生成配对码。家属打开过、确认过，都会回到护理端与院长端。
 
 ```bash
 # 领域、身份、名册、架构测试，不需要起服务、不需要 key
@@ -36,6 +38,9 @@ python3 scripts/e2e.py
 # 全部（含 JS 语法检查）
 make check
 ```
+
+**不知道从哪读起，先看 [`docs/00-上手.md`](docs/00-上手.md)**：怎么跑通、一句话怎么变成交接单（链路图）、
+术语表（九防/替班/发件箱/意图白板/未闭合事项）、以及「我想改 X 该打开哪个文件」的对照表。
 
 ---
 
@@ -80,7 +85,8 @@ DEMO_MODE=1 ./start.sh          # 登录页出现「演示账号」，点一下�
 | `/family` | 家属 | 家属邀请码，绑定到自己那一位老人 |
 | `/admin` | 院长 | 账号密码；名册与配置只有这里能改 |
 
-同一个服务端状态、同一份视图裁剪。护理端改了探视，家属端与老人端 1 秒内跟着变
+同一个服务端状态、同一份视图裁剪。护理端改了探视，家属端与老人端 1 秒内跟着变。
+家属看没看、确认没确认，会回到护理端顶部的「家属回执」和院长端的家属列表里。
 （`/api/wait` 长轮询，不需要 WebSocket）。
 
 院长端还有一块**往期**：账按日期存一份，今天这份还在长、换天才定稿；说一句
@@ -97,12 +103,12 @@ DEMO_MODE=1 ./start.sh          # 登录页出现「演示账号」，点一下�
 |---|---|
 | `server/` | HTTP、身份、机构名册、领域状态机、SQLite、语音、发件箱 |
 | `server/devcert.py` | 生成局域网自签证书（手机录音要 https），只在联调时用 |
-| `web/` | **唯一前端工程**：壳、登录、四个视图、共享组件与样式 |
+| `web/` | **唯一前端工程**：壳、登录、四个视图、共享组件与样式（院长端的大文件已按 tab 拆成 `views/admin/*.js`） |
 | `tests/` | 领域/多住民/时钟/通知/发件箱/身份/名册/交接助手/架构约束 |
 | `scripts/e2e.py` | 端到端冒烟，真实起服务 |
-| `docs/` | 产品设计、调研、验收脚本、成熟度评估、历史说明 |
+| `docs/` | `00-上手.md`（入口）、调研、验收脚本、部署说明、提交材料；`_archive/` 放改造前的旧文档 |
 | `archive/` | 旧版本：`v1`、四份独立前端、原型 HTML、评审截图、语音 spike |
-| `android/` | 家属端 WebView 外壳（同一份 `/family` 页面） |
+| `android/` | 家属端 WebView 外壳：预置了部署地址，并登记了 `/join?code=…` 深链——扫院长发的邀请二维码就直接进，不用手打地址和邀请码；登录页二维码指向 `/dl/jieban-family.apk` |
 | `data/` | 运行时 SQLite（不入库） |
 | `vendor/`、`models/` | 本地语音依赖与权重（不入库） |
 
@@ -117,7 +123,12 @@ server/
   obs/log.py      结构化日志
   domain/
     clock.py      真实时钟与班次推导（没有演示模式）
-    state.py      交接班状态机 + 按角色裁剪的视图
+    state.py      门面：apply() 唯一写入口 + view_for() 唯一读出口，其余再导出
+    core.py       全局 STATE、时间、落盘、名册投影、通知与记忆写入原语
+    handover.py   口述 → 交接单：nurse_say / build_handover / confirm_shift / open_risk
+    bedside.py    床边端与替班：elder_say / relief_ask
+    family.py     家属端：探视、更正、确认、追看
+    views.py      按角色裁剪视图：view_for / _admin_view / archive_day
     engine.py     规则层：分句、九防、床边安全闸门（不联网）
     agent.py      智能体：只能写意图白板，动不了状态
     handover_ai.py 交接助手：只读的摘要与问询（规则优先，模型只润色）
@@ -129,6 +140,7 @@ web/
   app.js          身份 → 角色路由
   lib/            api / store / dom / ui / recorder
   views/          auth / nurse / elder / family / admin
+  views/admin/    院长端拆出来的零件：labels / widgets / roster / archive / family / board
   assets/         设计变量、通用组件、各端样式、图标
 ```
 
@@ -194,6 +206,8 @@ web/
 | `COOKIE_SECURE` | `0` | HTTPS 部署必须设 `1` |
 | `SESSION_TTL` | `28800` | 员工会话（秒） |
 | `KIOSK_TTL` / `FAMILY_TTL` | 1 年 / 30 天 | 床边设备 / 家属会话 |
+| `OUTBOX_CHANNEL` | `console` | 家属通知怎么送出去：`console` 只记录，`webhook` POST 给短信/服务号中转 |
+| `OUTBOX_WEBHOOK` / `OUTBOX_WEBHOOK_TOKEN` | 空 | webhook 中转地址与 Bearer 令牌 |
 | `SETUP_CODE` | 空 | 首次初始化口令；不设则只允许本机初始化 |
 | `SETUP_ALLOW_REMOTE` | `0` | 容器/内网部署时允许远程初始化 |
 | `DEMO_MODE` | `0` | 开发/演示模式：登录页显示「演示账号」；**正式部署必须为 0** |
@@ -202,8 +216,6 @@ web/
 | `ASR_PROVIDER` | `auto` | `auto / local / openai / off` |
 | `ASR_BASE_URL` / `ASR_API_KEY` / `ASR_MODEL` | 空 | 云转写 |
 | `WHISPER_BIN` / `WHISPER_MODEL` / `WHISPER_FW_DIR` | 见 `setup-voice.sh` | 本地转写 |
-| `OUTBOX_CHANNEL` | `console` | `console`（只记录）/ `webhook` |
-| `OUTBOX_WEBHOOK` / `OUTBOX_WEBHOOK_TOKEN` | 空 | 短信/服务号中转 |
 | `JB_LOG` | 按是否 TTY | `json / text / off` |
 | `TLS_CERT` / `TLS_KEY` | 空 | 局域网联调：两个都填才启用 HTTPS（手机录音必须）。正式部署交给 nginx/caddy |
 
@@ -364,7 +376,7 @@ docker run -d --name jieban -p 8430:8430 \
 
 ```bash
 make test    # 领域、时钟、多住民、通知、发件箱、身份、名册、架构约束
-make e2e     # 64 项端到端：初始化 → 名册 → 交班 → 家属 → 设备 → 替班 → 越权
+make e2e     # 74 项端到端：初始化 → 名册 → 交班 → 家属 → 设备 → 替班 → 越权
 make check   # test + e2e + JS 语法检查
 ```
 
@@ -386,6 +398,9 @@ make check   # test + e2e + JS 语法检查
 7. **外部通道只到 webhook**。短信/服务号的签名、模板、幂等去重要由中转端完成。
 8. **没有压力测试**。并发假设是「一层楼十几台设备」，没有量化验证。
 9. **APK 仍是 debug 签名**。上架需要 release keystore、隐私政策、APP 备案。
+   服务器地址是编译期预置的（`android/src/com/jieban/family/Config.java`），换部署地址要重打一次包，
+   或者让家属扫一次新的邀请二维码覆盖它。另外**后台推送暂未启用**：常驻连接要换设备会话，
+   而 `POST /api/session` 在「凭证不再走 URL」那轮已经删了，现在开着只会让家属白授权一次通知权限。
 10. **停用的员工 / 床位 / 设备没有「恢复」入口**。床位停用后床位号仍被占用，
     要复用只能新建；这是为了不让历史交接单对上一个改过含义的床位号。
 11. **转出老人的档案保留在库里，但界面不提供历史档案查询**。导出与归档是下一步。

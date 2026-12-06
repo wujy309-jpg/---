@@ -172,6 +172,34 @@ export function mount(root) {
     }).join("");
   }
 
+  /* 「我看到了」：家属点过之后，护理端和院长端都能看到这条回执。
+     没点过之前，这里只说清楚「今天有几条要看」，不催、不拦。 */
+  function receiptHtml() {
+    const r = view.receipt || {};
+    const current = Number(r.currentItems || 0);
+    if (!current) return "";
+    const done = Boolean(r.confirmedAt);
+    const pending = Number(r.pendingItems || 0);
+    if (done && pending <= 0) {
+      return (
+        '<section class="f-card f-receipt">' +
+          '<div class="f-card-t">已确认看过</div>' +
+          '<p class="f-line">' + esc(fmtTime(r.confirmedAt) || "") +
+            " 已经确认看过这张交接单（" + esc(String(r.confirmedItems || 0)) + " 条）。</p>" +
+        "</section>"
+      );
+    }
+    return (
+      '<section class="f-card f-receipt">' +
+        '<div class="f-card-t">' + (done ? "有新的内容" : "今天的交接") + "</div>" +
+        '<p class="f-line">' + (done
+          ? "你上次看过之后又多了 " + esc(String(pending)) + " 条。"
+          : "这一张单上有 " + esc(String(current)) + " 条要你看。") + "</p>" +
+        '<button class="f-btn" type="button" data-f="confirm">我看到了</button>' +
+      "</section>"
+    );
+  }
+
   function staffHtml() {
     const staff = view.staff || {};
     const name = String(staff.name || "").trim();
@@ -250,6 +278,7 @@ export function mount(root) {
           timelineHtml() +
           visitHtml() +
           readbackHtml() +
+          receiptHtml() +
           pendingHtml() +
           staffHtml() +
           '<p class="f-foot">这里只写观察到什么、已经做了什么；不显示用药明细，也不做医疗判断。</p>' +
@@ -345,6 +374,9 @@ export function mount(root) {
     } else if (what === "pending") {
       ev.preventDefault();
       resolvePending(hit);
+    } else if (what === "confirm") {
+      ev.preventDefault();
+      act("family.confirm");
     } else if (what === "retry") {
       ev.preventDefault();
       refresh();

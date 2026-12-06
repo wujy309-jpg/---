@@ -392,10 +392,55 @@ def main():
         check("演示账号接口默认关闭", status == 404, status)
         status, data, _ = admin.get("/nurse", raw=True)
         check("护士页由同一个前端壳接管", status == 200 and 'id="app"' in data)
+        status, data, _ = anon.get("/join?code=abcdef1234", raw=True)
+        check("家属邀请链接能直接打开（App 深链与浏览器共用这一个地址）",
+              status == 200 and 'id="app"' in data, status)
         status, data, _ = admin.get("/api/admin/roster")
         check("管理员能改名册", status == 200)
         audit = [row["action"] for row in data["roster"].get("audit", [])]
         check("管理操作有审计", "bed.create" in audit and "resident.create" in audit, audit[:5])
+
+        print("批量导入")
+        roster_text = "11 周玉梅 女 76 轻度认知障碍\n12 孙尽忠 男 84 髋关节术后\n"
+        status, data, _ = admin.post("/api/admin/import",
+                                     {"op": "residents", "text": roster_text}, csrf=admin.csrf)
+        report = (data or {}).get("report") or {}
+        check("粘贴导入建好床和档案",
+              status == 200 and report.get("bedsCreated") == 2 and report.get("residentsCreated") == 2,
+              (status, report))
+        status, data, _ = admin.get("/api/admin/roster")
+        imported = {b["code"]: b.get("resident_name") for b in data["roster"]["beds"]}
+        check("导入的两位挂在自己的床上",
+              imported.get(11) == "周玉梅" and imported.get(12) == "孙尽忠", imported)
+
+        status, data, _ = admin.post("/api/admin/import",
+                                     {"op": "residents", "text": roster_text}, csrf=admin.csrf)
+        report = (data or {}).get("report") or {}
+        check("同一份名单导两遍不会重复建",
+              status == 200 and report.get("residentsCreated") == 0 and len(report.get("skipped") or []) == 2,
+              report)
+
+        status, data, _ = admin.post("/api/admin/import",
+                                     {"op": "residents", "text": "11 陈桂兰 女 81\n"},
+                                     csrf=admin.csrf)
+        report = (data or {}).get("report") or {}
+        check("别人住着的床不会被覆盖",
+              report.get("residentsCreated") == 0 and len(report.get("errors") or []) == 1, report)
+
+        status, data, _ = admin.post("/api/admin/import",
+                                     {"op": "residents", "text": "张三 男 86\n13\n13 赵秀芝 女 88\n" + roster_text},
+                                     csrf=admin.csrf)
+        report = (data or {}).get("report") or {}
+        check("坏行只报错、不影响其他行",
+              len(report.get("errors") or []) == 2 and report.get("read") >= 2, report)
+
+        status, data, _ = admin.get("/api/admin/roster")
+        audit = [row["action"] for row in data["roster"].get("audit", [])]
+        check("批量导入留审计", "roster.import" in audit, audit[:6])
+        status, data, _ = admin.post("/api/admin/import", {"op": "residents", "text": ""},
+                                     csrf=admin.csrf)
+        check("空名单不报错也不建东西",
+              status == 200 and ((data or {}).get("report") or {}).get("read") == 0, data)
 
         print()
         if FAILS:

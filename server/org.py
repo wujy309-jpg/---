@@ -101,7 +101,11 @@ CREATE TABLE IF NOT EXISTS family_links (
   invite_expires_at TEXT,
   joined_at         TEXT,
   active            INTEGER DEFAULT 1,
-  created_at        TEXT NOT NULL
+  created_at        TEXT NOT NULL,
+  viewed_at         TEXT,
+  viewed_items      INTEGER DEFAULT 0,
+  confirmed_at      TEXT,
+  confirmed_items   INTEGER DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS kiosks (
   id              INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -191,6 +195,14 @@ def _migrate(conn):
                 conn.execute("ALTER TABLE %s ADD COLUMN %s %s" % (table, name, ddl))
 
     add("staff", (("staff_no", "TEXT"),))
+    # 家属回执：她什么时候看过、看到几条、确认过几条。
+    # 院长端要能回答「这条通知她到底看了没有」。
+    add("family_links", (
+        ("viewed_at", "TEXT"),
+        ("viewed_items", "INTEGER DEFAULT 0"),
+        ("confirmed_at", "TEXT"),
+        ("confirmed_items", "INTEGER DEFAULT 0"),
+    ))
 
 
 def init():
@@ -687,6 +699,117 @@ def discharge_resident(org_id, resident_id, actor):
     return resident(org_id, resident_id)
 
 
+# ─────────────────────────── 批量导入 ───────────────────────────
+# 一家 30 床的院，如果只能一次录一位，院长要开 60 次弹窗才能开始交班。
+# 这条路让他把 Excel 里已经有的名单直接粘进来：一行一位老人。
+_SPLIT = re.compile(r"[\s,，、;；\t]+")
+_SEX = {"男": "男", "女": "女", "男性": "男", "女性": "女", "m": "男", "f": "女"}
+_BED_PREFIX = re.compile(r"^#?(\d{1,3})\s*(?:床|号床|号)?$")
+
+
+def parse_import(text):
+    """把粘贴的文本拆成老人行。
+
+        3 王秀兰 女 86 高血压
+        3床 王秀兰
+        7, 孙尽忠, 男, 84, 髋关节术后
+
+    第一列是床位号，第二列是姓名，后面依次认：性别、年龄、剩下都算标签。
+    空行与 `#` / `//` 开头的行跳过；坏行不中断，进 errors 原样报回。
+
+    返回 (rows, errors)：rows 是 dict 列表，errors 是 {line, text, reason}。
+    """
+    rows, errors, seen = [], [], {}
+    for number, raw in enumerate((text or "").splitlines(), start=1):
+        line = raw.strip()
+        if not line or line.startswith("#") or line.startswith("//"):
+            continue
+        parts = [p for p in _SPLIT.split(line) if p]
+        got = _BED_PREFIX.match(parts[0]) if parts else None
+        if not got:
+            errors.append({"line": number, "text": line, "reason": "第一列要是床位号，比如「3 王秀兰」"})
+            continue
+        code = int(got.group(1))
+        if not 1 <= code <= 999:
+            errors.append({"line": number, "text": line, "reason": "床位号要在 1–999 之间"})
+            continue
+        if code in seen:
+            errors.append({"line": number, "text": line,
+                           "reason": "和第 %d 行是同一张床" % seen[code]})
+            continue
+        if len(parts) < 2:
+            errors.append({"line": number, "text": line, "reason": "缺老人姓名"})
+            continue
+        name = parts[1][:30]
+        gender, age, tag_parts = "", None, []
+        for token in parts[2:]:
+            if not gender and token.lower() in _SEX:
+                gender = _SEX[token.lower()]
+            elif age is None and token.isdigit():
+                age = int(token)
+            else:
+                tag_parts.append(token)
+        if age is not None and not 40 <= age <= 120:
+            errors.append({"line": number, "text": line, "reason": "年龄要在 40–120 之间"})
+            continue
+        seen[code] = number
+        rows.append({"line": number, "code": code, "name": name, "gender": gender,
+                     "age": age, "tag": " ".join(tag_parts)[:30]})
+    return rows, errors
+
+
+def import_residents(org_id, text, floor_id=None, team_id=None, actor="系统"):
+    """批量建床 + 建档案。重复导入是安全的：同名同床跳过，别人占着的那张床报错不动。
+
+    新床没有指定楼层/班组就先留空（院长事后可以在名册里改）。
+    """
+    rows, errors = parse_import(text)
+    floor_ids = {f["id"] for f in floors(org_id)}
+    team_ids = {t["id"] for t in teams(org_id)}
+    floor_id = floor_id if floor_id in floor_ids else None
+    team_id = team_id if team_id in team_ids else None
+
+    existing = {b["code"]: b for b in beds(org_id, active_only=False)}
+    occupied = {b["code"]: (b["resident_id"], b["resident_name"])
+                for b in beds(org_id) if b.get("resident_id")}
+    beds_created, residents_created, skipped = 0, 0, []
+
+    for row in rows:
+        code = row["code"]
+        try:
+            if code in occupied:
+                resident_id, resident_name = occupied[code]
+                if resident_name == row["name"]:
+                    skipped.append({"line": row["line"], "text": row["name"],
+                                    "reason": "%d 床已经是 %s，跳过" % (code, resident_name)})
+                else:
+                    errors.append({"line": row["line"], "text": row["name"],
+                                   "reason": "%d 床住的是 %s，这一行没有导入" % (code, resident_name)})
+                continue
+            bed = existing.get(code)
+            if bed is not None and not bed.get("active", 1):
+                errors.append({"line": row["line"], "text": row["name"],
+                               "reason": "%d 床已经停用，先在名册里换一个床位号" % code})
+                continue
+            if bed is None:
+                bed_id = create_bed(org_id, code, "", floor_id, team_id, actor)
+                bed = _bed(org_id, bed_id)
+                existing[code] = bed
+                beds_created += 1
+            create_resident(org_id, {"name": row["name"], "gender": row["gender"],
+                                     "age": row["age"], "tag": row["tag"],
+                                     "bed_id": bed["id"]}, actor)
+            residents_created += 1
+        except ValueError as exc:
+            errors.append({"line": row["line"], "text": row["name"], "reason": str(exc)})
+
+    if beds_created or residents_created:
+        record(actor, "roster.import", "批量导入",
+               "新增 %d 张床、%d 位老人" % (beds_created, residents_created))
+    return {"read": len(rows), "bedsCreated": beds_created, "residentsCreated": residents_created,
+            "skipped": skipped, "errors": errors}
+
+
 # ─────────────────────────── 家属绑定 ───────────────────────────
 def family_links(org_id, resident_id=None):
     sql = ("SELECT fl.*, r.name AS resident_name, b.code AS bed_code FROM family_links fl "
@@ -746,6 +869,24 @@ def mark_family_joined(link_id):
         with _Tx() as conn:
             conn.execute("UPDATE family_links SET joined_at=?, invite_code=NULL WHERE id=?",
                          (_now(), link_id))
+
+
+def mark_family_viewed(link_id, items, at=None):
+    """家属打开了页面：记下时间与她这次看到的条数（不覆盖「已确认」）。"""
+    with _LOCK:
+        with _Tx() as conn:
+            conn.execute("UPDATE family_links SET viewed_at=?, viewed_items=? WHERE id=?",
+                         (at or _now(), int(items or 0), link_id))
+
+
+def mark_family_confirmed(link_id, items, at=None):
+    """家属点「我看到了」：记确认时间与条数。查看也顺带算一次。"""
+    stamp = at or _now()
+    with _LOCK:
+        with _Tx() as conn:
+            conn.execute("UPDATE family_links SET confirmed_at=?, confirmed_items=?, "
+                         "viewed_at=COALESCE(viewed_at, ?), viewed_items=MAX(COALESCE(viewed_items,0), ?) "
+                         "WHERE id=?", (stamp, int(items or 0), stamp, int(items or 0), link_id))
 
 
 def revoke_family(org_id, link_id, actor):
