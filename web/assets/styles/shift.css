@@ -205,6 +205,16 @@
 
 .shift-person span { font-size: 12.5px; color: var(--muted); }
 
+/* 替班用橙色标出来：这一班是替的，不是本班的人，别点错 */
+.shift-person.shift-relief {
+  background: var(--clay);
+  border-color: var(--clay);
+  color: #fff;
+}
+.shift-person.shift-relief:hover { background: var(--clay-deep); border-color: var(--clay-deep); }
+.shift-person.shift-relief b { color: #fff; }
+.shift-person.shift-relief span { color: rgba(255, 255, 255, .82); }
+
 .shift-empty {
   font-size: 13px;
   line-height: 1.6;
