@@ -1540,7 +1540,7 @@
 .n-side { padding: 0 0 18px; }
 .n-side-h { padding: 8px 14px 6px; }
 .n-block { border-bottom: 1px solid var(--line); }
-.n-side-cal { padding: 2px 10px 12px; }
+.n-side-cal { padding: 2px 12px 12px; overflow: hidden; }
 .n-side-item {
   min-height: 64px;
   padding: 13px 14px;
@@ -1577,13 +1577,20 @@
     gap: 12px;
   }
   .n-shell { flex: 1 1 auto; min-height: 0; align-items: stretch; }
-  .n-side { position: relative; top: auto; height: 100%; max-height: none; }
+  .n-side {
+    position: relative; top: auto;
+    height: 100%; max-height: none;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    overflow: auto;
+  }
   .n-main {
     display: flex;
     flex-direction: column;
     min-height: 0;
     overflow: hidden;
-    padding: 0;
+    /* 和左栏之间留一条空隙，别让红条直接贴上去 */
+    padding: 0 0 0 18px;
   }
   .n-pane-home { flex: 1 1 auto; height: auto; min-height: 0; }
   .n-pane-roster, .n-pane-day { flex: 1 1 auto; min-height: 0; overflow: auto; }
@@ -1613,6 +1620,7 @@
   .n-main > .n-alert { margin: 12px 20px 0; }
 }
 @media (min-width: 821px) and (max-height: 820px) {
+  .n-main { padding-left: 14px; }
   .n-main > .n-alert { margin: 8px 16px 0; }
 }
 
