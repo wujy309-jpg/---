@@ -255,7 +255,17 @@ def activate(bed):
         s["slots"]["bed"] = resident_label(bed)
     STATE["activeBed"] = s["bedKey"]
     STATE["nurse"] = s
-    STATE["handover"] = STATE["handovers"].get(s["bedKey"])
+    h = STATE["handovers"].get(s["bedKey"])
+    if s.get("sheet") and not _is_today(h):
+        # 这一位手上那张单是昨天的。新的一天从「重新交班」开始——否则今天说的话
+        # 会续写进旧单：时间戳停在昨天，院长端又按今天筛，两个端从此对不上。
+        fresh = _blank_session(bed)
+        fresh["by"], fresh["byId"] = s.get("by"), s.get("byId")
+        STATE["sessions"][s["bedKey"]] = fresh
+        s = fresh
+        STATE["nurse"] = s
+    # 旧单不挂到「当前这张」上：不然今天的编辑会写进两天前那张单
+    STATE["handover"] = h if _is_today(h) else None
     return s
 
 
@@ -269,8 +279,45 @@ def active_bed():
     return bed_num((s.get("slots") or {}).get("bed"))
 
 
+def _sheet_day(rec):
+    """这张单算哪一天：生成时记的班次日优先，老数据退回 atISO 反推。"""
+    key = rec.get("dateKey")
+    if key:
+        return str(key)[:10]
+    dt = clock.parse(rec.get("atISO"))
+    return clock.shift_of(dt)["startsAt"][:10] if dt else None
+
+
+def _is_today(rec):
+    """这条记录是不是「今天这个班次日」的。看班次，不看钟点。"""
+    return bool(rec) and _sheet_day(rec) == day_key()
+
+
+def today_handovers():
+    return {k: h for k, h in STATE["handovers"].items() if _is_today(h)}
+
+
+def today_confirmed():
+    conf = STATE.get("confirmed") or {}
+    return conf if _is_today(conf) else {}
+
+
 def handover_for(bed):
-    return STATE["handovers"].get(_bed_key(bed))
+    h = STATE["handovers"].get(_bed_key(bed))
+    return h if _is_today(h) else None
+
+
+# ── 今天这一班的范围 ────────────────────────────────────────────
+# handovers 按床位做 key，跨天不会自动换单。以前没人拦：今天说的话会追加到
+# 两天前那张单上（atISO 也停在两天前），而院长端只按今天筛，于是院长端说 5 条、
+# 护理端说 6 条，一张单两个数。旧单不删，只是不再算进今天——今天第一次开口，
+# 床位上的旧单会被新单顶掉，归档留给 archive。
+#
+# 「今天」一律按班次日算，不按挂钟日：01:30 交出来的单属于前一天夜班（这是
+# clock.shift_of 的规矩，也是 day_key() 的口径）。按挂钟日算会出现两种错：
+# 夜里 0 点一过，前一晚交的单突然「不是今天的」从看板消失；往期里正在长的那
+# 一份反倒被当成旧口径藏起来。所以这里只认 `dateKey`（生成时记下的班次日），
+# 老数据没有这个字段时用 atISO 反推。
 
 
 def pending_beds():
@@ -279,7 +326,7 @@ def pending_beds():
     active = STATE.get("activeBed")
     for bed in [r["bed"] for r in residents()]:
         key = str(bed)
-        if key in STATE["handovers"]:
+        if _is_today(STATE["handovers"].get(key)):
             continue
         session = STATE["sessions"].get(key)
         # 正在交的这位不算「待交」——他就在你面前
@@ -303,6 +350,7 @@ def _rebind():
         s.setdefault("by", None)
         s.setdefault("byId", None)
     STATE.setdefault("handovers", {})
+    # 迁移要看全部单子：旧单也要补 byId，不然它下台（换个日期）时字段缺一半
     for h in STATE["handovers"].values():
         h.setdefault("byId", None)
     if isinstance(STATE.get("confirmed"), dict):

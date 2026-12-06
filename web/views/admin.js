@@ -333,7 +333,6 @@ function banners() {
 function panelHtml() {
   switch (tab) {
     case "archive": return archivePanel();
-    case "archive": return archivePanel();
     case "org": return rosterPanel();
     case "residents": return residentsPanel();
     case "staff": return staffPanel();

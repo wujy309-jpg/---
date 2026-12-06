@@ -48,6 +48,63 @@ class AdminViewTest(unittest.TestCase):
         return state.view_for("admin", "院长")
 
     # ── 1. 覆盖三段相加必须等于在院人数 ──
+    def test_coverage_marks_whether_a_sheet_exists(self):
+        """没交班时 started=False：那几位不算「没提到」，只是还没开始。"""
+        c = self.admin()["coverage"]
+        self.assertFalse(c["started"])
+        self.assertEqual(c["total"], len(fixture.ROSTER))
+        self.one_shift()
+        self.assertTrue(self.admin()["coverage"]["started"])
+
+    def test_yesterdays_sheet_is_not_todays(self):
+        """跨天不换单：昨天那张不能算进今天，今天第一次开口要开新单。
+
+        以前 handovers 只按床位做 key，今天说的话会追回到两天前那张单上，
+        时间戳也停在两天前；院长端按今天筛，于是院长端 5 条、护理端 6 条。
+        """
+        import datetime
+        from domain import clock
+        self.one_shift()
+        bed = sorted(state.STATE["handovers"])[0]
+        old = clock.now() - datetime.timedelta(days=2)
+        state.STATE["handovers"][bed]["atISO"] = old.isoformat(timespec="seconds")
+        state.STATE["handovers"][bed]["at"] = old.strftime("%H:%M")
+        # 班次日一起往回拨：老单本来就没有 dateKey，这里模拟「两天前生成的那张」
+        state.STATE["handovers"][bed]["dateKey"] = old.date().isoformat()
+
+        a = self.admin()
+        self.assertEqual(len(a["handovers"]), 0, "昨天那张不能算进今天的看板")
+        self.assertEqual(a["stats"]["count"], 0)
+        self.assertFalse(a["coverage"]["started"])
+
+        # 换天后重新交这一位：两张单必须不是同一个对象，时间戳要跟着今天走
+        self.say("%d 床今天说腿疼，扶了一把" % int(bed))
+        self.say("今晚盯着别让他下床")
+        self.say("都正常")
+        h = state.STATE["handovers"][bed]
+        self.assertNotEqual(h["atISO"], old.isoformat(timespec="seconds"), "不能原地改写旧单")
+        self.assertTrue(state.today_handovers(), "今天应当有一张新单")
+
+    def test_sheet_after_midnight_belongs_to_last_nights_shift(self):
+        """01:30 交出来的单属于前一天夜班，零点一过不能从看板上消失。
+
+        以前「今天」按挂钟日算（atISO[:10]），夜里一过 0 点，前一晚交的单突然
+        不是今天的：看板数字掉回 0，往期里正在长的那一份也被当成旧口径藏掉。
+        README 写的是「凌晨 01:30 属于前一天的夜班」，day_key() 也是这么算的。
+        """
+        # 把「现在」钉在凌晨 01:30（clock_dt 先读 STATE["clock"]，不碰系统时钟）
+        state.STATE["clock"] = "2026-12-06T01:30:00+08:00"
+        self.assertEqual(state.day_key(), "2026-12-05", "凌晨属于前一天的班次日")
+
+        # 前一晚 23:40 交的单：按班次属于 12-05，仍然是「今天」的账
+        self.assertTrue(state._is_today({"atISO": "2026-12-05T23:40:00+08:00"}),
+                        "夜班跨零点后，前一晚那张单不能消失")
+        # 12-04 那张就不是今天的了
+        self.assertFalse(state._is_today({"atISO": "2026-12-04T23:40:00+08:00"}))
+        # 显式带班次日时以它为准（生成时记下来的那个日期）
+        self.assertTrue(state._is_today({"dateKey": "2026-12-05"}))
+        self.assertFalse(state._is_today({"dateKey": "2026-12-04"}))
+
     def test_coverage_adds_up_to_headcount(self):
         self.one_shift()
         c = self.admin()["coverage"]
@@ -152,7 +209,37 @@ class AdminViewTest(unittest.TestCase):
         self.assertEqual(snap["coverage"]["total"], len(fixture.ROSTER))
         self.assertTrue(snap["confirm"]["by"])
 
+    def test_stale_todays_snapshot_is_not_shown(self):
+        """旧口径写下的「今天」不能拿来跟看板打架。
+
+        跨天换单修好之前写的那一份，里面装着两天前那张单；修好之后看板 0 张、
+        往期说 5 项。这种快照不展示（也不删，下一个动作会按新口径重写它），
+        而不属于今天的存档一概不动——历史是冻结的。
+        """
+        import datetime
+        from domain import clock
+        self.one_shift()
+        # 「今天」按班次日算（day_key），不是挂钟日：凌晨 0–7 点两者差一天。
+        today = state.day_key()
+        old = (clock.now() - datetime.timedelta(days=2)).date().isoformat()
+
+        # 手工造一份「旧口径的今天」：今天的 key，里头却是两天前的单
+        stale = dict(self.admin()["archive"][0])
+        stale["handovers"] = [dict(stale["handovers"][0], atISO=old + "T08:56:00+08:00",
+                                   dateKey=old)]
+        state.STATE["archive"] = {today: stale, old: dict(stale, dateKey=old)}
+
+        days = [d["dateKey"] for d in self.admin()["archive"]]
+        self.assertNotIn(today, days, "旧口径的今天不该出现在往期里")
+        self.assertIn(old, days, "过去的那一天照旧冻结展示")
+
+        # 再动一下就按新口径重写今天这一份
+        self.say("四床今天多喝了点水")
+        days = [d["dateKey"] for d in self.admin()["archive"]]
+        self.assertIn(today, days, "重写之后今天这一份要回来")
+
     # ── 7. 「交接项」只数今天说的，长期事实单列 ──
+
     def test_item_count_excludes_long_term_facts(self):
         """4 项里混着 1 条「她叫王老师」——那是档案里带的，不是今天交的班。"""
         self.one_shift()

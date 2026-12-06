@@ -19,7 +19,7 @@ from . import engine
 from . import memory
 from . import agent
 
-from .core import STATE, _beds_in, _discussed_beds, _it, _sheet_count, activate, active_bed, add_audit, add_event, bed_num, cur, handover_for, item_text, notify, pending_beds, person, resident_label, resident_name, residents, session_for, shift_info, stamp, stamp_iso, visit_of
+from .core import STATE, _beds_in, _discussed_beds, _it, _sheet_count, activate, active_bed, add_audit, add_event, bed_num, cur, handover_for, item_text, notify, pending_beds, person, resident_label, resident_name, residents, session_for, shift_info, stamp, stamp_iso, visit_of, _is_today, today_confirmed, today_handovers
 
 
 
@@ -387,7 +387,7 @@ def build_handover():
     items5 = [{"t": f["text"], "k": "fact", "src": f["src"]}
               for f in STATE["facts"] if f["bed"] == bed and f["text"]]
     untouched = [r for r in residents()
-                 if str(r["bed"]) not in STATE["handovers"] and str(r["bed"]) not in STATE["sessions"]]
+                 if not _is_today(STATE["handovers"].get(str(r["bed"]))) and str(r["bed"]) not in STATE["sessions"]]
 
     _shift = shift_info()
     h = {
@@ -395,6 +395,8 @@ def build_handover():
         # 这张单属于哪个班次，生成时记下来。晚上再看，它也不会改口说自己是夜班的单。
         "shift": {"name": _shift["name"], "handoverTo": _shift["handoverTo"], "date": _shift["date"]},
         "bedLabel": (resident_label(bed) if bed else "未指定床位"),
+        # 这张单算哪一天：班次开始那天。凌晨交的单也算前一天的，跟 day_key() 一个口径。
+        "dateKey": _shift["startsAt"][:10],
         "items3": items3, "done3": sl.get("done") or "—",
         "todoMissing": n["skipped"] or not todo,
         "items5": items5, "ok": len(untouched), "okNames": [r["bed"] for r in untouched],
@@ -405,7 +407,7 @@ def build_handover():
     STATE["handover"] = h
     add_event("交接单生成", "%s %s → %s · %s · 本班已交 %d/%d 位"
               % (_shift["date"], _shift["name"], _shift["handoverTo"],
-                 h["bedLabel"], len(STATE["handovers"]), len(residents())), bed=bed)
+                 h["bedLabel"], len(today_handovers()), len(residents())), bed=bed)
     if untouched:
         add_event("无异常确认", "其余 %d 位本轮未报异常 · 护理员 %s 确认（各人仍要单独交班）"
                   % (len(untouched), stamp()), "证据", bed=None)
@@ -418,9 +420,9 @@ def build_handover():
 
 
 def handover_count():
-    """整班交接项总数：所有已生成的交接单加起来（口述条目 + 长期事实）。"""
+    """整班交接项总数：今天这些交接单加起来（口述条目 + 长期事实）。"""
     return sum(len(h.get("items3") or []) + len(h.get("items5") or [])
-               for h in STATE["handovers"].values())
+               for h in today_handovers().values())
 
 
 def oral_count():
@@ -431,12 +433,12 @@ def oral_count():
     而且和「今日交接了什么」对不上。所以院长端说「交接项」时只数口述，
     事实单独报。
     """
-    return sum(len(h.get("items3") or []) for h in STATE["handovers"].values())
+    return sum(len(h.get("items3") or []) for h in today_handovers().values())
 
 
 def fact_count():
     """挂在交接单上的长期事实条数（档案带下来的，不是今天说的）。"""
-    return sum(len(h.get("items5") or []) for h in STATE["handovers"].values())
+    return sum(len(h.get("items5") or []) for h in today_handovers().values())
 
 
 def confirm_shift(who):
@@ -445,21 +447,21 @@ def confirm_shift(who):
     工号和姓名一起记：确认回执上写「李秀莲 HL-0731」，两个李秀莲才不会
     混成一个人。
     """
-    if STATE["confirmed"]:
+    if today_confirmed():
         return
-    if not STATE["handovers"]:
+    if not today_handovers():
         raise ValueError("还没有交接单，不能确认")
     by_name, by_id = person(who)
-    beds = sorted(h.get("bed") for h in STATE["handovers"].values() if h.get("bed"))
+    beds = sorted(h.get("bed") for h in today_handovers().values() if h.get("bed"))
     # 每张单当时几条，按床记下来：确认之后「补进她看过的单里」和「又交了一位」
     # 是两件事，只有记到床才分得开。
     seen_by_bed = {str(h.get("bed")): _sheet_count(h)
-                   for h in STATE["handovers"].values() if h.get("bed") is not None}
+                   for h in today_handovers().values() if h.get("bed") is not None}
     STATE["confirmed"] = {"at": stamp(), "atISO": stamp_iso(), "by": by_name, "byId": by_id,
                           "seenItems": oral_count(), "seenBeds": beds,
                           "seenByBed": seen_by_bed}
     add_event("确认接班", "%s 已确认接班 · 交接单 %d 张 · %d 项（%s）"
-              % (by_name, len(STATE["handovers"]), handover_count(),
+              % (by_name, len(today_handovers()), handover_count(),
                  "、".join("%d 床" % b for b in beds)), "回执")
 
 

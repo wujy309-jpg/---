@@ -27,7 +27,8 @@ from . import agent
 
 from .core import (  # noqa: F401
     DAY, LOCK, PERIOD, STATE, WEEKDAY, _COND, _REV, _bed_key, _beds_in, _blank_session,
-    _discussed_beds, _it, _key, _migrate_shape, _rebind, _session_bed, _sheet_count, _visit_fid,
+    _discussed_beds, _is_today, _it, _key, _migrate_shape, _rebind, _session_bed, _sheet_count,
+    _sheet_day, _visit_fid, today_confirmed, today_handovers,
     activate, active_bed, add_audit, add_event, bed_num, boot, bump_rev, care_events, care_kind,
     changed_beds, clock_dt, contact_of, cur, current_rev, date_full, day_key, elder_state,
     ensure_visit_fact, fact, family_confirm, family_state, fresh, handover_for, handover_items,
@@ -49,6 +50,7 @@ from .bedside import (  # noqa: F401
 )
 from .views import (  # noqa: F401
     _admin_view, _confirm_block, _doers, _handovers_rows, _hbed, _hbed_raw, _shift_pair,
+    _stale_today_snapshot,
     _shift_rows, archive_day, archive_list, changed_rows, coverage, family_watch, profile_rows,
     profile_view, queue_rows, resident_rows, shift_block, view_for, visit_options,
 )
