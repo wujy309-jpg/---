@@ -1391,6 +1391,7 @@
   align-items: center;
   gap: 10px;
   width: 100%;
+  min-height: 46px;
   padding: 8px 10px;
   border: 0;
   background: none;

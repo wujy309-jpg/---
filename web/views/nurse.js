@@ -136,10 +136,10 @@ function shiftBar(view) {
   const areaLine = areaText(view && view.area);
   return '<section class="n-shift" aria-label="班次">' +
     '<div class="n-shift-main">' +
-      '<div class="n-si"><span class="n-k">班次</span><b>' + esc(dash(shift.name)) + " " +
+      '<div class="n-si"><b>' + esc(dash(shift.name)) + " " +
         esc(dash(shift.from)) + "–" + esc(dash(shift.to)) + "</b></div>" +
-      '<div class="n-si"><span class="n-k">日期</span><b>' + esc(dash(shift.date)) + "</b></div>" +
-      '<div class="n-si"><span class="n-k">交接给</span><b>' + esc(dash(shift.handoverTo)) + " " +
+      '<div class="n-si"><b>' + esc(dash(shift.date)) + "</b></div>" +
+      '<div class="n-si"><b>' + esc(dash(shift.handoverTo)) + " " +
         esc(dash(shift.handoverAt)) + "</b></div>" +
     "</div>" +
     '<div class="n-shift-side">' +
@@ -1249,13 +1249,9 @@ export function mount(root) {
         '<button type="button" class="n-side-fold" data-n-act="side-fold" title="收起侧栏" aria-label="收起侧栏">' +
           ICON.panel + "</button></div>" +
       '<div class="n-side-cal n-block' + (ui.cal.open ? " n-cal-open" : "") + '">' + calBlock(view, ui) + "</div>" +
-      sideItem({ tab: "roster", icon: ICON.people, title: "花名册",
-                 sub: people + " 位" + (q ? " · 搜「" + q + "」" : " · 搜床号或名字"), on: ui.tab === "roster" }) +
-      sideItem({ tab: "home", icon: ICON.home, title: "主界面",
-                 sub: who ? "记 " + who.name : "说一句，记下来", on: ui.tab === "home" }) +
-      sideItem({ tab: "handover", icon: ICON.sheet, title: "交接单",
-                 sub: asList(view.handovers).length ? "本班 " + asList(view.handovers).length + " 张" : "还没有生成",
-                 on: ui.tab === "handover" }) +
+      sideItem({ tab: "roster", icon: ICON.people, title: "花名册", on: ui.tab === "roster" }) +
+      sideItem({ tab: "home", icon: ICON.home, title: "主界面", on: ui.tab === "home" }) +
+      sideItem({ tab: "handover", icon: ICON.sheet, title: "交接单", on: ui.tab === "handover" }) +
     "</aside>";
   }
   function statRow(view) {
