@@ -1910,3 +1910,20 @@
 @media (prefers-reduced-motion: reduce) {
   .n-pane-in, .n-pane-back { animation: none; }
 }
+
+
+.n-pane-person .n-pane-h { padding: 0 20px; }
+@media (max-width: 820px) { .n-pane-person .n-pane-h { padding: 0 13px; } }
+
+/* 日期导航并到标题行右侧：与返回、姓名、病名同一条基线 */
+.n-person-h .n-pday {
+  margin-left: auto;
+  padding: 0;
+  gap: 6px;
+  flex-wrap: nowrap;
+}
+.n-person-h .n-pday-d { font-size: 15px; font-weight: 600; }
+.n-person-h .n-pday-b { width: 24px; height: 24px; }
+@media (max-width: 820px) {
+  .n-person-h .n-pday { margin-left: 0; width: 100%; justify-content: flex-start; padding-top: 2px; }
+}

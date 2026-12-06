@@ -1450,11 +1450,7 @@ function receiptStrip(view) {
     const day = p.date || todayIso();
     const isToday = day === todayIso();
     const meta = [row.tag, row.age ? row.age + " 岁" : "", row.room].filter(Boolean).join(" · ");
-    const head = '<div class="n-pane-h n-person-h">' +
-      '<button type="button" class="n-back" data-n-act="tab" data-n-tab="roster">‹ 花名册</button>' +
-      "<h2>" + num(p.bed) + " 床 · " + esc(dash(row.name)) + "</h2>" +
-      '<span class="n-sub">' + esc(meta) + "</span>" +
-      "</div>";
+    // 日期导航放在标题行右边：一行里「从哪来 / 是谁 / 哪天」看齐
     const nav = '<div class="n-pday">' +
       '<button type="button" class="n-pday-b" data-n-act="person-prev" aria-label="前一天">‹</button>' +
       '<b class="n-pday-d">' + esc(dayText(day)) + "</b>" +
@@ -1462,12 +1458,18 @@ function receiptStrip(view) {
         (isToday ? " disabled" : "") + ">›</button>" +
       (isToday ? "" : '<button type="button" class="n-link" data-n-act="person-today">回到今天</button>') +
       "</div>";
+    const head = '<div class="n-pane-h n-person-h">' +
+      '<button type="button" class="n-back" data-n-act="tab" data-n-tab="roster">‹ 花名册</button>' +
+      "<h2>" + num(p.bed) + " 床 · " + esc(dash(row.name)) + "</h2>" +
+      '<span class="n-sub">' + esc(meta) + "</span>" +
+      nav +
+      "</div>";
     if (p.loading) {
-      return '<div class="n-pane n-pane-person">' + head + nav +
+      return '<div class="n-pane n-pane-person">' + head +
         '<p class="n-empty">正在读这一天的记录…</p></div>';
     }
     if (p.error) {
-      return '<div class="n-pane n-pane-person">' + head + nav +
+      return '<div class="n-pane n-pane-person">' + head +
         '<p class="n-empty">' + esc(p.error) + "</p></div>";
     }
     const ai = data.ai || null;
@@ -1512,7 +1514,7 @@ function receiptStrip(view) {
           '><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 16V4.6M5.4 9.2 10 4.4l4.6 4.8" /></svg></button>' +
       "</form>" +
     "</div>";
-    return '<div class="n-pane n-pane-person">' + head + nav +
+    return '<div class="n-pane n-pane-person">' + head +
       '<div class="n-person-scroll">' + aiBox + recList + "</div>" + dock +
     "</div>";
   }
