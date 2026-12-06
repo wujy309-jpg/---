@@ -109,30 +109,6 @@ function noteKindLabel(kind) {
 
 function shiftBar(view) {
   const shift = (view && view.shift) || {};
-  const summary = (view && view.summary) || {};
-  const total = num(summary.total) || asList(view && view.residents).length;
-  const done = num(summary.done);
-  const remaining = num(summary.remaining);
-
-  const relief = view && view.role === "relief";
-  const reliefNeedsConfirm = !!(view && view.confirm && view.confirm.needed);
-  let state;
-  if (shift.confirmed) state = pill("已确认接班", "green");
-  else if (!total) state = pill("本班没有名册", "");
-  else if (relief) state = reliefNeedsConfirm ? pill("待我确认", "amber") : pill("等待交班", "");
-  else if (remaining > 0) state = pill("交接中 " + done + "/" + total, "clay");
-  else state = pill("本班已交完 · 待确认", "amber");
-
-  const seen = num((view && view.nurse && view.nurse.seenItems) || (view && view.confirm && view.confirm.seen));
-  // 名字给人看，工号给系统认人：同名的人靠工号才分得开。
-  const confirmedLine = shift.confirmed
-    ? "由 " + dash(shift.confirmedBy) + (shift.confirmedById ? " " + esc(shift.confirmedById) : "") +
-      " 在 " + dash(shift.confirmedAt) + " 确认" +
-      (seen ? " · 看到 " + seen + " 项" : "")
-    : (relief
-      ? "确认后记录谁、几点、看到几张单、几条"
-      : "接班确认由替班在替班端完成，交班的人不能代签");
-
   const areaLine = areaText(view && view.area);
   // 只讲「我这一班」：早班的人看早班的时间，夜班的人看夜班的时间。
   // 下一班几点来接班，是排班表和交接链的事，不该在这个条上抢位置。
@@ -143,13 +119,11 @@ function shiftBar(view) {
       '<div class="n-si"><b>' + esc(dash(shift.date)) + "</b></div>" +
     "</div>" +
     '<div class="n-shift-side">' +
-      '<span class="n-clock" title="服务端时间">' + esc(dash(view && view.clock)) + "</span>" +
-      state +
+      (areaLine
+        ? '<div class="n-area" title="今天的在岗范围"><span class="n-area-k">工作区</span>' +
+          '<span class="n-area-v">' + esc(areaLine) + "</span></div>"
+        : "") +
     "</div>" +
-    (areaLine
-      ? '<div class="n-area" title="今天的在岗范围"><span class="n-area-k">工作区</span>' +
-        '<span class="n-area-v">' + esc(areaLine) + "</span></div>"
-      : "") +
   "</section>";
 }
 

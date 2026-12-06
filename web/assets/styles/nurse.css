@@ -43,9 +43,12 @@
   margin-left: auto;
   display: flex;
   align-items: center;
+  justify-content: flex-end;
   gap: 8px;
   flex-wrap: wrap;
 }
+/* 工作区跟在右边：和班次同一行，手机放不下就自己换到下一行右对齐 */
+.n-shift-side .n-area { justify-content: flex-end; text-align: right; flex-wrap: wrap; }
 .n-clock {
   font-variant-numeric: tabular-nums;
   background: var(--card);
@@ -67,11 +70,10 @@
 
 /* 工作区：班次条里的第二行，说明今天在哪个范围上班 */
 .n-area {
-  flex-basis: 100%;
   display: flex;
   align-items: baseline;
   gap: 8px;
-  margin-top: 1px;
+  margin-top: 0;
   font-size: 12.5px;
   line-height: 1.55;
   color: var(--ink-2);
@@ -878,7 +880,7 @@
   .n-shift { padding: 8px 12px; gap: 4px 16px; }
   .n-shift-main { gap: 5px 18px; }
   .n-si b { font-size: 14px; }
-  .n-shift-side { margin-left: 0; width: 100%; justify-content: space-between; }
+  .n-shift-side { margin-left: 0; width: 100%; justify-content: flex-end; }
   .n-shift-note { font-size: 11.5px; }
   .n-alert {
     display: grid;
