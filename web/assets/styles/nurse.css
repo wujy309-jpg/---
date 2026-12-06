@@ -18,7 +18,8 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 6px 26px;
-  padding: 16px 22px 15px;
+  min-height: 72px;
+  padding: 14px 24px;
   background: var(--paper-2);
   border: 1px solid var(--line);
   border-bottom: 2px solid var(--clay);
@@ -33,7 +34,7 @@
   color: var(--muted);
 }
 .n-si b {
-  font-size: 15px;
+  font-size: 19px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   color: var(--ink);
@@ -877,9 +878,9 @@
 /* ── 手机：单手可点 ── */
 @media (max-width: 620px) {
   .n-view { padding: 10px 10px 32px; gap: 10px; }
-  .n-shift { padding: 12px 12px 11px; gap: 4px 16px; }
+  .n-shift { min-height: 60px; padding: 10px 12px; gap: 4px 16px; }
   .n-shift-main { gap: 5px 18px; }
-  .n-si b { font-size: 14px; }
+  .n-si b { font-size: 16.5px; }
   .n-shift-side { margin-left: 0; width: 100%; justify-content: flex-end; }
   .n-shift-note { font-size: 11.5px; }
   .n-alert {
@@ -922,8 +923,8 @@
 /* ── 1024×768 护士站平板：压紧纵向，让四格、花名册和输入都露出来 ── */
 @media (max-height: 830px) and (min-width: 981px) {
   .n-view { padding: 10px 14px 28px; gap: 10px; }
-  .n-shift { padding: 7px 14px 6px; }
-  .n-si b { font-size: 14px; }
+  .n-shift { min-height: 56px; padding: 8px 18px 7px; }
+  .n-si b { font-size: 16.5px; }
   .n-shift-note { font-size: 11.5px; }
   .n-slots { padding: 8px 12px 2px; gap: 7px 10px; }
   .n-slot-v { min-height: 54px; padding: 5px 10px; font-size: 15px; }
@@ -1686,7 +1687,7 @@
 /* 矮一点的桌面窗口（768 高的平板也是）把头部勒紧，别让输入栏把正文挤没了 */
 @media (min-width: 821px) and (max-height: 820px) {
   .n-view { gap: 10px; padding: 10px 14px 0; }
-  .n-shift { padding: 9px 14px; gap: 5px; }
+  .n-shift { min-height: 56px; padding: 8px 18px; gap: 5px; }
   .n-shift-note { display: none; }
   .n-alert { padding: 7px 12px; }
   .n-alert-sub { display: none; }
