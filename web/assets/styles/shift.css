@@ -199,21 +199,18 @@
   color: var(--ink);
 }
 
-.shift-person:hover { border-color: var(--ink); background: var(--card); }
-
-.shift-person b { font-size: 15px; }
-
-.shift-person span { font-size: 12.5px; color: var(--muted); }
-
-/* 替班用橙色标出来：这一班是替的，不是本班的人，别点错 */
-.shift-person.shift-relief {
+/* 名单上的人就是「下一位接班的人」：整块橙色，一眼看出这是可直接点的 */
+.shift-person {
   background: var(--clay);
   border-color: var(--clay);
   color: #fff;
 }
-.shift-person.shift-relief:hover { background: var(--clay-deep); border-color: var(--clay-deep); }
-.shift-person.shift-relief b { color: #fff; }
-.shift-person.shift-relief span { color: rgba(255, 255, 255, .82); }
+.shift-person:hover { background: var(--clay-deep); border-color: var(--clay-deep); }
+
+.shift-person b { font-size: 15px; color: #fff; }
+
+.shift-person span { font-size: 12.5px; color: rgba(255, 255, 255, .82); }
+
 
 .shift-empty {
   font-size: 13px;

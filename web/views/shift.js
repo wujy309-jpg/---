@@ -232,8 +232,7 @@ async function kiosk() {
   list.innerHTML = accounts
     .filter((a) => (a.role === "nurse" || a.role === "relief") && String(a.label || "").indexOf(me.name || "") < 0)
     .map((a) =>
-      '<button class="shift-person' + (a.role === "relief" ? " shift-relief" : "") +
-        '" type="button" data-u="' + esc(a.username) + '">' +
+      '<button class="shift-person" type="button" data-u="' + esc(a.username) + '">' +
         '<b>' + esc(a.label || a.username) + "</b>" +
         "<span>" + esc(a.title || "") + "</span>" +
       "</button>")
