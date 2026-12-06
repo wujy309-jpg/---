@@ -18,7 +18,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 6px 26px;
-  padding: 10px 18px 9px;
+  padding: 16px 22px 15px;
   background: var(--paper-2);
   border: 1px solid var(--line);
   border-bottom: 2px solid var(--clay);
@@ -877,7 +877,7 @@
 /* ── 手机：单手可点 ── */
 @media (max-width: 620px) {
   .n-view { padding: 10px 10px 32px; gap: 10px; }
-  .n-shift { padding: 8px 12px; gap: 4px 16px; }
+  .n-shift { padding: 12px 12px 11px; gap: 4px 16px; }
   .n-shift-main { gap: 5px 18px; }
   .n-si b { font-size: 14px; }
   .n-shift-side { margin-left: 0; width: 100%; justify-content: flex-end; }
