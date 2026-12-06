@@ -1,58 +1,30 @@
 /* 院长端：一页看板 + 名册维护。
    看板只回答一个问题——今天有什么没关掉；名册是全院唯一的事实来源。
-   所有写操作都走 /api/admin/*，成功后重新读名册和看板，再把结果画回页面。 */
+   所有写操作都走 /api/admin/*，成功后重新读名册和看板，再把结果画回页面。
+
+   这个文件是**协调者**：持有页面状态、发请求、拼六个 tab 的骨架、管弹层。
+   纯渲染的零件已经分家，缺什么直接从下面这几个模块 import：
+
+     admin/labels.js    标签词表（九防 / 条目 / 审计动作）与小格式化函数
+     admin/widgets.js   通用小部件：空状态、数字卡、按钮行、可复制代码块
+     admin/roster.js    名册三个 tab 的表格与表单字段
+     admin/archive.js   往期与审计的表格
+     admin/family.js    家属卡片与设备表
+     admin/board.js     看板上的交接单行、班次行
+
+   留在这里的是有状态的部分：mount / reloadAll / paint / 各 tab 骨架 / 写操作 / 弹层。
+   找东西先看下面的段落标题（挂载 → 骨架 → 各 tab → 交互 → 弹层）。 */
 import { get, post } from "../lib/api.js";
 import { esc, val } from "../lib/dom.js";
 import { confirmBox, modal, toast } from "../lib/ui.js";
 import { store } from "../lib/store.js";
+import { archiveTable, auditTable, outboxTable } from "./admin/archive.js";
+import { coveragePanel, sheetRow, shiftRow } from "./admin/board.js";
+import { famCard, kioskTable } from "./admin/family.js";
+import { TABS, bedLabel, byText, careTitle, clockText, missingRow, nextId, num, passwordOk, usernameOk, when } from "./admin/labels.js";
+import { areaField, bedTable, floorOptions, genderChoices, residentTable, selectField, staffTable, textField } from "./admin/roster.js";
+import { closedSection, confirmSub, copyText, countsStrip, detailBlock, emptyBox, errorCard, loadingCard, miniCell, numCard, openRow, oralSub, revisionsSection, urgentLine, withBtn } from "./admin/widgets.js";
 
-const TABS = [
-  { id: "board", label: "今日看板" },
-  { id: "archive", label: "往期" },
-  { id: "org", label: "名册" },
-  { id: "residents", label: "老人档案" },
-  { id: "staff", label: "员工" },
-  { id: "family", label: "家属与设备" },
-  { id: "audit", label: "审计" },
-];
-
-const ROLE_LABEL = { admin: "院长", nurse: "护理员", relief: "替班" };
-const ROLE_PILL = { admin: "clay", nurse: "blue", relief: "amber" };
-
-/* 未闭合事项的类别：和 state.open_risk() 的 kind 一一对应。 */
-const KIND_LABEL = { risk: "九防", med: "用药", call: "呼叫", pending: "待核实", task: "遗留" };
-const KIND_PILL = { risk: "red", med: "amber", call: "red", pending: "amber", task: "" };
-
-/* 交接单条目的类别：anomaly / todo / advice / miss / fact / note。 */
-const ITEM_LABEL = { anomaly: "观察", todo: "要跟", advice: "建议", miss: "缺一条", fact: "长期", note: "记录" };
-
-/* audit.action 是英文的「实体.动作」，页面显示中文，搜索和排查仍能对上审计表。 */
-const ACTION_LABEL = {
-  "org.create": "初始化机构",
-  "org.update": "修改机构资料",
-  "floor.create": "新增楼层",
-  "floor.delete": "删除楼层",
-  "team.create": "新增班组",
-  "team.delete": "删除班组",
-  "bed.create": "新增床位",
-  "bed.update": "修改床位",
-  "bed.delete": "停用床位",
-  "staff.create": "新增员工",
-  "staff.update": "修改员工",
-  "staff.delete": "停用员工",
-  "resident.create": "新增老人档案",
-  "resident.update": "修改老人档案",
-  "resident.discharge": "办理转出",
-  "family.invite": "生成家属邀请",
-  "family.reissue": "重新生成邀请",
-  "family.revoke": "解除家属绑定",
-  "kiosk.paircode": "生成配对码",
-  "kiosk.remove": "解除设备绑定",
-};
-
-const OUTBOX_LABEL = { queued: "待发", sent: "已送达", failed: "失败" };
-const CHANNEL_LABEL = { console: "仅记录，不发出", webhook: "Webhook 网关" };
-const OUTBOX_PILL = { queued: "amber", sent: "green", failed: "red" };
 
 let root = null;
 let alive = false;
@@ -478,26 +450,6 @@ function boardPanel() {
   );
 }
 
-/* 交接项卡的副标题：口述条目 + 长期事实分开说，别让「4 项」里混着档案里的话。 */
-function oralSub(st, sheetCount) {
-  const bits = [sheetCount + " 张交接单"];
-  const facts = num(st.facts, 0);
-  if (facts > 0) bits.push("另有 " + facts + " 条长期事实");
-  return bits.join(" · ");
-}
-
-/* 回执卡上只放短句：卡片只有 1/4 屏宽，长句会折三行。细节在弹层里说。 */
-function confirmSub(c, fallback) {
-  if (!c || !c.by) return fallback || "接班的人签字";
-  const who = [c.by, c.byId, c.at].filter(Boolean).join(" ");
-  const diff = num(c.addedAfter, 0);
-  const fresh = num(c.newBeds, 0);
-  const marks = [];
-  if (diff > 0) marks.push("补 " + diff + " 条");
-  else if (diff < 0) marks.push("删 " + (-diff) + " 条");
-  if (fresh > 0) marks.push("新交 " + fresh + " 位");
-  return marks.length ? who + " · " + marks.join(" · ") : who;
-}
 
 /* 回执：签字那一刻她看到了几张单、几条，现在账上是几条。
    差额只算她看过的那几张单；确认之后又交的下一位，另起一行说。 */
@@ -543,115 +495,19 @@ async function showReceipt() {
 
 /* 改过的条目：谁改的、改前是什么。以前只在审计里，院长看到的永远是改完的样子。
    没人改过时整块不出现。 */
-function revisionsSection(rows, title) {
-  const list = rows || [];
-  if (!list.length) return "";
-  return (
-    '<div class="a-sub-block">' +
-      "<h4>" + esc(title || "改过的条目") + '<span class="sub">' + list.length + " 处 · 改前是什么也在</span></h4>" +
-      '<div class="table-wrap"><table class="tbl a-dense">' +
-        "<thead><tr><th>时间</th><th>谁</th><th>改前</th><th>改后</th></tr></thead><tbody>" +
-        list.map((r) => (
-          "<tr>" +
-            '<td class="num">' + esc(when(r.at) || r.t || "—") + "</td>" +
-            "<td>" + byText(r.who, r.byId) + "</td>" +
-            "<td>" + esc(r.before || "—") + "</td>" +
-            "<td>" + esc(r.after || "—") + "</td>" +
-          "</tr>"
-        )).join("") +
-      "</tbody></table></div>" +
-    "</div>"
-  );
-}
 
-/* 紧急条：院长唯一需要「立刻」知道的三件事。没有就一行也不占。 */
-function urgentLine(u) {
-  const urgent = u || {};
-  const bits = [];
-  if (urgent.call) bits.push(urgent.call + " 个呼叫没人接");
-  if (urgent.med) bits.push(urgent.med + " 个用药问题没确认");
-  if (urgent.risk) bits.push(urgent.risk + " 件九防风险还没关");
-  if (!bits.length) return "";
-  return '<div class="a-urgent">⚠ ' + esc(bits.join(" · ")) +
-    "——都在下面「未闭合」里；关掉时必须写一句怎么处理的。</div>";
-}
 
 /* 这一班交全了吗：具名交接 / 只被一句「都正常」带过 / 一次都没提到。
    三种互斥、相加等于在院人数。没提到的那几位不替护理员保证正常。 */
-function coveragePanel(c) {
-  if (!c || !c.total) return "";
-  const pct = (n) => ((n / c.total) * 100).toFixed(1);
-  const beds = (list) => (list && list.length ? "（" + list.map((b) => b + " 床").join("、") + "）" : "");
-  const covered = c.total - c.unmentioned;
-  return (
-    '<section class="card pad a-block">' +
-      "<h3>这一班交全了吗<span class=\"sub\">" + covered + " / " + c.total + " 位有结论</span></h3>" +
-      '<div class="a-cov-bar" role="img" aria-label="交接覆盖分布">' +
-        (c.named ? '<i class="named" style="width:' + pct(c.named) + '%"></i>' : "") +
-        (c.blanket ? '<i class="blanket" style="width:' + pct(c.blanket) + '%"></i>' : "") +
-        (c.unmentioned ? '<i class="miss" style="width:' + pct(c.unmentioned) + '%"></i>' : "") +
-      "</div>" +
-      '<div class="a-cov-line">' +
-        '<span><i class="a-dot named"></i><b>' + c.named + "</b> 位具名交接" + esc(beds(c.namedBeds)) + "</span>" +
-        '<span><i class="a-dot blanket"></i><b>' + c.blanket + "</b> 位只被一句「都正常」带过" + esc(beds(c.blanketBeds)) + "</span>" +
-        (c.unmentioned
-          ? '<span class="bad"><i class="a-dot miss"></i><b>' + c.unmentioned + "</b> 位一次都没提到" + esc(beds(c.unmentionedBeds)) + "</span>"
-          : '<span class="ok"><i class="a-dot named"></i>每一位都有结论</span>') +
-        (c.gone ? '<span class="muted">另有 ' + c.gone + " 位已不在名册（有交接单）" + esc(beds(c.goneBeds)) + "</span>" : "") +
-      "</div>" +
-      '<p class="a-caliber">「都正常」是一句话，「有一张单」才是一次交接。' +
-        "没提到的那几位不替护理员保证正常。" +
-        (c.todoMissing ? "另有交接单缺「要你跟什么」，接班的人看不到这一条。" : "") +
-      "</p>" +
-    "</section>"
-  );
-}
 
 /* 已经关掉的事：院长要看的不是「关了」，是「怎么关的、谁关的」。
    没有被关过的事时整块不出现——空块只会把看板撑长。 */
-function closedSection(closed, title) {
-  const rows = closed || [];
-  if (!rows.length) return "";
-  return (
-    '<section class="card pad a-block">' +
-      "<h3>" + esc(title || "关掉的事") + '<span class="sub">' + rows.length + " 项 · 谁、怎么处理的都留着</span></h3>" +
-      '<div class="table-wrap"><table class="tbl a-dense">' +
-        "<thead><tr><th>事项</th><th>类别</th><th>怎么处理的</th><th>谁 · 什么时候</th></tr></thead><tbody>" +
-        rows.map((o) => (
-          "<tr>" +
-            "<td>" + esc(o.text || "") + "</td>" +
-            '<td class="muted">' + esc(KIND_LABEL[o.kind] || "遗留") + "</td>" +
-            "<td>" + esc(o.resolution || "—") + "</td>" +
-            "<td>" + byText(o.by, o.byId) + " " + esc(o.atLabel || when(o.at)) + "</td>" +
-          "</tr>"
-        )).join("") +
-      "</tbody></table></div>" +
-    "</section>"
-  );
-}
 
 /* 护理记录标题带上「最近 N 条 / 共 M 条」：卡片上的数字是总数，
    明细只有最近 60 条——不写清楚，就是「卡片 80、点开 60」。 */
-function careTitle(v) {
-  const total = num((v && v.careTotal) || 0, 0);
-  const shown = num((v && v.careShown) || 0, 0);
-  if (!total || shown >= total) return "护理记录记了什么";
-  return "护理记录记了什么（最近 " + shown + " 条，共 " + total + " 条）";
-}
 
 /* 数字背后的行。用原生 details：不点不占地方，点开就是那几位。
    data-dk 是它的稳定名字，整块重绘时按这个名字恢复展开状态。 */
-function detailBlock(title, empty, rows, dk) {
-  const list = rows || [];
-  return (
-    '<details class="a-detail" data-dk="' + esc(dk || title) + '">' +
-      "<summary>" + esc(title) + ' <span>' + list.length + "</span></summary>" +
-      (list.length
-        ? '<ul class="a-detail-list">' + list.map((r) => "<li>" + r + "</li>").join("") + "</ul>"
-        : '<div class="a-zero">' + esc(empty) + "</div>") +
-    "</details>"
-  );
-}
 
 /* 一次只开一个弹层：双击卡片 / 连点两下按钮不会叠出两个。 */
 async function guardModal(fn) {
@@ -664,45 +520,6 @@ async function guardModal(fn) {
   }
 }
 
-function numCard(value, label, sub, tone, small, act, more) {
-  const inner =
-    '<div class="a-num-v' + (small ? " a-text" : "") + '">' + esc(value) + "</div>" +
-    '<div class="a-num-l">' + esc(label) + (sub ? "<span>" + esc(sub) + "</span>" : "") + "</div>";
-  if (!act) return '<div class="a-num' + (tone ? " " + tone : "") + '">' + inner + "</div>";
-  // 能点的数字：卡片本身就是入口（在院→名册、交接项→明细、未闭合→列表、确认→回执）。
-  return (
-    '<button type="button" class="a-num a-num-btn' + (tone ? " " + tone : "") + '"' +
-      ' data-act="' + esc(act) + '">' +
-      inner +
-      '<span class="a-num-more">' + esc(more || "打开 ›") + "</span>" +
-    "</button>"
-  );
-}
-
-function miniCell(value, label, hint) {
-  return (
-    '<div class="a-mini-item" title="' + esc(hint) + '">' +
-      "<b>" + esc(value) + "</b><span>" + esc(label) + "</span>" +
-    "</div>"
-  );
-}
-
-function shiftRow(s, i) {
-  return (
-    '<button type="button" class="a-shift a-shift-btn" data-act="shift-members" data-i="' + num(i, 0) + '"' +
-      ' title="看这一班系统看见谁动过手">' +
-      '<span class="a-shift-l">' +
-        "<b>" + esc(s.name || "班次") + "</b>" +
-        "<span>" + [s.who, s.range].filter(Boolean).map(esc).join(" · ") + "</span>" +
-      "</span>" +
-      '<span class="a-shift-r">' +
-        pill(s.state || "—", shiftTone(s.state)) +
-        (s.at ? '<span class="a-shift-t">' + esc(s.at) + "</span>" : "") +
-        '<span class="a-shift-more">看这一班 ›</span>' +
-      "</span>" +
-    "</button>"
-  );
-}
 
 /* 点班次行：这一班（按班次时间窗）系统看见谁动过手。不写「在岗几人」。 */
 async function showShiftMembers(i) {
@@ -737,61 +554,6 @@ async function showShiftMembers(i) {
   return undefined;
 }
 
-function shiftTone(state) {
-  const s = String(state || "");
-  if (s === "已确认" || s === "已交接") return "green";
-  if (s.indexOf("待确认") >= 0 || s.indexOf("交接中") >= 0) return "amber";
-  return "";
-}
-
-function openRow(o) {
-  const kind = KIND_LABEL[o.kind] ? o.kind : "task";
-  const meta = [o.reason, o.shift ? "由" + o.shift + "记录" : "", o.last ? "最近 " + o.last : ""]
-    .filter(Boolean).map(esc).join(" · ");
-  return (
-    '<div class="a-open-row">' +
-      pill(KIND_LABEL[kind], KIND_PILL[kind] || "") +
-      '<div class="a-open-main">' +
-        '<div class="a-open-text">' + esc(o.text || "") + "</div>" +
-        '<div class="a-open-meta">' + meta + "</div>" +
-      "</div>" +
-      '<span class="a-open-src">' + (o.pin ? "床边规则" : "交班遗留") + "</span>" +
-    "</div>"
-  );
-}
-
-function sheetRow(x) {
-  const items = x.items || [];
-  const oral = x.oral == null ? items.filter((i) => i.k !== "fact").length : num(x.oral);
-  const facts = items.length - oral;
-  return (
-    '<div class="a-sheet">' +
-      '<div class="a-sheet-h">' +
-        "<b>" + esc(x.bedLabel || bedLabel(x.bed)) + "</b>" +
-        '<span class="a-sheet-time">' + [x.by ? byText(x.by, x.byId) : "", esc(x.at || "")].filter(Boolean).join(" · ") + "</span>" +
-        '<span class="pill">' + oral + " 项" + (facts > 0 ? " · 事实 " + facts : "") + "</span>" +
-      "</div>" +
-      '<div class="a-chips">' + items.map(itemChip).join("") + "</div>" +
-      (x.missing ? '<div class="a-warn">有一条「要你跟什么」没交代，接班的人看不到。</div>' : "") +
-    "</div>"
-  );
-}
-
-function itemChip(item) {
-  const kind = item.k || "anomaly";
-  const tone = kind === "miss" ? "miss" : (kind === "advice" ? "advice" : (kind === "fact" ? "fact" : ""));
-  // 补录的条目带出处：谁补的、几点补的。交班时说的和事后补的可信度不一样，
-  // 账上必须分得出来，否则接班的人以为这是签字时看到的那份。
-  const by = item.src === "补录" && item.by
-    ? '<i class="a-chip-by">补录 ' + esc([item.by, item.byId, item.at].filter(Boolean).join(" ")) + "</i>"
-    : "";
-  return (
-    '<span class="a-chip' + (tone ? " " + tone : "") + '">' +
-      (ITEM_LABEL[kind] ? '<i class="a-chip-k">' + esc(ITEM_LABEL[kind]) + "</i>" : "") +
-      esc(item.t || "") + by +
-    "</span>"
-  );
-}
 
 /* 打印抬头：纸上要有机构、日期、打印时间，正式交材料才像个东西。 */
 function printHead(subtitle) {
@@ -845,42 +607,6 @@ function archivePanel() {
   );
 }
 
-function archiveTable(days, todayKey) {
-  return (
-    '<div class="table-wrap">' +
-      '<table class="tbl a-dense">' +
-        "<thead><tr><th>日期</th><th>交班人</th><th>交接项</th><th>未闭合</th><th>交接确认</th><th></th></tr></thead>" +
-        "<tbody>" +
-          days.map((d) => {
-            const st = d.stats || {};
-            const sheets = d.handovers || [];
-            const last = sheets.length ? sheets[sheets.length - 1] : null;
-            const isToday = d.dateKey === todayKey;
-            return (
-              "<tr>" +
-                "<td>" + esc(d.date || d.dateKey) +
-                  (isToday
-                    ? ' <span class="a-pid">还在长</span>'
-                    : ' <span class="muted">已定稿</span>') +
-                "</td>" +
-                "<td>" + (last && last.by
-                  ? byText(last.by, last.byId) + " " + esc(d.clock || "")
-                  : '<span class="muted">没有交接单</span>') + "</td>" +
-                "<td>" + num(st.count) + " 项</td>" +
-                "<td>" + num(st.open) + " 项</td>" +
-                "<td>" + (st.confirmed
-                  ? byText(st.confirmedBy, st.confirmedById) + " " + esc(st.confirmedAt || "")
-                  : '<span class="muted">当时还没人确认</span>') + "</td>" +
-                '<td><button type="button" class="btn sm" data-act="archive-open" data-day="' +
-                  esc(d.dateKey) + '">打开这天的账</button></td>' +
-              "</tr>"
-            );
-          }).join("") +
-        "</tbody>" +
-      "</table>" +
-    "</div>"
-  );
-}
 
 function archiveDayPanel(dayKey) {
   const v = store.view || {};
@@ -1016,12 +742,14 @@ function rosterPanel() {
       '<div class="a-toolbar">' +
         "<h2>床位</h2>" +
         '<span class="a-hint">' + beds.length + " 张在用 · " + occupied + " 张有人住</span>" +
-        '<div class="a-toolbar-right"><button type="button" class="btn sm" data-act="bed-new">加一张床</button></div>' +
+        '<div class="a-toolbar-right"><button type="button" class="btn sm ghost" data-act="import">批量导入</button><button type="button" class="btn sm" data-act="bed-new">加一张床</button></div>' +
       "</div>" +
       (beds.length ? bedTable(beds) : (
         '<div class="empty"><b>还没有床位</b>' +
         "先加一张床，老人才能分配床位并进入交接；家属邀请和床边平板也都按床位走。" +
-        '<button class="btn" type="button" data-act="bed-new">加第一张床</button></div>'
+        "如果名单已经在本子上或 Excel 里，直接粘过来最快。" +
+        '<button class="btn" type="button" data-act="import">把名单粘进来</button>' +
+        '<button class="btn ghost" type="button" data-act="bed-new">先加一张床</button></div>'
       )) +
       '<p class="a-caliber">床位号是全院业务主键（1–999），交接单上写的「3 床」指的就是这里。' +
       "床位号不能重复，停用过的号码也不会自动释放；要复用得先换一个号码。</p>" +
@@ -1029,24 +757,6 @@ function rosterPanel() {
   );
 }
 
-function countsStrip(counts) {
-  const items = [
-    ["楼层", counts.floors],
-    ["班组", counts.teams],
-    ["在用床位", counts.beds],
-    ["员工", counts.staff],
-    ["在院老人", counts.residents],
-    ["家属绑定", counts.families],
-    ["床边设备", counts.kiosks],
-  ];
-  return (
-    '<div class="a-counts">' +
-      items.map((item) => (
-        '<span class="pill">' + esc(item[0]) + " <b>" + num(item[1]) + "</b></span>"
-      )).join("") +
-    "</div>"
-  );
-}
 
 function orgSection() {
   const org = roster.org || {};
@@ -1149,33 +859,6 @@ function teamCard() {
   );
 }
 
-function bedTable(beds) {
-  return (
-    '<div class="table-wrap">' +
-      '<table class="tbl a-dense">' +
-        "<thead><tr>" +
-          "<th>床位</th><th>房间</th><th>楼层</th><th>班组</th><th>当前老人</th><th class='a-th-actions'>操作</th>" +
-        "</tr></thead>" +
-        "<tbody>" +
-          beds.map((b) => (
-            "<tr>" +
-              '<td class="a-key">' + esc(b.code) + " 床</td>" +
-              "<td>" + dash(b.room) + "</td>" +
-              "<td>" + (b.floor_name ? esc(b.floor_name) : '<span class="muted">未分配</span>') + "</td>" +
-              "<td>" + (b.team_name ? esc(b.team_name) : '<span class="muted">未分配</span>') + "</td>" +
-              "<td>" + (b.resident_name ? esc(b.resident_name) : '<span class="muted">空床</span>') + "</td>" +
-              '<td class="actions">' +
-                '<button type="button" class="btn sm ghost" data-act="bed-edit" data-id="' + num(b.id) + '">编辑</button>' +
-                '<button type="button" class="btn sm danger" data-act="bed-del" data-id="' + num(b.id) + '"' +
-                  ' data-name="' + esc(b.code + " 床") + '">停用</button>' +
-              "</td>" +
-            "</tr>"
-          )).join("") +
-        "</tbody>" +
-      "</table>" +
-    "</div>"
-  );
-}
 
 /* ─────────────────────────── 老人档案 ─────────────────────────── */
 
@@ -1210,38 +893,6 @@ function residentsPanel() {
   );
 }
 
-function residentTable(residents) {
-  return (
-    '<div class="table-wrap">' +
-      '<table class="tbl a-dense">' +
-        "<thead><tr>" +
-          "<th>床位</th><th>姓名 / 备注</th><th>性别</th><th>年龄</th><th>标签</th><th>探视</th><th>入院</th><th class='a-th-actions'>操作</th>" +
-        "</tr></thead>" +
-        "<tbody>" +
-          residents.map((r) => (
-            "<tr>" +
-              '<td class="a-key">' + (r.bed_code ? esc(r.bed_code) + " 床" : '<span class="pill amber">未分床</span>') + "</td>" +
-              "<td>" +
-                "<b>" + esc(r.name) + "</b>" +
-                (r.note ? '<div class="a-sub a-clip" title="' + esc(r.note) + '">' + esc(r.note) + "</div>" : "") +
-              "</td>" +
-              "<td>" + dash(r.gender) + "</td>" +
-              '<td class="num">' + dash(r.age) + "</td>" +
-              "<td>" + (r.tag ? '<span class="pill">' + esc(r.tag) + "</span>" : '<span class="muted">—</span>') + "</td>" +
-              "<td>" + dash(r.visit_slot) + "</td>" +
-              '<td class="num">' + dash(r.admission_date) + "</td>" +
-              '<td class="actions">' +
-                '<button type="button" class="btn sm ghost" data-act="resident-edit" data-id="' + num(r.id) + '">编辑</button>' +
-                '<button type="button" class="btn sm danger" data-act="resident-discharge" data-id="' + num(r.id) + '"' +
-                  ' data-name="' + esc(r.name) + '">转出</button>' +
-              "</td>" +
-            "</tr>"
-          )).join("") +
-        "</tbody>" +
-      "</table>" +
-    "</div>"
-  );
-}
 
 /* ─────────────────────────── 员工 ─────────────────────────── */
 
@@ -1266,36 +917,6 @@ function staffPanel() {
   );
 }
 
-function staffTable(staff) {
-  return (
-    '<div class="table-wrap">' +
-      '<table class="tbl a-dense">' +
-        "<thead><tr>" +
-          "<th>姓名</th><th>账号</th><th>工号</th><th>角色</th><th>班组</th><th>电话</th><th>最近登录</th><th class='a-th-actions'>操作</th>" +
-        "</tr></thead>" +
-        "<tbody>" +
-          staff.map((s) => (
-            "<tr>" +
-              "<td><b>" + esc(s.display_name) + "</b>" +
-                (s.title && s.title !== (ROLE_LABEL[s.role] || "") ? '<div class="a-sub">' + esc(s.title) + "</div>" : "") + "</td>" +
-              '<td class="a-mono">' + esc(s.username) + "</td>" +
-              (s.staff_no ? '<td class="a-mono">' + esc(s.staff_no) + "</td>" : '<td><span class="muted">没填</span></td>') +
-              "<td>" + pill(ROLE_LABEL[s.role] || s.role || "—", ROLE_PILL[s.role] || "") + "</td>" +
-              "<td>" + (s.team_name ? esc(s.team_name) : '<span class="muted">未分组</span>') + "</td>" +
-              '<td class="num">' + dash(s.phone) + "</td>" +
-              '<td class="num">' + esc(when(s.last_login_at)) + "</td>" +
-              '<td class="actions">' +
-                '<button type="button" class="btn sm ghost" data-act="staff-edit" data-id="' + num(s.id) + '">编辑</button>' +
-                '<button type="button" class="btn sm danger" data-act="staff-off" data-id="' + num(s.id) + '"' +
-                  ' data-name="' + esc(s.display_name) + '">停用</button>' +
-              "</td>" +
-            "</tr>"
-          )).join("") +
-        "</tbody>" +
-      "</table>" +
-    "</div>"
-  );
-}
 
 /* ─────────────────────────── 家属与设备 ─────────────────────────── */
 
@@ -1342,98 +963,6 @@ function familyPanel() {
   );
 }
 
-function famCard(r, links) {
-  return (
-    '<div class="a-fam">' +
-      '<div class="a-fam-hd">' +
-        "<b>" + esc(r.name) + "</b>" +
-        '<span class="a-fam-bed">' + (r.bed_code ? esc(r.bed_code) + " 床" : "未分床") + "</span>" +
-        (r.bed_code
-          ? '<button type="button" class="btn sm ghost" data-act="family-invite" data-resident="' + num(r.id) + '"' +
-            ' data-name="' + esc(r.name) + '">生成邀请</button>'
-          : '<span class="a-fam-note" title="家属端按床位进入，没有床位链接打不开">先分床才能邀请</span>') +
-      "</div>" +
-      '<div class="a-fam-body">' +
-        (!r.bed_code ? '<div class="a-fam-empty">这位老人还没分床，家属端暂时打不开；先在「老人档案」分配一张床。</div>' : "") +
-        (links.length
-          ? links.map((f) => famLinkRow(f, !!r.bed_code)).join("")
-          : (r.bed_code
-            ? '<div class="a-fam-empty">还没有家属绑定 —— 点「生成邀请」，把链接发给家属（7 天内有效）。</div>'
-            : "")) +
-      "</div>" +
-    "</div>"
-  );
-}
-
-function famLinkRow(f, canInvite) {
-  const joined = !!f.joined_at;
-  return (
-    '<div class="a-link">' +
-      '<div class="a-link-main">' +
-        "<b>" + esc(f.name) + "</b>" +
-        (f.relation ? pill(f.relation, "clay") : "") +
-        (f.phone ? '<span class="a-phone">' + esc(f.phone) + "</span>" : "") +
-      "</div>" +
-      '<div class="a-link-state">' +
-        (joined ? pill("已加入", "green") : pill("待加入", "amber")) +
-        "<span>" + (joined ? "加入于 " + esc(when(f.joined_at)) : "邀请有效至 " + esc(when(f.invite_expires_at))) + "</span>" +
-        (joined
-          ? '<span class="a-receipt ' + (f.confirmed_at ? "ok" : f.viewed_at ? "seen" : "none") + '">' +
-              (f.confirmed_at
-                ? "已确认 · " + esc(when(f.confirmed_at)) + "（" + num(f.confirmed_items) + " 条）"
-                : f.viewed_at
-                  ? "看过 · " + esc(when(f.viewed_at)) + " · 未确认"
-                  : "还没打开过") +
-            "</span>"
-          : "") +
-      "</div>" +
-      '<div class="a-link-act">' +
-        (canInvite
-          ? '<button type="button" class="btn sm ghost" data-act="family-reissue" data-id="' + num(f.id) + '"' +
-            ' data-name="' + esc(f.name) + '">重新生成</button>'
-          : "") +
-        '<button type="button" class="btn sm danger" data-act="family-revoke" data-id="' + num(f.id) + '"' +
-          ' data-name="' + esc(f.name) + '">解除</button>' +
-      "</div>" +
-    "</div>"
-  );
-}
-
-function kioskTable(kiosks) {
-  return (
-    '<div class="table-wrap">' +
-      '<table class="tbl a-dense a-kiosk">' +
-        "<thead><tr>" +
-          "<th>床位</th><th>老人</th><th>设备</th><th>状态</th><th class='a-th-actions'>操作</th>" +
-        "</tr></thead>" +
-        "<tbody>" +
-          kiosks.map((k) => {
-            const paired = !!k.paired_at;
-            const pending = !paired && !!k.pair_code;
-            return (
-              "<tr>" +
-                '<td class="a-key">' + (k.bed_code ? esc(k.bed_code) + " 床" : '<span class="muted">床位已停用</span>') + "</td>" +
-                "<td>" + (k.resident_name ? esc(k.resident_name) : '<span class="muted">空床</span>') + "</td>" +
-                "<td>" + esc(k.name || "床边设备") + "</td>" +
-                "<td>" +
-                  (paired
-                    ? pill("已配对", "green") + '<div class="a-sub">' + esc(when(k.paired_at)) + "</div>"
-                    : (pending
-                      ? pill("待配对", "amber") + '<div class="a-sub">配对码 <span class="code">' + esc(k.pair_code) + "</span> · 至 " + esc(when(k.pair_expires_at)) + "</div>"
-                      : pill("未配对", ""))) +
-                "</td>" +
-                '<td class="actions">' +
-                  '<button type="button" class="btn sm danger" data-act="kiosk-del" data-id="' + num(k.id) + '"' +
-                    ' data-name="' + esc(k.bed_code ? k.bed_code + " 床" : "这台设备") + '">解除</button>' +
-                "</td>" +
-              "</tr>"
-            );
-          }).join("") +
-        "</tbody>" +
-      "</table>" +
-    "</div>"
-  );
-}
 
 /* ─────────────────────────── 审计与发件箱 ─────────────────────────── */
 
@@ -1474,63 +1003,6 @@ function outboxChannel() {
   return d.channel + (d.target ? " → " + d.target : "");
 }
 
-function auditTable(rows) {
-  return (
-    '<div class="table-wrap">' +
-      '<table class="tbl a-dense">' +
-        "<thead><tr><th>时间</th><th>操作人</th><th>动作</th><th>对象</th><th>说明</th></tr></thead>" +
-        "<tbody>" +
-          rows.map((row) => (
-            "<tr>" +
-              '<td class="num">' + esc(when(row.at)) + "</td>" +
-              "<td>" + esc(row.actor || "—") + "</td>" +
-              "<td>" + pill(ACTION_LABEL[row.action] || row.action || "—", "") + "</td>" +
-              "<td>" + esc(row.target || "—") + "</td>" +
-              '<td class="muted">' + (row.detail ? esc(row.detail) : "—") + "</td>" +
-            "</tr>"
-          )).join("") +
-        "</tbody>" +
-      "</table>" +
-    "</div>"
-  );
-}
-
-function outboxState(row) {
-  if (row.status === "queued" && Number(row.attempts) > 0) return "重试中";
-  return OUTBOX_LABEL[row.status] || row.status || "—";
-}
-
-function outboxTable(rows) {
-  return (
-    '<div class="table-wrap">' +
-      '<table class="tbl a-dense">' +
-        "<thead><tr><th>时间</th><th>收件人</th><th>内容</th><th>状态</th><th>次数</th><th>失败原因</th><th class='a-th-actions'>操作</th></tr></thead>" +
-        "<tbody>" +
-          rows.map((row) => (
-            "<tr>" +
-              '<td class="num">' + esc(when(row.at)) + "</td>" +
-              '<td class="a-clip">' + esc(row.to || "—") + "</td>" +
-              "<td>" +
-                "<b>" + esc(row.title || "") + "</b>" +
-                (row.body ? '<div class="a-sub a-clip" title="' + esc(row.body) + '">' + esc(row.body) + "</div>" : "") +
-                '<div class="a-sub">' + esc(row.kind || "") + (row.channel ? " · " + esc(CHANNEL_LABEL[row.channel] || row.channel) : "") + "</div>" +
-              "</td>" +
-              "<td>" + pill(outboxState(row), OUTBOX_PILL[row.status] || "") + "</td>" +
-              '<td class="num">' + num(row.attempts) + "</td>" +
-              '<td class="muted a-clip"' + (row.error ? ' title="' + esc(row.error) + '"' : '') + '>' + (row.error ? esc(row.error) : "—") + "</td>" +
-              '<td class="actions">' +
-                (row.status === "failed"
-                  ? '<button type="button" class="btn sm ghost" data-act="outbox-retry" data-id="' + num(row.id) + '"' +
-                    ' data-name="' + esc(row.to || "家属") + '">重发</button>'
-                  : "") +
-              "</td>" +
-            "</tr>"
-          )).join("") +
-        "</tbody>" +
-      "</table>" +
-    "</div>"
-  );
-}
 
 /* ─────────────────────────── 交互：页面按钮 ─────────────────────────── */
 
@@ -1578,6 +1050,7 @@ function handleAct(act, el) {
   if (act === "confirm-receipt") {
     return showReceipt();
   }
+  if (act === "import") return openImportSheet();
   if (act === "bed-new") return openBedSheet(null);
   if (act === "bed-edit") {
     const bed = findBed(el.dataset.id);
@@ -1611,9 +1084,6 @@ function handleAct(act, el) {
   return undefined;
 }
 
-function missingRow() {
-  toast("这条记录已经不在当前名册里，点「刷新」再看", "err");
-}
 
 async function onRefresh(el) {
   try {
@@ -1689,6 +1159,80 @@ function findResident(id) {
 function findStaff(id) {
   const key = Number(id);
   return (roster && roster.staff ? roster.staff : []).find((s) => s.id === key) || null;
+}
+
+async function openImportSheet() {
+  if (!roster) return;
+  const floors = roster.floors || [];
+  const teams = roster.teams || [];
+  const body =
+    areaField("名单", "text", "", {
+      rows: 10,
+      maxlength: 20000,
+      placeholder: "3 王秀兰 女 86 高血压\n4 陈桂兰 女 81\n5, 刘秀英, 女, 79, 2 型糖尿病",
+      help: "一行一位：床位号 姓名 性别 年龄 标签。空行和 # 开头的行会跳过；性别、年龄可以不填。",
+    }) +
+    '<div class="form-row">' +
+      selectField("新床放到楼层", "floor_id", [{ value: "", label: "先不分配" }].concat(
+        floors.map((f) => ({ value: String(f.id), label: f.name }))
+      ), "") +
+      selectField("新床放到班组", "team_id", [{ value: "", label: "先不分配" }].concat(
+        teams.map((t) => ({ value: String(t.id), label: t.name }))
+      ), "") +
+    "</div>" +
+    '<p class="a-caliber">已有的床直接复用；这张床上已经住着同名老人就跳过；住着别人就不动，' +
+    "并在结果里报出来。同一份名单导两遍是安全的。</p>";
+
+  const report = await openDialog({
+    title: "把名单粘进来",
+    sub: "一次建好床位和老人档案，不用一张床一张床地开弹窗。",
+    body: body,
+    okLabel: "导入",
+    onSubmit: async (form) => {
+      const text = val(form, "text");
+      if (!text) throw new Error("先粘一段名单进来");
+      const floor = val(form, "floor_id");
+      const team = val(form, "team_id");
+      const res = await post("/api/admin/import", {
+        op: "residents",
+        text: text,
+        floor_id: floor ? Number(floor) : null,
+        team_id: team ? Number(team) : null,
+      });
+      return (res && res.report) || null;
+    },
+  });
+  if (!report) return;
+  await showImportReport(report);
+  const made = report.bedsCreated + report.residentsCreated;
+  await afterWrite(made ? "已经建好 " + made + " 条" : "没有需要新增的");
+}
+
+async function showImportReport(report) {
+  const skipped = report.skipped || [];
+  const errors = report.errors || [];
+  let body =
+    '<p class="a-caliber">读过 ' + esc(String(report.read)) + " 行：新增 " + esc(String(report.bedsCreated)) +
+    " 张床、" + esc(String(report.residentsCreated)) + " 位老人" +
+    (skipped.length ? "，跳过 " + skipped.length + " 行" : "") +
+    (errors.length ? "，" + errors.length + " 行没导入" : "") + "。</p>";
+  if (skipped.length) {
+    body +=
+      '<div class="a-block"><b>跳过（已经有了）</b><ul>' +
+      skipped.slice(0, 20).map((row) => "<li>" + esc(row.reason) + "</li>").join("") +
+      (skipped.length > 20 ? "<li>…先列 20 条</li>" : "") +
+      "</ul></div>";
+  }
+  if (errors.length) {
+    body +=
+      '<div class="a-block"><b>没导入（要你自己看一眼）</b><ul>' +
+      errors.slice(0, 30).map((row) => (
+        "<li>第 " + esc(String(row.line)) + " 行：" + esc(row.reason) + "</li>"
+      )).join("") +
+      (errors.length > 30 ? "<li>…先列 30 条</li>" : "") +
+      "</ul></div>";
+  }
+  await openDialog({ title: "导入结果", body: body, okLabel: "知道了" });
 }
 
 async function openBedSheet(bed) {
@@ -1860,17 +1404,6 @@ async function openResidentSheet(resident) {
   await afterWrite(resident ? "档案已保存" : "已建档");
 }
 
-function genderChoices(current) {
-  const options = [
-    { value: "", label: "未填写" },
-    { value: "男", label: "男" },
-    { value: "女", label: "女" },
-  ];
-  if (current && current !== "男" && current !== "女") {
-    options.push({ value: current, label: current });
-  }
-  return options;
-}
 
 function bedChoices(resident) {
   const options = [{ value: "", label: "暂不分配" }];
@@ -1905,13 +1438,6 @@ async function dischargeResident(el) {
 
 /* ─────────────────────────── 交互：员工 ─────────────────────────── */
 
-function usernameOk(value) {
-  return /^[a-z0-9][a-z0-9._-]{2,39}$/.test(value);
-}
-
-function passwordOk(value) {
-  return value.length >= 8 && value.length <= 128 && /[A-Za-z]/.test(value) && /\d/.test(value);
-}
 
 async function openStaffSheet(staff) {
   if (!roster) return;
@@ -2369,182 +1895,11 @@ function openDialog(opts) {
   });
 }
 
-function copyText(value) {
-  const text = String(value || "");
-  if (!text) return;
-  if (navigator.clipboard && window.isSecureContext) {
-    navigator.clipboard.writeText(text).then(
-      () => toast("已复制", "ok"),
-      () => fallbackCopy(text)
-    );
-    return;
-  }
-  fallbackCopy(text);
-}
-
-function fallbackCopy(text) {
-  const area = document.createElement("textarea");
-  area.value = text;
-  area.setAttribute("readonly", "1");
-  area.style.position = "fixed";
-  area.style.top = "-1000px";
-  document.body.appendChild(area);
-  area.select();
-  let ok = false;
-  try { ok = document.execCommand("copy"); } catch (exc) { ok = false; }
-  area.remove();
-  toast(ok ? "已复制" : "复制失败，请手动选中复制", ok ? "ok" : "err");
-}
-
-/* ─────────────────────────── 表单与文案小件 ─────────────────────────── */
-
-let idSeq = 0;
-function nextId() {
-  idSeq += 1;
-  return "a-f" + idSeq;
-}
-
-function helpText(o) {
-  return o.help ? '<span class="help">' + esc(o.help) + "</span>" : "";
-}
-
-function optionalMark(o) {
-  return o.optional ? ' <span class="a-opt">选填</span>' : "";
-}
-
-function textField(label, name, value, opts) {
-  const o = opts || {};
-  const id = nextId();
-  const attrs = [
-    'id="' + id + '"',
-    'name="' + esc(name) + '"',
-    'type="' + esc(o.type || "text") + '"',
-    'value="' + esc(value == null ? "" : value) + '"',
-    'autocomplete="' + esc(o.autocomplete || "off") + '"',
-  ];
-  if (o.placeholder) attrs.push('placeholder="' + esc(o.placeholder) + '"');
-  if (o.maxlength) attrs.push('maxlength="' + Number(o.maxlength) + '"');
-  if (o.min !== undefined) attrs.push('min="' + esc(o.min) + '"');
-  if (o.max !== undefined) attrs.push('max="' + esc(o.max) + '"');
-  if (o.inputmode) attrs.push('inputmode="' + esc(o.inputmode) + '"');
-  if (o.required) attrs.push("required");
-  return (
-    '<div class="field">' +
-      '<label for="' + id + '">' + esc(label) + optionalMark(o) + "</label>" +
-      "<input " + attrs.join(" ") + ">" +
-      helpText(o) +
-    "</div>"
-  );
-}
-
-function selectField(label, name, options, value, opts) {
-  const o = opts || {};
-  const id = nextId();
-  const current = value == null ? "" : String(value);
-  const body = options.map((item) => {
-    const optionValue = item.value == null ? "" : String(item.value);
-    return (
-      '<option value="' + esc(optionValue) + '"' +
-        (optionValue === current ? " selected" : "") +
-        (item.disabled ? " disabled" : "") + ">" +
-        esc(item.label) +
-      "</option>"
-    );
-  }).join("");
-  return (
-    '<div class="field">' +
-      '<label for="' + id + '">' + esc(label) + optionalMark(o) + "</label>" +
-      '<select id="' + id + '" name="' + esc(name) + '">' + body + "</select>" +
-      helpText(o) +
-    "</div>"
-  );
-}
-
-function areaField(label, name, value, opts) {
-  const o = opts || {};
-  const id = nextId();
-  return (
-    '<div class="field">' +
-      '<label for="' + id + '">' + esc(label) + optionalMark(o) + "</label>" +
-      '<textarea id="' + id + '" name="' + esc(name) + '"' +
-        (o.maxlength ? ' maxlength="' + Number(o.maxlength) + '"' : "") +
-        (o.rows ? ' rows="' + Number(o.rows) + '"' : "") +
-        (o.placeholder ? ' placeholder="' + esc(o.placeholder) + '"' : "") + ">" +
-        esc(value || "") +
-      "</textarea>" +
-      helpText(o) +
-    "</div>"
-  );
-}
-
-function floorOptions(floors, value) {
-  const current = value == null ? "" : String(value);
-  return '<option value=""' + (current === "" ? " selected" : "") + ">未分楼层</option>" +
-    floors.map((f) => (
-      '<option value="' + num(f.id) + '"' + (String(f.id) === current ? " selected" : "") + ">" + esc(f.name) + "</option>"
-    )).join("");
-}
-
-function pill(label, tone) {
-  return '<span class="pill' + (tone ? " " + tone : "") + '">' + esc(label) + "</span>";
-}
-
-function dash(value) {
-  return value == null || value === "" ? '<span class="muted">—</span>' : esc(value);
-}
 
 /* 名字给人看，工号给系统认人：一层楼两个「李秀莲」不稀奇，工号不会重。
    凡写「谁」的地方——交班人、签字人、关闭人——都带上工号，
    翻回头查账时才分得清是哪一位做的。 */
-function byText(name, id) {
-  const label = esc(name || "—");
-  if (!id) return label;
-  return label + ' <span class="a-pid">' + esc(id) + "</span>";
-}
 
-function num(value, fallback) {
-  const n = Number(value);
-  return Number.isFinite(n) ? n : (fallback == null ? 0 : fallback);
-}
-
-function bedLabel(bed) {
-  return bed ? bed + " 床" : "未指定床位";
-}
-
-function when(value) {
-  if (!value) return "—";
-  const text = String(value);
-  const m = text.match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})/);
-  if (!m) return text;
-  return m[2] + "-" + m[3] + " " + m[4] + ":" + m[5];
-}
-
-function clockText(date) {
-  const d = date instanceof Date ? date : new Date(date);
-  if (Number.isNaN(d.getTime())) return "—";
-  return [d.getHours(), d.getMinutes(), d.getSeconds()]
-    .map((n) => String(n).padStart(2, "0")).join(":");
-}
-
-function emptyBox(title, text, actionHtml) {
-  return (
-    '<div class="empty"><b>' + esc(title) + "</b>" + esc(text) + (actionHtml || "") + "</div>"
-  );
-}
-
-function loadingCard(text) {
-  return '<div class="card pad"><div class="a-zero">' + esc(text) + "</div></div>";
-}
-
-function errorCard(text, hint) {
-  return (
-    '<div class="card pad">' +
-      '<div class="errline">' + esc(text) + "</div>" +
-      (hint ? '<p class="a-caliber">' + esc(hint) + "</p>" : "") +
-      '<div class="a-formfoot"><button type="button" class="btn sm" data-act="refresh">重试</button></div>' +
-    "</div>"
-  );
-}
 
 function rosterUnavailable() {
   if (rosterErr) {
@@ -2553,21 +1908,3 @@ function rosterUnavailable() {
   return loadingCard("正在读名册…");
 }
 
-/* 按钮上的 loading 态。请求完成后如果按钮还在，恢复原文案。 */
-async function withBtn(btn, label, task) {
-  if (!btn) return task();
-  if (btn.dataset.busy === "1") return undefined;
-  const html = btn.innerHTML;
-  btn.dataset.busy = "1";
-  btn.disabled = true;
-  btn.innerHTML = '<span class="spin"></span> ' + esc(label || "处理中");
-  try {
-    return await task();
-  } finally {
-    if (btn.isConnected) {
-      delete btn.dataset.busy;
-      btn.disabled = false;
-      btn.innerHTML = html;
-    }
-  }
-}

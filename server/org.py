@@ -613,6 +613,117 @@ def discharge_resident(org_id, resident_id, actor):
     return resident(org_id, resident_id)
 
 
+# ─────────────────────────── 批量导入 ───────────────────────────
+# 一家 30 床的院，如果只能一次录一位，院长要开 60 次弹窗才能开始交班。
+# 这条路让他把 Excel 里已经有的名单直接粘进来：一行一位老人。
+_SPLIT = re.compile(r"[\s,，、;；\t]+")
+_SEX = {"男": "男", "女": "女", "男性": "男", "女性": "女", "m": "男", "f": "女"}
+_BED_PREFIX = re.compile(r"^#?(\d{1,3})\s*(?:床|号床|号)?$")
+
+
+def parse_import(text):
+    """把粘贴的文本拆成老人行。
+
+        3 王秀兰 女 86 高血压
+        3床 王秀兰
+        7, 孙尽忠, 男, 84, 髋关节术后
+
+    第一列是床位号，第二列是姓名，后面依次认：性别、年龄、剩下都算标签。
+    空行与 `#` / `//` 开头的行跳过；坏行不中断，进 errors 原样报回。
+
+    返回 (rows, errors)：rows 是 dict 列表，errors 是 {line, text, reason}。
+    """
+    rows, errors, seen = [], [], {}
+    for number, raw in enumerate((text or "").splitlines(), start=1):
+        line = raw.strip()
+        if not line or line.startswith("#") or line.startswith("//"):
+            continue
+        parts = [p for p in _SPLIT.split(line) if p]
+        got = _BED_PREFIX.match(parts[0]) if parts else None
+        if not got:
+            errors.append({"line": number, "text": line, "reason": "第一列要是床位号，比如「3 王秀兰」"})
+            continue
+        code = int(got.group(1))
+        if not 1 <= code <= 999:
+            errors.append({"line": number, "text": line, "reason": "床位号要在 1–999 之间"})
+            continue
+        if code in seen:
+            errors.append({"line": number, "text": line,
+                           "reason": "和第 %d 行是同一张床" % seen[code]})
+            continue
+        if len(parts) < 2:
+            errors.append({"line": number, "text": line, "reason": "缺老人姓名"})
+            continue
+        name = parts[1][:30]
+        gender, age, tag_parts = "", None, []
+        for token in parts[2:]:
+            if not gender and token.lower() in _SEX:
+                gender = _SEX[token.lower()]
+            elif age is None and token.isdigit():
+                age = int(token)
+            else:
+                tag_parts.append(token)
+        if age is not None and not 40 <= age <= 120:
+            errors.append({"line": number, "text": line, "reason": "年龄要在 40–120 之间"})
+            continue
+        seen[code] = number
+        rows.append({"line": number, "code": code, "name": name, "gender": gender,
+                     "age": age, "tag": " ".join(tag_parts)[:30]})
+    return rows, errors
+
+
+def import_residents(org_id, text, floor_id=None, team_id=None, actor="系统"):
+    """批量建床 + 建档案。重复导入是安全的：同名同床跳过，别人占着的那张床报错不动。
+
+    新床没有指定楼层/班组就先留空（院长事后可以在名册里改）。
+    """
+    rows, errors = parse_import(text)
+    floor_ids = {f["id"] for f in floors(org_id)}
+    team_ids = {t["id"] for t in teams(org_id)}
+    floor_id = floor_id if floor_id in floor_ids else None
+    team_id = team_id if team_id in team_ids else None
+
+    existing = {b["code"]: b for b in beds(org_id, active_only=False)}
+    occupied = {b["code"]: (b["resident_id"], b["resident_name"])
+                for b in beds(org_id) if b.get("resident_id")}
+    beds_created, residents_created, skipped = 0, 0, []
+
+    for row in rows:
+        code = row["code"]
+        try:
+            if code in occupied:
+                resident_id, resident_name = occupied[code]
+                if resident_name == row["name"]:
+                    skipped.append({"line": row["line"], "text": row["name"],
+                                    "reason": "%d 床已经是 %s，跳过" % (code, resident_name)})
+                else:
+                    errors.append({"line": row["line"], "text": row["name"],
+                                   "reason": "%d 床住的是 %s，这一行没有导入" % (code, resident_name)})
+                continue
+            bed = existing.get(code)
+            if bed is not None and not bed.get("active", 1):
+                errors.append({"line": row["line"], "text": row["name"],
+                               "reason": "%d 床已经停用，先在名册里换一个床位号" % code})
+                continue
+            if bed is None:
+                bed_id = create_bed(org_id, code, "", floor_id, team_id, actor)
+                bed = _bed(org_id, bed_id)
+                existing[code] = bed
+                beds_created += 1
+            create_resident(org_id, {"name": row["name"], "gender": row["gender"],
+                                     "age": row["age"], "tag": row["tag"],
+                                     "bed_id": bed["id"]}, actor)
+            residents_created += 1
+        except ValueError as exc:
+            errors.append({"line": row["line"], "text": row["name"], "reason": str(exc)})
+
+    if beds_created or residents_created:
+        record(actor, "roster.import", "批量导入",
+               "新增 %d 张床、%d 位老人" % (beds_created, residents_created))
+    return {"read": len(rows), "bedsCreated": beds_created, "residentsCreated": residents_created,
+            "skipped": skipped, "errors": errors}
+
+
 # ─────────────────────────── 家属绑定 ───────────────────────────
 def family_links(org_id, resident_id=None):
     sql = ("SELECT fl.*, r.name AS resident_name, b.code AS bed_code FROM family_links fl "

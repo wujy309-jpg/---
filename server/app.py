@@ -788,6 +788,18 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 raise ApiError(400, "未知操作")
             touch = True
+        elif entity == "import":
+            # 名册批量导入：一行一位老人，粘贴进来就建床 + 建档案。
+            # 幂等：同名同床跳过，别人占着的床报错，不会覆盖。
+            if op != "residents":
+                raise ApiError(400, "未知操作")
+            report = org.import_residents(org_id, data.get("text") or "",
+                                          data.get("floor_id") or None,
+                                          data.get("team_id") or None, actor)
+            self._after_roster(touch=True)
+            inst2 = org.current()
+            return self._json(200, {"ok": True, "report": report,
+                                    "counts": org.counts(inst2["id"])})
         elif entity == "kiosks":
             if op == "pair_code":
                 code = "%06d" % (secrets.randbelow(900000) + 100000)

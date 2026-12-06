@@ -38,9 +38,12 @@ import android.widget.Toast;
  * 为什么是壳而不是原生重写：家属一天看一次，真值全在服务端；两套 UI 意味着
  * 两处改文案、两处修 bug。壳能保证「家属看到的和护理员看到的是同一份数据」。
  *
- * 服务器地址：第一次打开填写，之后记住。地址只在这台手机上，不写死编译期。
+ * 服务器地址：有编译期默认值（Config.DEFAULT_SERVER），所以装完打开就能用；
+ * 家属扫邀请二维码时，链接里的 host 会覆盖这个默认值——LAN 部署、换机器都不用重装。
+ * 页面里的「换服务器」也仍然可以手改，只在这台手机上生效。
  * 也支持从命令行注入，方便演示与自动化：
  *     adb shell am start -n com.jieban.family/.MainActivity -e server http://10.0.2.2:8430
+ *     adb shell am start -a android.intent.action.VIEW -d "https://主机/join?code=xxxx" 
  */
 public class MainActivity extends Activity {
 
@@ -52,6 +55,8 @@ public class MainActivity extends Activity {
 
     private WebView web;
     private String server = "";
+    // 扫码进来时带着完整链接（含邀请码）：这次直接打开它，页面上就不用再填码。
+    private String joinUrl = "";
     private SharedPreferences prefs;
 
     // 打开页面时先给一句「正在连接」，超时就把设置页顶上来。
@@ -66,6 +71,10 @@ public class MainActivity extends Activity {
         super.onCreate(saved);
         prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
         server = prefs.getString(KEY_SERVER, "");
+        if (server.isEmpty()) {
+            // 第一次打开：不填地址，直接用预置的那台。家属只需要扫一次码。
+            server = Config.DEFAULT_SERVER;
+        }
 
         // 演示/联调时用 intent 注入，省得在手机上手输一遍
         Intent intent = getIntent();
@@ -73,6 +82,10 @@ public class MainActivity extends Activity {
         if (injected != null && !injected.trim().isEmpty()) {
             server = normalize(injected);
             prefs.edit().putString(KEY_SERVER, server).apply();
+        }
+        // 扫码进来的：链接里已经有服务器和邀请码
+        if (intent != null) {
+            takeLink(intent.getData());
         }
 
         if (server.startsWith("http")) {
@@ -187,6 +200,43 @@ public class MainActivity extends Activity {
         setContentView(root);
     }
 
+    /**
+     * 从 /join?code=... 的链接里同时取出「服务器」和「邀请码」。
+     *
+     * 这一步是家属体验的关键：装完 App 后再让他手打 IP 和 10 位邀请码，
+     * 大多数人会在这里放弃。链接里本来就有这两样东西，照抄就行。
+     */
+    private void takeLink(Uri uri) {
+        if (uri == null) {
+            return;
+        }
+        String scheme = uri.getScheme();
+        if (scheme == null || !("http".equals(scheme) || "https".equals(scheme))) {
+            return;
+        }
+        String host = uri.getHost();
+        if (host == null || host.trim().isEmpty()) {
+            return;
+        }
+        server = scheme + "://" + host + (uri.getPort() > 0 ? ":" + uri.getPort() : "");
+        prefs.edit().putString(KEY_SERVER, server).apply();
+        String path = uri.getPath() == null ? "" : uri.getPath();
+        if (path.startsWith(FAMILY_PATH)) {
+            joinUrl = uri.toString();
+        }
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        if (intent == null || intent.getData() == null) {
+            return;
+        }
+        takeLink(intent.getData());
+        openFamily();
+    }
+
     private String versionName() {
         try {
             return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
@@ -272,7 +322,9 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         setContentView(shell);
-        web.loadUrl(server + FAMILY_PATH);
+        String target = joinUrl.isEmpty() ? server + FAMILY_PATH : joinUrl;
+        joinUrl = "";
+        web.loadUrl(target);
         ui.postDelayed(connectWatchdog, CONNECT_TIMEOUT_MS);
     }
 

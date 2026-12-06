@@ -267,11 +267,15 @@ function queuePanel(view) {
   "</section>";
 }
 
-function rosterPanel(view) {
+function rosterPanel(view, open) {
   const rows = asList(view && view.residents);
   const changed = num((view && view.summary ? view.summary.changed : 0));
+  const sum = rows.length + " 位" + (changed ? " · 有变化 " + changed + " 位" : "");
 
-  return '<section class="n-panel" aria-label="本班花名册">' +
+  return '<details class="n-fold" data-n-fold="roster"' + (open ? " open" : "") + ">" +
+    '<summary><span class="n-fold-t">本班花名册</span>' +
+      '<span class="n-fold-s">' + sum + " · 点开查档案</span></summary>" +
+    '<section class="n-panel" aria-label="本班花名册">' +
     '<header class="n-panel-h"><h3>本班花名册</h3><span class="n-sub">' +
       rows.length + " 位" + (changed ? " · 有变化 " + changed + " 位" : "") + "</span></header>" +
     (rows.length
@@ -288,7 +292,8 @@ function rosterPanel(view) {
           "</li>";
         }).join("") + "</ul>"
       : '<div class="empty n-empty"><b>还没有老人档案</b>院长添加名册后，这里会显示本班的人。</div>') +
-  "</section>";
+    "</section>" +
+  "</details>";
 }
 
 /* ───────────────────────── 护理员：对话 / 输入 / 语音 ───────────────────────── */
@@ -828,6 +833,8 @@ export function mount(root) {
   let releaseAttached = false;
   let micTimer = 0;
 
+  const openFolds = new Set();      // 折叠区块的展开状态：重绘后要还原，否则一刷新就合上
+
   const ui = {
     meName: (store.me && store.me.name) || "我",
     editing: -1,
@@ -908,7 +915,13 @@ export function mount(root) {
       ? oldDialog.scrollHeight - oldDialog.scrollTop - oldDialog.clientHeight < 56
       : true;
 
+    root.querySelectorAll("details[data-n-fold]").forEach((node) => {
+      if (node.open) openFolds.add(node.dataset.nFold); else openFolds.delete(node.dataset.nFold);
+    });
     root.innerHTML = roleIsRelief() ? reliefView(view, ui) : nurseView(view, ui);
+    root.querySelectorAll("details[data-n-fold]").forEach((node) => {
+      node.open = openFolds.has(node.dataset.nFold);
+    });
 
     const dialogNode = root.querySelector("[data-n-dialog]");
     if (dialogNode && stick) dialogNode.scrollTop = dialogNode.scrollHeight;
@@ -929,7 +942,8 @@ export function mount(root) {
       '<div class="n-grid">' +
         '<div class="n-col n-col-main">' + currentPanel(view) + "</div>" +
         '<div class="n-col n-col-right">' + dialogPanel(view, ui) + "</div>" +
-        '<div class="n-col n-col-lower">' + queuePanel(view) + rosterPanel(view) + "</div>" +
+        '<div class="n-col n-col-lower">' + queuePanel(view) +
+          rosterPanel(view, openFolds.has("roster")) + "</div>" +
       "</div>" +
       handoverSection(view, ui) +
       openSection(view) +

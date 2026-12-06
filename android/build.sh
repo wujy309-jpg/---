@@ -45,8 +45,8 @@ echo "· aapt2 link"
   --java build/gen \
   --min-sdk-version 24 \
   --target-sdk-version 35 \
-  --version-code 2 \
-  --version-name "2.1" \
+  --version-code 3 \
+  --version-name "2.2" \
   -R build/compiled/res.zip \
   --auto-add-overlay
 

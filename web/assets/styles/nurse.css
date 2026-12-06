@@ -935,3 +935,26 @@
 .n-receipts-label { color: var(--ink-2); font-weight: 600; }
 .n-receipt { padding: 2px 8px; border-radius: 999px; background: var(--paper); border: 1px solid var(--line); }
 .n-receipt.ok { color: var(--green, #2F6B47); border-color: rgba(47,107,71,.3); }
+
+/* ── 可折叠的次要区块 ──
+   交班时一屏只留「谁在交 / 麦克风 / 待交班 / 交接单」，
+   花名册这类查档案用的区块默认收起，点开才展开。
+   展开状态由 render() 记住，重绘不会把它合上。 */
+.n-fold { display: block; }
+.n-fold > summary {
+  display: flex; align-items: baseline; gap: 10px;
+  padding: 12px 14px;
+  background: var(--card); border: 1px solid var(--line); border-radius: var(--radius);
+  cursor: pointer; list-style: none;
+  font-size: 14px; color: var(--ink); font-weight: 600;
+}
+.n-fold > summary::-webkit-details-marker { display: none; }
+.n-fold > summary::after {
+  content: "展开"; margin-left: auto;
+  font-size: 12.5px; font-weight: 400; color: var(--muted);
+}
+.n-fold[open] > summary { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+.n-fold[open] > summary::after { content: "收起"; }
+.n-fold > .n-panel { border-top: 0; border-top-left-radius: 0; border-top-right-radius: 0; }
+.n-fold-t { flex: 0 0 auto; }
+.n-fold-s { font-size: 12.5px; font-weight: 400; color: var(--muted); }

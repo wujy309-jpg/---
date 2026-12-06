@@ -17,10 +17,20 @@
         <activity
             android:name=".MainActivity"
             android:exported="true"
+            android:launchMode="singleTop"
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|uiMode">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <!-- 家属扫邀请二维码：链接里带着 host 和邀请码，直接进 App。
+                 不登记的话，扫码只会落到浏览器，App 那条路还要手打地址和码。 -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="*" android:pathPrefix="/join" />
+                <data android:scheme="http" android:host="*" android:pathPrefix="/join" />
             </intent-filter>
         </activity>
     </application>
