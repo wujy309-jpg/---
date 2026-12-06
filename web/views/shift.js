@@ -38,7 +38,8 @@ function shell(html) {
     overlay.className = "shift-ov";
     overlay.setAttribute("data-shift", "1");
     overlay.addEventListener("click", (ev) => {
-      if (ev.target === overlay) { closeShift(); return; }
+      // 点卡片外面**不关**：打卡是「人还在岗」的确认，误触一下不该把流程丢掉。
+      // 只有右上角的 × 能退（closeShift）。
       // 名单是后填进去的，用事件代理：换一批人也不用重新绑。
       const pick = ev.target.closest ? ev.target.closest("[data-u]") : null;
       if (pick && overlay.contains(pick)) {
