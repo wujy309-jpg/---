@@ -93,7 +93,7 @@ class ClockTest(unittest.TestCase):
         state.apply("nurse", "李秀莲", "nurse.say", {"text": "都正常"})
         self.assertTrue(state.STATE["handovers"])
         key = next(iter(state.STATE["handovers"]))
-        state.STATE["handovers"][key]["atISO"] = "2026-12-03T16:20:00+08:00"
+        state.STATE["handovers"][key]["atISO"] = clock.now().date().isoformat() + "T16:20:00+08:00"
         rows = state._shift_rows()
         self.assertEqual(rows[0]["name"], "早班", rows)
         self.assertEqual(rows[0]["range"], "07:00–16:30")

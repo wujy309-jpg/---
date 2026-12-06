@@ -48,6 +48,41 @@ class AdminViewTest(unittest.TestCase):
         return state.view_for("admin", "院长")
 
     # ── 1. 覆盖三段相加必须等于在院人数 ──
+    def test_coverage_marks_whether_a_sheet_exists(self):
+        """没交班时 started=False：那几位不算「没提到」，只是还没开始。"""
+        c = self.admin()["coverage"]
+        self.assertFalse(c["started"])
+        self.assertEqual(c["total"], len(fixture.ROSTER))
+        self.one_shift()
+        self.assertTrue(self.admin()["coverage"]["started"])
+
+    def test_yesterdays_sheet_is_not_todays(self):
+        """跨天不换单：昨天那张不能算进今天，今天第一次开口要开新单。
+
+        以前 handovers 只按床位做 key，今天说的话会追回到两天前那张单上，
+        时间戳也停在两天前；院长端按今天筛，于是院长端 5 条、护理端 6 条。
+        """
+        import datetime
+        from domain import clock
+        self.one_shift()
+        bed = sorted(state.STATE["handovers"])[0]
+        old = clock.now() - datetime.timedelta(days=2)
+        state.STATE["handovers"][bed]["atISO"] = old.isoformat(timespec="seconds")
+        state.STATE["handovers"][bed]["at"] = old.strftime("%H:%M")
+
+        a = self.admin()
+        self.assertEqual(len(a["handovers"]), 0, "昨天那张不能算进今天的看板")
+        self.assertEqual(a["stats"]["count"], 0)
+        self.assertFalse(a["coverage"]["started"])
+
+        # 换天后重新交这一位：两张单必须不是同一个对象，时间戳要跟着今天走
+        self.say("%d 床今天说腿疼，扶了一把" % int(bed))
+        self.say("今晚盯着别让他下床")
+        self.say("都正常")
+        h = state.STATE["handovers"][bed]
+        self.assertNotEqual(h["atISO"], old.isoformat(timespec="seconds"), "不能原地改写旧单")
+        self.assertTrue(state.today_handovers(), "今天应当有一张新单")
+
     def test_coverage_adds_up_to_headcount(self):
         self.one_shift()
         c = self.admin()["coverage"]

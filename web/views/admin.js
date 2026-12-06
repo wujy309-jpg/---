@@ -361,7 +361,6 @@ function banners() {
 function panelHtml() {
   switch (tab) {
     case "archive": return archivePanel();
-    case "archive": return archivePanel();
     case "org": return rosterPanel();
     case "residents": return residentsPanel();
     case "staff": return staffPanel();
@@ -582,6 +581,18 @@ function coveragePanel(c) {
   if (!c || !c.total) return "";
   const pct = (n) => ((n / c.total) * 100).toFixed(1);
   const beds = (list) => (list && list.length ? "（" + list.map((b) => b + " 床").join("、") + "）" : "");
+  if (c.started === false) {
+    // 还没有任何交接单时，「没提到」不是结论——那是还没开始交班。
+    // 这时候画满一条红，等于把 08:00 的空早班说成「漏了 6 个人」。
+    // 注意用 === false：老存档快照里没有这个字段，不能因此把有单的那天也说成没交班。
+    return (
+      '<section class="card pad a-block">' +
+        '<h3>这一班交全了吗<span class="sub">还没有交接单</span></h3>' +
+        '<p class="a-zero">今天还没有人交班，所以还谈不上漏没漏。' +
+          "名册上 " + c.total + " 位，等第一张交接单生成，这里才会出现谁被说到、谁只被一句「都正常」带过、谁一次都没提到。</p>" +
+      "</section>"
+    );
+  }
   const covered = c.total - c.unmentioned;
   return (
     '<section class="card pad a-block">' +
@@ -688,12 +699,15 @@ function miniCell(value, label, hint) {
 }
 
 function shiftRow(s, i) {
+  // who 是从「谁交的班 / 谁签的字」推出来的；还没人交班时它就是空的。
+  // 空着不写，这一行只剩一个时间窗，看起来像"没数据"；写清楚才好判断。
+  const who = s.who || (i === 0 ? "还没有人交班" : "还没有人接班");
   return (
     '<button type="button" class="a-shift a-shift-btn" data-act="shift-members" data-i="' + num(i, 0) + '"' +
       ' title="看这一班系统看见谁动过手">' +
       '<span class="a-shift-l">' +
         "<b>" + esc(s.name || "班次") + "</b>" +
-        "<span>" + [s.who, s.range].filter(Boolean).map(esc).join(" · ") + "</span>" +
+        "<span>" + [who, s.range].filter(Boolean).map(esc).join(" · ") + "</span>" +
       "</span>" +
       '<span class="a-shift-r">' +
         pill(s.state || "—", shiftTone(s.state)) +

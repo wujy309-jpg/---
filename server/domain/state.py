@@ -224,7 +224,17 @@ def activate(bed):
         s["slots"]["bed"] = resident_label(bed)
     STATE["activeBed"] = s["bedKey"]
     STATE["nurse"] = s
-    STATE["handover"] = STATE["handovers"].get(s["bedKey"])
+    h = STATE["handovers"].get(s["bedKey"])
+    if s.get("sheet") and not _is_today(h):
+        # 这一位手上那张单是昨天的。新的一天从「重新交班」开始——否则今天说的话
+        # 会续写进旧单：时间戳停在昨天，院长端又按今天筛，两个端从此对不上。
+        fresh = _blank_session(bed)
+        fresh["by"], fresh["byId"] = s.get("by"), s.get("byId")
+        STATE["sessions"][s["bedKey"]] = fresh
+        s = fresh
+        STATE["nurse"] = s
+    # 旧单不挂到「当前这张」上：不然今天的编辑会写进两天前那张单
+    STATE["handover"] = h if _is_today(h) else None
     return s
 
 
@@ -239,7 +249,31 @@ def active_bed():
 
 
 def handover_for(bed):
-    return STATE["handovers"].get(_bed_key(bed))
+    h = STATE["handovers"].get(_bed_key(bed))
+    return h if _is_today(h) else None
+
+
+# ── 今天这一班的范围 ────────────────────────────────────────────
+# handovers 按床位做 key，跨天不会自动换单。以前没人拦：今天说的话会追加到
+# 两天前那张单上（atISO 也停在两天前），而院长端只按今天筛，于是院长端说 5 条、
+# 护理端说 6 条，一张单两个数。旧单不删，只是不再算进今天——今天第一次开口，
+# 床位上的旧单会被新单顶掉，归档留给 archive。
+def _today_key():
+    return clock.iso(clock_dt())[:10]
+
+
+def _is_today(rec):
+    """这条记录是不是今天的。只看 atISO 的日期部分，不看钟点。"""
+    return bool(rec) and str(rec.get("atISO") or "")[:10] == _today_key()
+
+
+def today_handovers():
+    return {k: h for k, h in STATE["handovers"].items() if _is_today(h)}
+
+
+def today_confirmed():
+    conf = STATE.get("confirmed") or {}
+    return conf if _is_today(conf) else {}
 
 
 def pending_beds():
@@ -248,7 +282,7 @@ def pending_beds():
     active = STATE.get("activeBed")
     for bed in [r["bed"] for r in residents()]:
         key = str(bed)
-        if key in STATE["handovers"]:
+        if _is_today(STATE["handovers"].get(key)):
             continue
         session = STATE["sessions"].get(key)
         # 正在交的这位不算「待交」——他就在你面前
@@ -272,6 +306,7 @@ def _rebind():
         s.setdefault("by", None)
         s.setdefault("byId", None)
     STATE.setdefault("handovers", {})
+    # 迁移要看全部单子：旧单也要补 byId，不然它下台（换个日期）时字段缺一半
     for h in STATE["handovers"].values():
         h.setdefault("byId", None)
     if isinstance(STATE.get("confirmed"), dict):
@@ -1065,7 +1100,7 @@ def build_handover():
     items5 = [{"t": f["text"], "k": "fact", "src": f["src"]}
               for f in STATE["facts"] if f["bed"] == bed and f["text"]]
     untouched = [r for r in residents()
-                 if str(r["bed"]) not in STATE["handovers"] and str(r["bed"]) not in STATE["sessions"]]
+                 if not _is_today(STATE["handovers"].get(str(r["bed"]))) and str(r["bed"]) not in STATE["sessions"]]
 
     _shift = shift_info()
     h = {
@@ -1083,7 +1118,7 @@ def build_handover():
     STATE["handover"] = h
     add_event("交接单生成", "%s %s → %s · %s · 本班已交 %d/%d 位"
               % (_shift["date"], _shift["name"], _shift["handoverTo"],
-                 h["bedLabel"], len(STATE["handovers"]), len(residents())), bed=bed)
+                 h["bedLabel"], len(today_handovers()), len(residents())), bed=bed)
     if untouched:
         add_event("无异常确认", "其余 %d 位本轮未报异常 · 护理员 %s 确认（各人仍要单独交班）"
                   % (len(untouched), stamp()), "证据", bed=None)
@@ -1096,9 +1131,9 @@ def build_handover():
 
 
 def handover_count():
-    """整班交接项总数：所有已生成的交接单加起来（口述条目 + 长期事实）。"""
+    """整班交接项总数：今天这些交接单加起来（口述条目 + 长期事实）。"""
     return sum(len(h.get("items3") or []) + len(h.get("items5") or [])
-               for h in STATE["handovers"].values())
+               for h in today_handovers().values())
 
 
 def oral_count():
@@ -1109,12 +1144,12 @@ def oral_count():
     而且和「今日交接了什么」对不上。所以院长端说「交接项」时只数口述，
     事实单独报。
     """
-    return sum(len(h.get("items3") or []) for h in STATE["handovers"].values())
+    return sum(len(h.get("items3") or []) for h in today_handovers().values())
 
 
 def fact_count():
     """挂在交接单上的长期事实条数（档案带下来的，不是今天说的）。"""
-    return sum(len(h.get("items5") or []) for h in STATE["handovers"].values())
+    return sum(len(h.get("items5") or []) for h in today_handovers().values())
 
 
 def confirm_shift(who):
@@ -1123,21 +1158,21 @@ def confirm_shift(who):
     工号和姓名一起记：确认回执上写「李秀莲 HL-0731」，两个李秀莲才不会
     混成一个人。
     """
-    if STATE["confirmed"]:
+    if today_confirmed():
         return
-    if not STATE["handovers"]:
+    if not today_handovers():
         raise ValueError("还没有交接单，不能确认")
     by_name, by_id = person(who)
-    beds = sorted(h.get("bed") for h in STATE["handovers"].values() if h.get("bed"))
+    beds = sorted(h.get("bed") for h in today_handovers().values() if h.get("bed"))
     # 每张单当时几条，按床记下来：确认之后「补进她看过的单里」和「又交了一位」
     # 是两件事，只有记到床才分得开。
     seen_by_bed = {str(h.get("bed")): _sheet_count(h)
-                   for h in STATE["handovers"].values() if h.get("bed") is not None}
+                   for h in today_handovers().values() if h.get("bed") is not None}
     STATE["confirmed"] = {"at": stamp(), "atISO": stamp_iso(), "by": by_name, "byId": by_id,
                           "seenItems": oral_count(), "seenBeds": beds,
                           "seenByBed": seen_by_bed}
     add_event("确认接班", "%s 已确认接班 · 交接单 %d 张 · %d 项（%s）"
-              % (by_name, len(STATE["handovers"]), handover_count(),
+              % (by_name, len(today_handovers()), handover_count(),
                  "、".join("%d 床" % b for b in beds)), "回执")
 
 
@@ -1425,7 +1460,7 @@ def _handovers_rows():
     账本要能回答「这句是交班时说的，还是事后补的」。
     """
     rows = []
-    for h in STATE["handovers"].values():
+    for h in today_handovers().values():
         items = []
         for i in h["items3"]:
             it = _it(i)
@@ -1481,12 +1516,12 @@ def _doers(start=None, end=None):
         if at and str(at) > row["last"]:
             row["last"] = str(at)
 
-    for h in STATE["handovers"].values():
+    for h in today_handovers().values():
         n = len(h.get("items3") or [])
         add(h.get("by"), h.get("byId"),
             "交班 %s · %s · %d 项" % (h.get("at") or "—", h.get("bedLabel") or "", n),
             h.get("atISO") or "")
-    conf = STATE.get("confirmed") or {}
+    conf = today_confirmed()
     if conf:
         add(conf.get("by"), conf.get("byId"),
             "确认接班 %s · 看到 %d 项" % (conf.get("at") or "—", conf.get("seenItems") or 0),
@@ -1600,7 +1635,7 @@ def resident_rows():
     for r in residents():
         key = str(r["bed"])
         session = STATE["sessions"].get(key)
-        done = key in STATE["handovers"]
+        done = _is_today(STATE["handovers"].get(key))
         row = dict(r)
         if done or (session and session.get("sheet")):
             row["status"] = "已交班"
@@ -1633,7 +1668,7 @@ def _shift_pair():
     交接单里记着生成时刻。16:35 生成的单属于早班，不因为现在已经是夜班
     就改口——班次条和院长端的交接链都从这里取。
     """
-    sheets = [h for h in STATE["handovers"].values() if h.get("atISO")]
+    sheets = [h for h in today_handovers().values() if h.get("atISO")]
     at = clock.parse(sheets[-1]["atISO"]) if sheets else None
     moment = at or clock_dt()
     return clock.shift_of(moment), clock.next_shift_of(moment)
@@ -1646,7 +1681,7 @@ def shift_block():
     没人能核对的陈述。
     """
     s, nxt = _shift_pair()
-    conf = STATE.get("confirmed") or {}
+    conf = today_confirmed()
     return {
         "date": s["date"], "dateFull": s["dateFull"],
         "name": s["name"], "from": s["from"], "to": s["to"],
@@ -1668,8 +1703,8 @@ def _shift_rows():
     就改口说是夜班的单——所以两行的人、时刻、状态都从那张单推。
     """
     from_shift, to_shift = _shift_pair()
-    conf = STATE.get("confirmed") or {}
-    sheets = list(STATE["handovers"].values())
+    conf = today_confirmed()
+    sheets = list(today_handovers().values())
     last = sheets[-1] if sheets else None
 
     done, total = len(sheets), len(residents())
@@ -1712,7 +1747,7 @@ def view_for(role, who, bed=None, key=None):
 
     if role == "nurse":
         n = cur()
-        conf = STATE.get("confirmed") or {}
+        conf = today_confirmed()
         return {
             "role": role, "who": who, "clock": stamp(), "clockAt": stamp_iso(), "date": date_full(),
             "shift": shift_block(),
@@ -1737,11 +1772,11 @@ def view_for(role, who, bed=None, key=None):
             "summary": {"total": len(residents()),
                         "changed": len(changed_beds()),
                         "remaining": len(queue_rows()),
-                        "done": len(STATE["handovers"])},
+                        "done": len(today_handovers())},
         }
 
     if role == "relief":
-        conf = STATE.get("confirmed") or {}
+        conf = today_confirmed()
         rows = _handovers_rows()
         items = [i for row in rows for i in row["items"]]
         tag = next((x["tag"] for x in STATE["sessions"].values() if x.get("tag")), None)
@@ -1773,7 +1808,7 @@ def view_for(role, who, bed=None, key=None):
                         "count": handover_count(),
                         # 还没确认时就把「要接哪几张」列出来，别让界面说「整班」
                         "beds": conf.get("seenBeds")
-                                or sorted(h.get("bed") for h in STATE["handovers"].values() if h.get("bed"))},
+                                or sorted(h.get("bed") for h in today_handovers().values() if h.get("bed"))},
             "timeline": [{"t": e["t"], "text": e["text"], "k": care_kind(e)} for e in care_events()],
             "handovers": rows,
             "residents": resident_rows(),
@@ -1788,7 +1823,7 @@ def view_for(role, who, bed=None, key=None):
 
     if role == "family":
         h = handover_for(bed)
-        conf = STATE.get("confirmed") or {}
+        conf = today_confirmed()
         fam = family_state(bed)
         info = next((r for r in residents() if r["bed"] == bed), {})
         return {
@@ -1835,7 +1870,7 @@ def coverage():
     named = set()
     blanket = set()
     gone = set()
-    for h in STATE["handovers"].values():
+    for h in today_handovers().values():
         bed = h.get("bed")
         if bed is not None:
             bed = int(bed)
@@ -1850,13 +1885,16 @@ def coverage():
     rest = sorted(b for b in names if b not in named and b not in blanket)
     total = len(names)
     return {
+        # 今天有没有交接单。没有的时候「没提到」不是结论——那是还没开始交班。
+        # 前端靠这个标记决定画色带还是写「还没有交接单」，别把 08:00 的空早班画成一屏红。
+        "started": bool(today_handovers()),
         "total": total,
         "named": len(named), "namedBeds": sorted(named),
         "blanket": len(blanket), "blanketBeds": sorted(blanket),
         "unmentioned": len(rest), "unmentionedBeds": rest,
         # 有交接单、但人已经不在名册（转出/换床）。它们不进上面三段，单列出来。
         "gone": len(gone), "goneBeds": sorted(gone),
-        "todoMissing": any(h.get("todoMissing") for h in STATE["handovers"].values()),
+        "todoMissing": any(h.get("todoMissing") for h in today_handovers().values()),
     }
 
 
@@ -1882,7 +1920,7 @@ def _admin_view():
     closed = [o for _, o in sorted(
         closed_seq, key=lambda pair: (pair[1].get("closed_at") or "",
                                       pair[1].get("closed_seq") or 0, pair[0]), reverse=True)]
-    conf = STATE.get("confirmed") or {}
+    conf = today_confirmed()
     rows = _handovers_rows()
     care_all = care_events()
     care = care_all[-60:]
@@ -1953,9 +1991,9 @@ def _confirm_block(conf):
     if seen_by_bed:
         added = 0
         for bed, was in seen_by_bed.items():
-            h = STATE["handovers"].get(str(bed))
+            h = today_handovers().get(str(bed))
             added += (_sheet_count(h) if h else 0) - int(was or 0)
-        new_beds = len([1 for key, h in STATE["handovers"].items()
+        new_beds = len([1 for key, h in today_handovers().items()
                         if h.get("bed") is not None and str(key) not in seen_by_bed])
         legacy = False
     else:
